@@ -10,7 +10,8 @@
 // by the topology version so cable geometry is only recomputed when the shape
 // of the view actually changes.
 
-import { labelOf } from './layout.js';
+import { labelOf, RACK_W } from './layout.js';
+import { tileRowLetters } from './parse.js';
 import { colorFor, contrastInk, ramp } from './palette.js';
 import { formatValue, isStandardized, overlayValue, zRangeOf, zScore } from './results.js';
 import { distanceTo, piecesOf, routeCables } from './route.js';
@@ -165,6 +166,17 @@ export class Renderer {
       found = el;
       // Only recurse where the renderer would also have recursed.
       if (b.w * this.camera.scale < LOD_RECURSE) return;
+      // A tile room is picked the way it is drawn: its rows, then over them
+      // the racks, so a rack wins over a row whose box it stands in.
+      const tiles = el.tileView;
+      if (tiles) {
+        for (const level of tiles.levels) {
+          const lb = level.box;
+          if (p.x >= lb.x && p.y >= lb.y && p.x <= lb.x + lb.w && p.y <= lb.y + lb.h) found = level;
+        }
+        for (const item of tiles.items) walk(item);
+        return;
+      }
       for (const child of el.shown || []) walk(child);
     };
     walk(root);
@@ -296,7 +308,13 @@ export class Renderer {
     return b.x + b.w >= v.x0 && b.x <= v.x1 && b.y + b.h >= v.y0 && b.y <= v.y1;
   }
 
-  drawElement(el) {
+  /**
+   * Draws an element and, where it is big enough, what is in it. frameOnly
+   * draws a container without its contents: a tile room draws its rows that
+   * way first and its racks over them, since a row there is a box around
+   * racks that stand where their tiles are.
+   */
+  drawElement(el, frameOnly = false) {
     const b = el.box;
     if (!this.intersects(b)) return;
 
@@ -364,8 +382,70 @@ export class Renderer {
 
     this.ctx.globalAlpha = 1;
 
-    if (!isLeaf && sw >= LOD_RECURSE) {
-      for (const child of children) this.drawElement(child);
+    if (!isLeaf && !frameOnly && sw >= LOD_RECURSE) {
+      const tiles = el.tileView;
+      if (tiles) this.drawTiles(el, tiles);
+      else for (const child of children) this.drawElement(child);
+    }
+  }
+
+  /**
+   * A tile room's contents: the letters and numbers of its grid, the frames
+   * of the rows in it, then everything drawn whole over them -- closed rows
+   * first, so no rack is ever painted over.
+   */
+  drawTiles(room, tiles) {
+    this.drawTileAxes(room, tiles);
+    for (const level of tiles.levels) this.drawElement(level, true);
+    for (const item of tiles.items) this.drawElement(item);
+  }
+
+  /**
+   * The row letters down the side of a tile room and the tile numbers along
+   * its top, so which way each runs (tile_start=) can be read off the
+   * drawing. Only those in view are drawn, and only once there is room to
+   * read them.
+   */
+  drawTileAxes(room, { grid, side }) {
+    if (!grid.rows && !side) return;
+    const ctx = this.ctx;
+    const scale = this.camera.scale;
+    const v = this.view;
+    const font = (px) => `${px / scale}px ui-sans-serif, system-ui, -apple-system, Segoe UI, sans-serif`;
+    const gx = room.box.x + grid.x;
+    const gy = room.box.y + grid.y;
+    ctx.fillStyle = THEME.inkDim;
+    ctx.textAlign = 'center';
+    const topPx = grid.axisTop * scale * 0.8;
+    const stripY = gy - grid.axisTop / 2;
+    if (grid.cols && topPx >= 6 && grid.colPitch * scale >= 14 && stripY >= v.y0 - grid.axisTop && stripY <= v.y1 + grid.axisTop) {
+      ctx.font = font(Math.min(TEXT_MAX, topPx));
+      const first = Math.max(0, Math.floor((v.x0 - gx) / grid.colPitch));
+      const last = Math.min(grid.cols - 1, Math.ceil((v.x1 - gx) / grid.colPitch));
+      for (let i = first; i <= last; i++) {
+        const n = grid.flipX ? grid.colMax - i : grid.colMin + i;
+        const text = this.fitText(String(n), grid.colPitch * 0.95);
+        if (text) ctx.fillText(text, gx + i * grid.colPitch + RACK_W / 2, stripY);
+      }
+    }
+    // The letters are the same size as the numbers, and as easy to read.
+    const stripX = gx - grid.axisSide / 2;
+    if (grid.rows && topPx >= 6 && stripX >= v.x0 - grid.axisSide && stripX <= v.x1 + grid.axisSide) {
+      ctx.font = font(Math.min(TEXT_MAX, topPx));
+      const mid = grid.rackTop + grid.tallest / 2;
+      const first = Math.max(0, Math.floor((v.y0 - gy - mid) / grid.rowPitch));
+      const last = Math.min(grid.rows - 1, Math.ceil((v.y1 - gy) / grid.rowPitch));
+      for (let i = first; i <= last; i++) {
+        const n = grid.flipY ? grid.rowMax - i : grid.rowMin + i;
+        const text = this.fitText(tileRowLetters(n), grid.axisSide * 0.9);
+        if (text) ctx.fillText(text, stripX, gy + i * grid.rowPitch + mid);
+      }
+    }
+    // What stands beside the grid is there because it has no tile: say so.
+    if (side && grid.cols && topPx >= 6) {
+      ctx.font = font(Math.min(TEXT_MAX, topPx));
+      ctx.textAlign = 'left';
+      ctx.fillText('no tile', room.box.x + side.x, stripY);
     }
   }
 

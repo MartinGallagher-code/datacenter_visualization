@@ -1309,6 +1309,96 @@ await test('a floor plan wired from a neighbour table', async () => {
   ok(/20 cables measured by Switch port counters/.test(text), `every cable added is measured  (${text.slice(0, 120).replace(/\n/g, ' | ')})`);
 }, { url: '?layout=examples/fabric-links/wired.dc&results=examples/fabric/counters.tsv' });
 
+// A hall drawn by its floor tiles (DV-016): each rack stands at the tile its
+// tile_row= and tile_col= name. Where the page puts each rack is worked out
+// here with the viewer's own modules and the page's own fit, then clicked:
+// the page must pick that rack there, an empty tile must hold none, and a
+// closed row or room must give every rack back to its tile when opened.
+await test('racks stand at their floor tiles', async () => {
+  const { parseLayout } = await import(join(root, 'js/parse.js'));
+  const { layout } = await import(join(root, 'js/layout.js'));
+  const model = parseLayout(readFileSync(join(root, 'examples/tiles.dc'), 'utf8'));
+  layout(model.root);
+  ok(await page.evaluate(() => document.querySelector('#notices').hidden), 'the tile example loads with no warning');
+  const status = await page.evaluate(() => document.querySelector('#statusinfo').textContent);
+  ok(/136 elements/.test(status) && /126 links/.test(status), `every element and cable is there  (${status.slice(0, 60)})`);
+  await key('0');
+  await page.waitForTimeout(300);
+  const view = await page.evaluate(() => {
+    const c = document.querySelector('#view');
+    const r = c.getBoundingClientRect();
+    return { left: r.left, top: r.top, w: c.clientWidth, h: c.clientHeight };
+  });
+  // Renderer.fit: the whole plan, a 24px margin, centred.
+  const { w, h } = model.root.box;
+  const scale = Math.min((view.w - 48) / w, (view.h - 48) / h);
+  const camX = w / 2 - view.w / 2 / scale;
+  const camY = h / 2 - view.h / 2 / scale;
+  const toScreen = (x, y) => ({ x: view.left + (x - camX) * scale, y: view.top + (y - camY) * scale });
+  const boxOf = (id) => model.all.find((el) => el.id === id).box;
+  // A rack's own frame, halfway up: clear of the devices at its top and
+  // bottom and of the cables in the lanes beside it.
+  const rackSpot = (id) => { const b = boxOf(id); return toScreen(b.x + b.w / 2, b.y + b.h / 2); };
+  const selectedAt = async (p) => {
+    await page.mouse.click(p.x, p.y);
+    await page.waitForTimeout(250);
+    return page.evaluate(() => document.querySelector('#inspector').innerText);
+  };
+  const named = (text) => (/^(\S+)/.exec(text.trim()) || [])[1];
+
+  const r154 = await selectedAt(rackSpot('AI_HC_42_R154_73'));
+  eq(named(r154), 'AI_HC_42_R154_73', 'clicked where its tile is, the page picks the rack on R154');
+  ok(/tile_row\s+R\b/.test(r154) && /tile_col\s+154\b/.test(r154), `and the inspector shows its tile values  (${r154.slice(0, 160).replace(/\n/g, ' | ')})`);
+  eq(named(await selectedAt(rackSpot('AI_HC_42_P150_56'))), 'AI_HC_42_P150_56', 'and the rack on P150 at its tile');
+  // R155 holds no rack: one tile across from R154 is the row, not a rack.
+  const pitch = boxOf('AI_HC_42_P151_57').x - boxOf('AI_HC_42_P150_56').x;
+  const r154box = boxOf('AI_HC_42_R154_73');
+  const gap = await selectedAt(toScreen(r154box.x + pitch + r154box.w / 2, r154box.y + r154box.h / 2));
+  eq(named(gap), 'R', 'an empty tile holds no rack: the row is what is there');
+  // Row S is empty: between Q and T there is no rack and no row, only the hall.
+  const q = boxOf('AI_HC_42_Q150_62');
+  const t = boxOf('AI_HC_42_T150_75');
+  const hall = await selectedAt(toScreen(q.x + q.w / 2, (q.y + q.h + t.y) / 2));
+  ok(/^Hall HC\b/.test(hall.trim()), `an empty row of tiles is a gap in the hall  (${hall.trim().split('\n')[0]})`);
+
+  // Cables reach the racks where they stand: hovering just beside the ToR
+  // on R154 finds its uplink to a spine.
+  const tor = model.byKey.get('B42/HC42/R/AI_HC_42_R154_73/tor').box;
+  const near = toScreen(tor.x + tor.w / 2, tor.y + tor.h / 2);
+  const tip = await page.evaluate(({ x0, y0, reach }) => {
+    const c = document.querySelector('#view');
+    for (let dy = -reach; dy <= reach; dy += 1) {
+      for (let dx = -reach; dx <= reach; dx += 1) {
+        c.dispatchEvent(new PointerEvent('pointermove', { clientX: x0 + dx, clientY: y0 + dy, bubbles: true }));
+        const el = document.querySelector('#tooltip');
+        if (!el.hidden && /^ToR to spine: /.test(el.textContent) && /AI_HC_42_R154_73\/tor/.test(el.textContent)) return el.textContent;
+      }
+    }
+    return null;
+  }, { x0: near.x, y0: near.y, reach: Math.ceil(scale * 40) });
+  ok(!!tip, `the uplink from the ToR on R154 is drawn from where that rack stands  (${(tip || 'none found').split('\n')[0]})`);
+
+  // Closing a row: its racks' tiles are covered by the row, and every other
+  // rack stays where it was. Opening it puts them back.
+  await page.mouse.dblclick(toScreen(r154box.x + pitch + r154box.w / 2, r154box.y + 4).x, toScreen(0, r154box.y + 4).y);
+  await page.waitForTimeout(300);
+  eq(named(await selectedAt(rackSpot('AI_HC_42_R154_73'))), 'R', 'closed, row R covers the tile its rack was on');
+  eq(named(await selectedAt(rackSpot('AI_HC_42_P150_56'))), 'AI_HC_42_P150_56', 'and the racks in other rows have not moved');
+  await page.mouse.dblclick(rackSpot('AI_HC_42_R154_73').x, rackSpot('AI_HC_42_R154_73').y);
+  await page.waitForTimeout(300);
+  eq(named(await selectedAt(rackSpot('AI_HC_42_R154_73'))), 'AI_HC_42_R154_73', 'opened again, the rack is back on R154');
+
+  // Closing the whole room, then opening everything.
+  await page.locator('button', { hasText: 'Collapse rooms' }).click();
+  await page.waitForTimeout(300);
+  const drawnClosed = await page.evaluate(() => /(\d+) drawn/.exec(document.querySelector('#statusinfo').textContent)[1]);
+  await page.locator('button', { hasText: 'Expand all' }).click();
+  await page.waitForTimeout(300);
+  const drawnOpen = await page.evaluate(() => /(\d+) drawn/.exec(document.querySelector('#statusinfo').textContent)[1]);
+  ok(Number(drawnClosed) < 5 && Number(drawnOpen) === 136, `closed, the hall is one block; open, every element is drawn  (${drawnClosed}, then ${drawnOpen})`);
+  eq(named(await selectedAt(rackSpot('AI_HC_42_R154_73'))), 'AI_HC_42_R154_73', 'and every rack is back on its tile');
+}, { url: '?layout=examples/tiles.dc' });
+
 // Cables drawn from a card, with no gbps= (DV-011): each its own value on the
 // card's palette, and by z-score when the card says so -- against the other
 // cables, on the shared z scale or the card's own -- rebuilt the moment any
