@@ -550,6 +550,8 @@ button.danger:hover { color: var(--bad-ink-hi); border-color: var(--bad-line-hi)
 .tag.inherited { background: var(--tag-dim-bg); border-color: var(--tag-dim-line); color: var(--ink-faint); }
 .kv { display: grid; grid-template-columns: auto 1fr; gap: 2px 8px; font-family: var(--mono); font-size: 11px; }
 .kv dt { color: var(--ink-dim); }
+/* A value its #~detail line gave: its own, written at the end of the file. */
+.kv dt.from-detail { font-style: italic; }
 .kv dd { margin: 0; word-break: break-word; }
 .isolate {
   margin-top: 8px;

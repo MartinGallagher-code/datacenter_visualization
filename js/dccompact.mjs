@@ -26,7 +26,7 @@ This is free software: you are free to change and redistribute it.
 There is no warranty, to the extent permitted by law.
 `;
 
-const USAGE = `usage: ${PROG} [-o FILE] [--drop-comments] [--no-links] [--no-placeholders] [-q] [FILE]\n`;
+const USAGE = `usage: ${PROG} [-o FILE] [--drop-comments] [--no-links] [--no-placeholders] [--no-details] [-q] [FILE]\n`;
 
 export const HELP = `${USAGE}
 Write a .dc layout shorter, and check that it draws the same floor plan.
@@ -35,12 +35,25 @@ Neighbouring lines that differ only in their ids become one line with a
 range (node u[01..40], R[1..4,7..10], [web|db]); racks or rows that hold the
 same become one, with what they hold written once; names that only repeat
 the ids around them become placeholders (name={room}{rack}{id}); and link
-lines that each join one pair become a few rules. Everything written is read
-back with the viewer's own parser and compared with the original: the same
-elements in the same order, with the same paths, names, attributes and tags;
-the same nets, cables, device models, title and warnings; and the same boxes
-on the floor plan. Anything that does not come back the same is left as it
-was written, and the report says which line and why.
+lines that each join one pair become a few rules, with ranges where they
+pick out exactly the right ends (id=u[01..20]).
+
+A value only some of those lines have -- a serial=, a mac=, an asset tag --
+would keep them apart, so it moves to the details part at the end of the
+file, one #~detail line per element, by path, and is applied from there as
+the file is read: search, filters, link rules and results files see it as
+before. Only values the viewer does not read move (not name=, role=, u=,
+gbps= and the like, nor +switch, nor anything a link rule or a model line
+names), and only where moving them lets lines merge. A folded link line's
+comment -- the ports dcfabric writes on it -- becomes one #~cable line per
+cable, which the viewer shows when the cable is hovered.
+
+Everything written is read back with the viewer's own parser and compared
+with the original: the same elements in the same order, with the same paths,
+names, attributes and tags; the same nets, cables (and each cable's ports),
+device models, title and warnings; and the same boxes on the floor plan.
+Anything that does not come back the same is left as it was written, and
+the report says which line and why.
 
   FILE                  the .dc file; - or none reads standard input
   -o, --output FILE     write the shorter layout to FILE, not standard output
@@ -48,6 +61,8 @@ was written, and the report says which line and why.
                         keep it above the merged line with the id it was on
       --no-links        leave link lines as they are
       --no-placeholders ranges only: never write {id}, {rack} and the like
+      --no-details      keep every value on its own line, and a folded link
+                        line's comment above the rules, as comments
   -q, --quiet           no report on standard error
   -h, --help            show this help, then exit
   -V, --version         show version, copyright and licence, then exit
@@ -83,7 +98,7 @@ function failure(err) {
  * called with an `io` of its own.
  */
 export function main(argv, io = defaultIo) {
-  const opts = { comments: 'keep', links: true, placeholders: true };
+  const opts = { comments: 'keep', links: true, placeholders: true, details: true };
   let output = null;
   let quiet = false;
   const files = [];
@@ -100,6 +115,7 @@ export function main(argv, io = defaultIo) {
     if (arg === '--drop-comments') { opts.comments = 'drop'; continue; }
     if (arg === '--no-links') { opts.links = false; continue; }
     if (arg === '--no-placeholders') { opts.placeholders = false; continue; }
+    if (arg === '--no-details') { opts.details = false; continue; }
     if (arg === '-o' || arg === '--output') {
       if (i + 1 >= argv.length) return usage(`${arg} needs a file name`);
       output = argv[++i];
