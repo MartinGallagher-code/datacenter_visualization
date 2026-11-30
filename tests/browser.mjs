@@ -3089,13 +3089,17 @@ await test('Compact writes the layout shorter and draws the same', async () => {
   await page.click('#editor-compact');
   await page.waitForTimeout(900);
   const after = await read();
-  ok(after.text.split('\n').length < before.text.split('\n').length,
-     `the editor text is shorter  (${before.text.split('\n').length} → ${after.text.split('\n').length} lines)`);
+  // The ports move from comments to a #~cable line per cable, so the text
+  // as a whole grows; the lines that make the floor plan and cables shrink.
+  const main = (t) => t.split('\n').filter((l) => l.trim() && !l.trimStart().startsWith('#')).length;
+  ok(main(after.text) < main(before.text),
+     `the floor plan and cables are fewer lines  (${main(before.text)} → ${main(after.text)})`);
+  ok((after.text.match(/^#~cable data /gm) || []).length === 20, 'and each cable’s ports are a #~cable line of its own');
   ok(after.text.includes('node leaf[1..4] role=switch +switch'), 'neighbouring lines became a range');
   ok(after.text.includes('link data kind=node,id=leaf* kind=node,id=spine* count=2'), 'and link lines a rule');
   eq(after.summary, before.summary, 'the floor plan has the same elements, nets and cables');
   eq(after.count, before.count, 'and the same element count');
-  ok(after.note && /^Compacted: 29 lines → 27 lines; the same 9 elements and 20 cables, checked/.test(after.note),
+  ok(after.note && /^Compacted: 29 lines → 39 lines, 20 of them details; the same 9 elements and 20 cables, checked/.test(after.note),
      `and it says what it did  (${after.note})`);
   await page.click('#editor-compact');
   await page.waitForTimeout(600);
