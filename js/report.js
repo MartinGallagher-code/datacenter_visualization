@@ -79,6 +79,35 @@ export function layoutNotice(name, elements, warnings) {
   };
 }
 
+// A floor plan whose cables took this long to wire, most of it in testing
+// link ends against every element, says so (DV-014).
+export const SLOW_LINKS_MS = 2000;
+const SLOW_SCAN_TESTS = 10000000;   // ends tested x elements: about a second
+
+/**
+ * Said after a load whose cables were slow to wire because their ends could
+ * not be looked up: what made it slow and how to write it so it is not. The
+ * page cannot say anything while the parse runs, so it says it afterwards;
+ * the next load of the same file is no quicker, but the reason is no longer
+ * a guess. Null for a quick load, or one slow for another reason (a floor
+ * of half a million cables is slow to wire however its ends are written).
+ */
+export function slowLinksNotice(name, stats, elements) {
+  if (!stats || stats.ms < SLOW_LINKS_MS || !stats.scans || stats.scans * elements < SLOW_SCAN_TESTS) return null;
+  const s = stats.ms < 10000 ? (stats.ms / 1000).toFixed(1) : Math.round(stats.ms / 1000);
+  return {
+    level: 'note',
+    text: `${name ? `${name}: ` : ''}wiring the cables took ${s} s, testing ${plural(stats.scans, 'link end')} `
+      + `against every one of the ${plural(elements, 'element')}`,
+    lines: [
+      'A link end written with a wildcard (* or ?), a tag (+tag or ^tag) or a ! is tested against '
+        + 'every element, once for each different way it is written.',
+      'Written as path=, name=, id= or any key=value with no wildcard, or as a bare name or path, '
+        + 'it is looked up instead: a file of 46,000 such lines opens in a second or two.',
+    ],
+  };
+}
+
 /**
  * A viewer holds one floor plan, so handing it two silently used the last and
  * dropped the rest. It still uses the last; it no longer says nothing.
