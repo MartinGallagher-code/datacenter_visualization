@@ -19,7 +19,7 @@ hostnames on request.
 
 No build step, no dependencies, no server-side anything. Static files only.
 
-Current version **1.61.0** — see [CHANGELOG.md](CHANGELOG.md). One number
+Current version **1.62.0** — see [CHANGELOG.md](CHANGELOG.md). One number
 covers the viewer, the file formats and the tools; the formats are the
 compatibility promise, so a file that loads today loads on every later 1.x
 ([how a release is cut](docs/releasing.md)).
@@ -335,7 +335,7 @@ link storage +storage,role=server scope=row mode=mesh  # full mesh within a row
   exactly what the same range makes as ids, padding and all — `id=u[1..10]`
   takes `u10` but not `u01` — and the text around it still takes globs.
   Commas and bars inside the brackets belong to the range, not to the
-  selector. A selector that held brackets before 1.61.0 (a `name=` is free
+  selector. A selector that held brackets before 1.62.0 (a `name=` is free
   text) still matches what it did, and what its range makes besides; one
   whose brackets do not expand (`[x..1]`) matches only as written.
 - `color=` takes any CSS colour — hex (`#4fa3ff`, `#fff`), a name (`teal`),
@@ -347,6 +347,20 @@ link storage +storage,role=server scope=row mode=mesh  # full mesh within a row
   any run of characters and `?` for exactly one. `model=r76*` takes r760 and
   r7625 alike, `model=r762?` only the five-character one, `u1?` the slots
   u10–u19, and `+stor*` any tag starting `stor`.
+- **One line per cable is fine.** A file that writes every cable as a `link`
+  line of its own, the way a script writes one from a cabling list, opens in
+  about a second: 46,000 such lines (2.5 MB) on a floor of 12,611 devices
+  parse in 1.2 s and are on screen in 1.7 s, against 109 s to parse before
+  1.61.0. That holds whichever way each end is written — an exact
+  `path=`, a bare path or name, `name=`, `id=`, any `key=value`, or one of
+  these with more terms after a comma — because those are looked up rather
+  than tested against every element. An end with a wildcard (`*` or `?`), a
+  range (`id=u[01..20]`), a tag (`+tag`, `^tag`) or a `!` cannot be looked
+  up, and is tested against every element once for each different way it is
+  written, not once per line:
+  a wildcard on every line of that file takes about 7 seconds (about nine
+  minutes before, going by its first thousand lines), and the load report then
+  says why it was slow and what to write instead.
 - `scope=` groups matches per rack/row/room/… before wiring.
 - `mode=` is `star` (A×B, default with two selectors), `mesh` (default with
   one), `chain`, `ring`, or `pair` (A[i] to B[i]; with one selector,
@@ -430,7 +444,7 @@ part itself, [from a file that has them on its lines](#dccompact--the-same-floor
   `ports="eth0 <-> Ethernet5"` names its two ports, the first end's first;
   **hovering the cable shows each at its end** — `r01/u05 eth0 ↔ r01/leaf
   Ethernet5` — and anything else the line gives (`note="patched 2026-11"`).
-- **They start `#~`**, so every reader older than 1.61.0 — this viewer,
+- **They start `#~`**, so every reader older than 1.62.0 — this viewer,
   `dcfabric`, anything else that reads a `.dc` — skips them as comments. No
   file that does not use them changes meaning, and an older viewer draws a
   file that does exactly as this one does, without its details. Every word
@@ -479,6 +493,14 @@ back to straight lines (they stay fanned out), and a view dense enough to
 fade to a haze — more than 10,000 cables — draws them straight anyway, since
 there a curve costs half as much again to draw and cannot be told from a
 line.
+
+**Tens of thousands of cables.** Past 20,000 cables a net starts unticked
+(see [Networks](#networks)), so a big file opens on the floor alone. For the
+46,000-cable floor above, ticking the net draws every cable in under half a
+second, a pan takes a few hundredths of a second, and a zoom step about a
+third of a second: each step into a new level of detail lays the cables out
+again. Those figures are from a headless browser drawing without a graphics
+card; a desktop browser draws faster.
 
 **A bus is met along its length.** `cables=bus` on an element — a long,
 thin one, drawn across the devices it serves with `w=` — makes every cable
@@ -1921,7 +1943,9 @@ burnin      DH1/A/R01/u05   PASS
   laptop-class browser: 5 MB (142k samples) loads in under a second, 25 MB in
   ~3 s, 100 MB (2.8M samples) in ~12 s, 300 MB (8.5M samples) in ~34 s. Past
   that, split the run across several files and load them together — they merge
-  exactly as appending would, and the panel groups them by file.
+  exactly as appending would, and the panel groups them by file. A floor plan
+  is read the same way: one of 2.5 MB, wired one `link` line per cable, opens
+  in under two seconds (see [Networks](#networks)).
 - The **same test + target may repeat freely** (many runs, many instances).
   All samples are kept, and the UI reduces them with the aggregation you pick:
   mean, median, min, max, sum, count, first, last, harmonic mean, geometric
@@ -2593,8 +2617,8 @@ adds the table's cables to it instead, and leaves everything else as it is.
 - `counters` needs nothing new: its samples name the table's switches,
   which the viewer finds in the wired `.dc` the same way.
 - **Big tables stay quick**: every name is looked up in one pass, and the
-  viewer finds a rule of two exact paths by index rather than by testing
-  every element. 100,000 rows against `examples/mega.dc` (a quarter of a
+  viewer looks up each end of a rule (an exact path, as `dcfabric` writes it)
+  rather than testing every element. 100,000 rows against `examples/mega.dc` (a quarter of a
   million elements) take about 20 seconds, and the result opens in the
   viewer about a second slower than the floor plan alone.
 
@@ -2745,7 +2769,7 @@ sure of before it tries:
   selectors it writes are `kind=`, `id=` and `path=`, globs, lists and
   [ranges](#networks), and none is kept unless its rule makes exactly the
   cables the lines did. A range is written only where it is much the
-  shorter, since a viewer before 1.61.0 reads it as matching nothing. A pair
+  shorter, since a viewer before 1.62.0 reads it as matching nothing. A pair
   written twice is two cables, which no one rule makes, and stays twice.
   Lines of one net fold only with lines of the same `count=`, `gbps=` and
   `weight=`.
@@ -3372,6 +3396,9 @@ docs/feature-survey.md    26 comparable tools set beside this one, feature by
 docs/                     the results-format guide for converting data in
 tests/fixtures/           real tool output, as the contract the suite checks
 tests/run.mjs             headless test suite (node tests/run.mjs)
+tests/wired.mjs           a floor wired one link line per cable, of any size
+                          and in every way an end can be written, for the
+                          suites' timing tests (node tests/wired.mjs --help)
 tests/browser.mjs         the same for the page itself (node tests/browser.mjs) —
                           drives Chromium through the interactions that module
                           tests cannot reach. Skips with a message where

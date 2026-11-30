@@ -36,6 +36,8 @@ import { fileURLToPath } from 'node:url';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const { VERSION } = await import(join(root, 'js/version.js'));
+const { wiredLayout } = await import(join(root, 'tests/wired.mjs'));
+const { parseLayout } = await import(join(root, 'js/parse.js'));
 let failures = 0;
 let count = 0;
 let current = '';
@@ -3159,6 +3161,50 @@ await test('the About box shows the version', async () => {
   ok(/Copyright © 2026 Martin J\. Gallagher/.test(notice.about) && /GPL-3\.0-or-later/.test(notice.about)
      && /NO WARRANTY/.test(notice.about), 'About carries the copyright, the licence and the warranty disclaimer');
   ok(!/©|GPL|warranty/i.test(notice.status), 'and the status bar does not');
+});
+
+// DV-014: a 2.5 MB floor plan wired one link line per cable, its ends named
+// any way but an exact path=, took minutes to open through the file picker:
+// each line tested its two selectors against every element on the floor.
+// Looked up, it opens in a second or two. The ceiling is far above that, for
+// CI, and far below what it took.
+await test('a floor wired one line per cable opens in seconds', async () => {
+  const text = wiredLayout({ lines: 46000, form: 'mixed' });
+  ok(text.length > 2400000, `the file is the size of the owner's (${text.length} bytes)`);
+  const t0 = Date.now();
+  await page.setInputFiles('#filepicker', { name: 'wired.dc', mimeType: 'text/plain', buffer: Buffer.from(text) });
+  await page.waitForFunction(() => document.title.startsWith('hall'), null, { timeout: 60000 });
+  const ms = Date.now() - t0;
+  ok(ms < 20000, `opened and drawn through the file picker in ${ms}ms (ceiling 20 s; minutes before DV-014)`);
+  const status = () => page.evaluate(() => document.querySelector('#statusinfo').textContent);
+  ok(/^12,611 elements/.test(await status()), `every element is on the floor plan  (${(await status()).slice(0, 60)})`);
+  ok(await page.evaluate(() => document.querySelector('#notices').hidden), 'with no warning, and the report stays shut');
+  // Past 20,000 cables a net starts unticked; ticked, every cable is drawn,
+  // the lines that join one pair twice as one thicker cable.
+  const pairs = new Set(parseLayout(text).links.map((l) => `${l.a.key} ${l.b.key}`)).size;
+  await page.locator('#nets input[type=checkbox]').first().check();
+  await page.waitForTimeout(300);
+  ok((await status()).includes(` · ${pairs.toLocaleString()} links · `),
+     `ticking the net draws every one of the ${pairs.toLocaleString()} pairs the 46,000 lines join  (${(await status()).slice(0, 80)})`);
+  await wheelIn(3);
+  await page.waitForTimeout(300);
+  ok(Number(await zoom()) > 0.3, `and the floor still zooms (${await zoom()}×)`);
+});
+
+// A wildcard on every line cannot be looked up, so such a file is still slow
+// to wire: 15,000 of them test each of some 9,000 different ends against all
+// 12,611 elements, several seconds. The report then says why, and what to
+// write instead -- the page cannot say anything while it is busy, so it says
+// it after.
+await test('a slow wiring says why', async () => {
+  const text = wiredLayout({ lines: 15000, form: 'name' }).replace(/^(link data name=\S+) (name=\S+)$/gm, '$1* $2*');
+  await page.setInputFiles('#filepicker', { name: 'globbed.dc', mimeType: 'text/plain', buffer: Buffer.from(text) });
+  await page.waitForFunction(() => document.title.startsWith('hall'), null, { timeout: 120000 });
+  if (await page.evaluate(() => document.querySelector('#notices').hidden)) await page.click('#notices-btn');
+  const report = await page.evaluate(() => document.querySelector('#notices').innerText);
+  ok(/globbed\.dc: wiring the cables took [\d.]+ s, testing [\d,]+ link ends against every one of the 12,611 elements/.test(report),
+     `the report says the wiring was slow, and why  (${report.slice(0, 200).replace(/\n/g, ' | ')})`);
+  ok(/path=, name=, id=/.test(report), 'and what to write to make it quick');
 });
 
 // ------------------------------------------------------------------ done

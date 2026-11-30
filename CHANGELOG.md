@@ -12,7 +12,7 @@ command-line tools**. A file that loads today loads on every later 1.x. The
 JavaScript modules are internal: they are read, forked and patched freely, but
 their shapes are not a promise.
 
-## 1.61.0 — 2026-11-30
+## 1.62.0 — 2026-11-30
 
 The details part: what is unique to one element or one cable, kept apart
 from a `.dc`'s main lines, so they fold into ranges and rules (DV-015).
@@ -57,6 +57,58 @@ from a `.dc`'s main lines, so they fold into ranges and rules (DV-015).
   marks the values an element's details line gave (in italics, with the line
   on hover). The editor completes `#~detail` and `#~cable` lines, and the
   Syntax panel has a Details section and ranges in selectors.
+- **Merged after DV-014 (1.61.0)**, which looks up a link's ends in an index
+  rather than testing every element. The index steps aside for a range
+  (`id=u[01..20]`), which is tested against every element once per selector
+  as a wildcard is, and splits a selector on `,` and `|` only outside
+  brackets, as the selector itself now does; the tests compare the two on
+  ranges too. 1.61.0 went to DV-014, which merged first, so this is 1.62.0.
+
+## 1.61.0 — 2026-11-30
+
+A floor plan wired one `link` line per cable opens in a second or two, not
+minutes (DV-014).
+
+- **The bug:** each `link` line tested its two selectors against every
+  element on the floor, so the time grew with lines times elements. Only a
+  line whose two ends were each an exact `path=` was looked up instead (the
+  form `dcfabric links` writes). A 2.5 MB file of 46,000 lines on a floor of
+  12,611 devices, its ends written any other way — a bare path or name,
+  `name=`, `id=`, `path=` with another term after a comma — took 109 s to
+  parse: roughly 3 ms a line.
+- **Now every end that names something exactly is looked up**, from an index
+  built once per load: `path=`, `id=`, `name=`, `kind=` and any `key=value`
+  with no wildcard, a bare token with no wildcard (its id, name or path, or
+  the id of an ancestor, as before), the narrowest of several terms joined by
+  `,`, and `|` alternatives that each look up. The 2.5 MB file parses in
+  1.2 s and is on screen in 1.7 s.
+- **An end that cannot be looked up** — a wildcard, a tag, a `!` — is tested
+  against every element once for each different way it is written, rather
+  than once per line, and a wildcard's expression is built once per selector
+  rather than once per element tested, which made it ten times slower than it
+  needed to be. A wildcard on every line of a 2.3 MB file now takes about 7 s
+  (nine minutes before, by its first thousand lines).
+- **A load still slow for that reason says so.** When wiring the cables
+  takes two seconds or more, mostly in testing ends against every element,
+  the load report says how long it took, how many ends it tested, and that
+  `path=`, `name=`, `id=` or a bare name with no wildcard are looked up. The
+  page cannot say anything while it is busy, so it says it afterwards.
+- **What a rule wires is unchanged.** The index only narrows which elements
+  a rule's compiled selector is run on, and may hand it more than it picks,
+  never fewer: the same cables in the same order, the same warnings. The
+  tests compare every example, a floor built to trip a lookup (names that
+  differ only in case, a repeated rack, inherited attributes, Greek and
+  German names, a Kelvin sign and a dotted capital I) and every selector
+  form against testing every element, which `parseLayout(text, { scan: true })`
+  still does for them.
+- Tests: `tests/wired.mjs` generates a floor wired one line per cable, of any
+  size and in seven forms; `tests/run.mjs` times the owner's size (ceiling
+  15 s) and 500 wildcard lines (ceiling 5 s), counts the ends tested against
+  every element, and checks the report's note; `tests/browser.mjs` opens the
+  2.5 MB file through the file picker (ceiling 20 s), ticks its net and
+  zooms, and opens a slow one and reads the note. Two deliberate breaks of
+  the index (forgetting ancestors, dropping `|` alternatives) each fail the
+  suite.
 
 ## 1.60.0 — 2026-11-24
 
