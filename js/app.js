@@ -16,7 +16,7 @@ import {
   hostTip, renderNets, renderNotices, renderOverlays, renderTree, renderWarnings, switchTip,
 } from './ui.js';
 import {
-  droppedLayoutsNotice, layoutNotice, plural, prefixed, resultsFileNotice,
+  droppedLayoutsNotice, layoutNotice, plural, prefixed, resultsFileNotice, slowLinksNotice,
 } from './report.js';
 import { attachHints, renderReference } from './hints.js';
 import { compactLayout, reportLines } from './compact.js';
@@ -2238,6 +2238,11 @@ function showWarnings({ open = true } = {}) {
 
 const note = (level, text, lines) => state.notices.push({ level, text, lines: lines || [] });
 const push = (notice) => state.notices.push(notice);
+// After a floor plan's notice: why its cables were slow to wire, if they were.
+const pushSlowLinks = (name) => {
+  const slow = slowLinksNotice(name, state.model.linkStats, state.model.all.length);
+  if (slow) push(slow);
+};
 
 /**
  * Drop one overlay from both maps. `key` is what they are keyed by -- file
@@ -2385,6 +2390,7 @@ async function boot() {
       loadLayoutText(await fetchText(layoutUrl), { name: layoutName });
       state.sources.set(layoutName, { kind: 'url', url: layoutUrl, layout: true });
       push(layoutNotice(layoutName, state.model.all.length, state.model.warnings));
+      pushSlowLinks(layoutName);
     } catch (err) {
       note('warn', `${layoutName}: could not be fetched -- ${err.message}`);
       state.warnings.push(`could not load layout: ${err.message}`);
@@ -2567,6 +2573,7 @@ function adoptRunModel(results, { layoutArrived = false } = {}) {
   }
   loadLayoutText(model.text, { name: label });
   push(layoutNotice(label, state.model.all.length, state.model.warnings));
+  pushSlowLinks(label);
   note('note', `${label}: the layout ${name} was made on (sha256 ${model.sha256.slice(0, 12)}…), loaded from it`);
   return true;
 }
@@ -2622,6 +2629,7 @@ async function ingestFiles(items) {
     if (layouts.length > 1) push(droppedLayoutsNotice(layouts.map((l) => l.name)));
     loadLayoutText(last.text, { name: last.name });
     push(layoutNotice(last.name, state.model.all.length, state.model.warnings));
+    pushSlowLinks(last.name);
   }
 
   const adopted = results.length ? adoptRunModel(results, { layoutArrived: layouts.length > 0 }) : false;
