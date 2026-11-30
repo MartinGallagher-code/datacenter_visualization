@@ -12,6 +12,52 @@ command-line tools**. A file that loads today loads on every later 1.x. The
 JavaScript modules are internal: they are read, forked and patched freely, but
 their shapes are not a promise.
 
+## 1.61.0 — 2026-11-30
+
+The details part: what is unique to one element or one cable, kept apart
+from a `.dc`'s main lines, so they fold into ranges and rules (DV-015).
+
+- **`#~detail PATH key=value +tag`** gives one element, by its path, values
+  of its own; **`#~cable NET PATH PATH key=value`** gives one cable, by its
+  net and its two ends, a line for each cable (the first line to the first
+  cable of a `count=2` pair). Both are applied as the file is read, exactly
+  as if written on the element's own line, so search, filters, link rules,
+  results files and the inspector all see them. They start `#~`, so every
+  reader before this one skips them as comments: no file that does not use
+  them changes meaning, and an older viewer draws a file that does the same,
+  without its details.
+- **Mistakes are said on their own line**, never guessed at: details for a
+  path no element has (naming one that differs only in case), a path given
+  details twice, a value its own line sets too (the line's is kept), a
+  setting that places or makes the element (`u=`, `at=`, `id=`, `model=` and
+  the like) or that makes a cable (a rule's options), a cable detail for two
+  ends no cable of that net joins, and more cable details than cables.
+- **Ranges in link selectors**: `id=u[01..20]`, `path=hall/a/r[01..04]/u[01..20]`,
+  `R[1..4,7..10]`, `[web|db]` each pick exactly what the same range makes as
+  ids, padding and all; commas and bars inside the brackets belong to the
+  range. A selector that held brackets before still matches what it did.
+- **`dccompact` moves what keeps lines apart into the details part.** A
+  value only some neighbouring lines have, and that the viewer does not read
+  (a `serial=`, a `mac=`, a `+asset1234` tag), moves to a `#~detail` line at
+  the end of the file where that lets the lines merge; `name=`, `role=`,
+  every setting the viewer reads, `+switch`, and anything a link rule or a
+  model line names stay where they are. A folded link line's comment
+  becomes a `#~cable` line per cable (`ports="Ethernet49 <-> Ethernet1"`),
+  rather than a comment above the rule. The check compares every element's
+  values and every cable's details, so nothing is lost. `--no-details` keeps
+  everything on its line, as 1.60.0 did.
+- **`dccompact` folds links with ranges** where a glob would take too many
+  ends and a list would be too long: servers 1-12 to one leaf and 13-20 to
+  another fold into two rules, `id=u[01..12]` and `id=u[13..20]`.
+- **The report says why lines stayed apart**: the value they differ in, and
+  why it stays (`name= (web, db), which results files find elements by`).
+  It counts the details lines apart from the rest.
+- **Hovering a cable shows its ports**, each at its end (`u05 eth0 ↔ leaf1
+  Ethernet5`), and anything else its `#~cable` line gives. The inspector
+  marks the values an element's details line gave (in italics, with the line
+  on hover). The editor completes `#~detail` and `#~cable` lines, and the
+  Syntax panel has a Details section and ranges in selectors.
+
 ## 1.60.0 — 2026-11-24
 
 Each cable its own speed in `dcfabric` (DV-012, for arista_tools AT-009).

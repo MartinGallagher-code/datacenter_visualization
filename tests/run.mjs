@@ -49,7 +49,9 @@ import { compileQuery, applyFilter } from '../js/filter.js';
 import { ramp, categoricalColor, colorFor, contrastInk } from '../js/palette.js';
 import { referenceSnippets, suggestionsFor } from '../js/hints.js';
 import { VERSION } from '../js/version.js';
-import { compactLayout, drawingOf, rangeSpec, reportLines, sameDrawing } from '../js/compact.js';
+import {
+  compactLayout, drawingDifference, drawingOf, rangeSpec, reportLines, sameDrawing, STANDARD_KEYS,
+} from '../js/compact.js';
 import { checkAdded, resolveNames, unsafePath } from '../js/dclinks.mjs';
 import {
   classify, formatSize, matchesFilter, namedAsData, pathLabel, readable, sortEntries, treeFromFiles,
@@ -7443,6 +7445,12 @@ if (python.error) {
 {
   const compactOf = (text, opts) => compactLayout(text, opts);
   const same = (a, b) => sameDrawing(a, b) === null;
+  // The same, but for the details the cables gained from their link lines'
+  // comments, which the original carries only as comments.
+  const sameButCableDetails = (a, b) => {
+    const strip = (d) => ({ ...d, cables: d.cables.map((c) => c.split('\u0001').slice(0, 6).join('\u0001')).sort() });
+    return drawingDifference(strip(drawingOf(parseLayout(a))), strip(drawingOf(parseLayout(b)))) === null;
+  };
 
   // The range writer is expand.js run backwards: each shape it reads.
   const nums = (lo, hi, pad = 0, step = 1) => {
@@ -7495,7 +7503,8 @@ if (python.error) {
   const kept = [
     ['numbers padded differently', 'dc D\n  node u9\n  node u010\n', /not padded alike/],
     ['an attribute that differs', 'dc D\n  node u1 role=a\n  node u2 role=b\n', null],
-    ['a tag that differs', 'dc D\n  node u1 +a\n  node u2 +b\n', null],
+    ['a tag a link rule names', 'dc D\n  node u1 +a\n  node u2 +b\nlink n +a +b\n', /tags \(\+a, \+b\)/],
+    ['a name that differs', 'dc D\n  node u1 name=web\n  node u2 name=db\n', /name= \(web, db\), which results files find/],
     ['a child that differs', 'dc D\n  rack r1\n    node a\n  rack r2\n    node b\n', null],
     ['a comment between', 'dc D\n  node u1\n  # the next one is spare\n  node u2\n', null],
     ['{i}', 'dc D\n  node u1 name=x{i}\n  node u2 name=x{i}\n', /\{i\}/],
@@ -7574,11 +7583,16 @@ if (python.error) {
     const t0 = Date.now();
     const out = compactOf(text);
     const ms = Date.now() - t0;
-    ok(out.report.linesAfter <= out.report.linesBefore, `compact: ${file} is no longer than it was`);
+    // The details part is written a line an element and a cable, so a file
+    // can grow; what it holds besides is never longer.
+    ok(out.report.linesAfter - out.report.detailsAfter <= out.report.linesBefore - out.report.detailsBefore,
+       `compact: ${file}'s main lines are no more than they were  (${out.report.linesBefore} → ${out.report.linesAfter}, `
+       + `${out.report.detailsAfter} of them details)`);
     if (!out.changed) {
       eq(out.text, text, `compact: ${file} has nothing to compact, and comes back as it was`);
     } else {
-      ok(same(text, out.text), `compact: ${file} draws the same compacted`);
+      ok(out.report.commentsToDetails ? sameButCableDetails(text, out.text) : same(text, out.text),
+         `compact: ${file} draws the same compacted${out.report.commentsToDetails ? ', its cables now with their ports' : ''}`);
       eq(compactOf(out.text).text, out.text, `compact: and compacting ${file} again changes nothing`);
     }
     // mega.dc is 256,000 elements and 561,000 cables: the README says how
@@ -7602,9 +7616,9 @@ if (python.error) {
     eq(parseLayout(`${text.replace(/^link data .*$/gm, '')}\nlink data leaf* mode=pair count=2\nlink data leaf* spine* count=2\n`)
       .links.length, 42, 'compact: (the bare glob really does make 42 cables)');
     ok(!/^link \S+ (?:[^ ]+ )?(?:leaf|spine)\*/m.test(out.text), 'compact: and no bare glob is written');
-    const kept = compactOf(text);
+    const kept = compactOf(text, { details: false });
     ok(kept.text.includes('# leaf1 spine1: Ethernet49 <-> Ethernet1, Ethernet50 <-> Ethernet2'),
-       'compact: by default each folded line’s port comment is kept, with the pair it named');
+       'compact: with no details part, each folded line’s port comment is kept above, with the pair it named');
     eq(kept.report.commentsKept, 10, 'compact: all ten of them');
   }
 
@@ -7684,7 +7698,8 @@ if (python.error) {
   {
     const out = compactOf(readFileSync(join(root, 'examples/fabric/fabric.dc'), 'utf8'));
     const lines = reportLines(out.report);
-    eq(lines[0], '29 lines → 27 lines; the same 9 elements and 20 cables, checked', 'report: lines, elements and cables');
+    eq(lines[0], '29 lines → 39 lines, 20 of them details; the same 9 elements and 20 cables, checked',
+       'report: lines, how many are details, elements and cables');
     ok(lines.includes('6 lines merged into 2 ranges') && lines.includes('10 link lines folded into 2 rules'),
        `report: what was merged  (${lines.join(' | ')})`);
     eq(reportLines(compactOf('dc D\n  node a\n').report)[0], '2 lines, 2 elements and 0 cables: nothing to compact',
@@ -7702,7 +7717,8 @@ if (python.error) {
     const piped = tool([], fabricText);
     eq(piped.status, 0, 'dccompact reads standard input');
     eq(piped.stdout, compactLayout(fabricText).text, 'and writes the compacted layout to standard output');
-    ok(/^dccompact: standard input: 29 lines → 27 lines/.test(piped.stderr), `with the report on standard error  (${piped.stderr.split('\n')[0]})`);
+    ok(/^dccompact: standard input: 29 lines → 39 lines, 20 of them details/.test(piped.stderr),
+       `with the report on standard error  (${piped.stderr.split('\n')[0]})`);
     eq(tool(['-q', '-'], fabricText).stderr, '', '-q says nothing');
     eq(tool(['--drop-comments', join(root, 'examples/fabric/fabric.dc')]).stdout,
        compactLayout(fabricText, { comments: 'drop' }).text, '--drop-comments, from a file');
@@ -7727,6 +7743,277 @@ if (python.error) {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  }
+}
+
+// ------------------------------------------------- the details part (DV-015)
+// What is unique to one element or one cable, kept apart from the main lines
+// as #~detail and #~cable lines and applied as the file is read; ranges in
+// link selectors; and dccompact moving what keeps lines apart into the
+// details part, so that the lines merge and the links fold.
+{
+  const compactOf = (text, opts) => compactLayout(text, opts);
+  const same = (a, b) => sameDrawing(a, b) === null;
+  const warns = (m, re) => m.warnings.some((w) => re.test(w));
+  const mainLines = (t) => t.split('\n').filter((l) => l.trim() && !l.trimStart().startsWith('#'));
+
+  // Applied exactly as if written on the element's own line.
+  {
+    const inline = ['dc hall', '  rack r1 u=8 owner=ops serial=R1 +cage7',
+      '    node u1 role=server serial=SN1 mac=aa +asset1 name=web1', '    node u2 role=server'].join('\n');
+    const split = ['dc hall', '  rack r1 u=8', '    node u1 role=server', '    node u2 role=server',
+      '#~detail hall/r1 owner=ops serial=R1 +cage7', '#~detail hall/r1/u1 serial=SN1 mac=aa +asset1 name=web1'].join('\n');
+    eq(sameDrawing(inline, split), null, 'details: an element given values by #~detail is the element written with them on its line');
+    const m = parseLayout(split);
+    const u1 = m.byKey.get('hall/r1/u1');
+    const u2 = m.byKey.get('hall/r1/u2');
+    eq([u1.name, u1.attrs.serial, u1.attrsEff.owner, [...u1.tagsAll].sort()], ['web1', 'SN1', 'ops', ['asset1', 'cage7']],
+       'details: its name, its own values, and what it inherits');
+    eq([u2.attrsEff.owner, u2.attrsEff.serial, [...u2.tagsAll]], ['ops', 'R1', ['cage7']],
+       'details: a rack’s are inherited by what it holds, and a node takes none of its sibling’s');
+    eq(m.warnings, [], 'details: and there is nothing to warn of');
+    eq(m.details.elements.get(u1).line, 6, 'details: the model knows which line gave them');
+    eq(m.all.filter(compileSelector('serial=SN1')).map((el) => el.path), ['hall/r1/u1'],
+       'details: a selector finds an element by a value from its details line');
+    ok(m.resolve('web1') === u1, 'details: and a results file by a name= from it');
+    eq(parseLayout(`${split}\nnet n\nlink n +asset1 role=server,!+asset1\n`).links.length, 1,
+       'details: a link rule selects on a tag from a details line');
+    const range = parseLayout('dc D\n  node u[1..3] role=x\n#~detail D/u2 serial=S2 +t2\n');
+    eq(range.all.slice(1).map((el) => [el.attrs.serial ?? '', [...el.tags].join()]), [['', ''], ['S2', 't2'], ['', '']],
+       'details: one element of a range takes them, and its siblings, which share its line, do not');
+    // Wherever a details line stands, it takes no place in the tree.
+    const between = parseLayout('dc D\n  rack r1\n#~detail D/r1/u1 serial=1\n    node u1\n');
+    eq([between.byKey.get('D/r1/u1') && between.byKey.get('D/r1/u1').attrs.serial, between.warnings],
+       ['1', []], 'details: a details line between a rack and what it holds leaves the rack holding it');
+    // No word is taken from the element kinds: only #~detail and #~cable mean anything.
+    const kinds = parseLayout('dc D\n  detail x\n  cable y\n# detail D/x serial=1\n#~details D/x serial=2\n');
+    eq(kinds.all.map((el) => [el.kind, el.attrs.serial ?? '']), [['dc', ''], ['detail', ''], ['cable', '']],
+       'details: a kind called detail or cable is still a kind, and # detail and #~details are still comments');
+  }
+
+  // Cable details: one line a cable, the first to the first of a pair.
+  {
+    const m = parseLayout(['dc D', '  node a', '  node b', 'net n', 'net m', 'link n a b count=2', 'link m a b',
+      '#~cable n D/b D/a ports="Ethernet1 <-> eth0"', '#~cable n D/a D/b ports="eth1 <-> Ethernet2" +spare',
+      '#~cable m D/a D/b note=mgmt'].join('\n'));
+    const of = (net) => m.links.filter((l) => l.net === net).map((l) => m.details.cables.get(l))
+      .map((d) => d && [d.from.id, d.to.id, d.attrs, d.tags]);
+    eq(of('n'), [['b', 'a', { ports: 'Ethernet1 <-> eth0' }, []], ['a', 'b', { ports: 'eth1 <-> Ethernet2' }, ['spare']]],
+       'details: a count=2 pair’s two cables take one #~cable line each, in order, whichever end is named first');
+    eq(of('m'), [['a', 'b', { note: 'mgmt' }, []]], 'details: and a cable of another net between the same two, its own');
+    eq(m.warnings, [], 'details: with nothing to warn of');
+  }
+
+  // Mistakes: each said on its own line, and what it got wrong left out.
+  {
+    const m = parseLayout([
+      'dc D', '  rack r1', '    node u1 role=x', '    node u2 role=x', 'net n', 'link n u1 r1',
+      '#~detail D/r1/u9 serial=1',             // 7
+      '#~detail D/R1/u1 serial=1',             // 8
+      '#~detail D/r1/u1 serial=1 u=4 at=2',    // 9
+      '#~detail D/r1/u1 mac=2',                // 10
+      '#~detail serial=3',                     // 11
+      '#~cable n D/r1/u1 D/r1 ports=x gbps=4', // 12
+      '#~cable n D/r1/u1 D/r1 ports=y',        // 13
+      '#~cable n D/r1/u1 D',                   // 14
+      '#~cable x D/r1/u1 D/r1',                // 15
+      '#~cable n D/r1/u1 D/nope',              // 16
+      '#~cable n D/r1/u1',                     // 17
+      '#~detail D/r1/u2 role=y rack=1',        // 18
+      '#~detail D/r1 gbps=fast',               // 19
+    ].join('\n'));
+    const expect = [
+      [/^line 7: #~detail D\/r1\/u9: no element has that path -- ignored$/, 'a path no element has'],
+      [/^line 8: #~detail D\/R1\/u1: no element has that path -- did you mean D\/r1\/u1\?/, 'one that differs only in case, with the one meant'],
+      [/^line 9: #~detail D\/r1\/u1: u= shapes the floor plan/, 'u=, which places the element'],
+      [/^line 9: #~detail D\/r1\/u1: at= shapes the floor plan/, 'and at='],
+      [/^line 10: #~detail D\/r1\/u1: this element's details are on line 9 already/, 'a path given details twice'],
+      [/^line 11: #~detail needs the path/, 'a details line with no path'],
+      [/^line 12: #~cable n D\/r1\/u1 D\/r1: gbps= makes the cables/, 'a cable detail that would change the cable'],
+      [/^line 13: .*one cable joins those two on net n, and this is detail line 2/, 'more cable details than cables'],
+      [/^line 14: .*no cable of net n joins those two/, 'two ends no cable joins'],
+      [/^line 15: .*there is no net called x/, 'a net there is not'],
+      [/^line 16: .*no element has the path D\/nope/, 'an end no element is'],
+      [/^line 17: #~cable needs a net and the paths/, 'a cable detail with one end'],
+      [/^line 18: #~detail D\/r1\/u2: role= is on the element's own line too \(line 4\) -- its role=x is kept/, 'a value its own line gives too'],
+      [/^line 19: #~detail D\/r1: gbps=fast is not a number/, 'a value the viewer reads, checked as on a line'],
+    ];
+    for (const [re, what] of expect) ok(warns(m, re), `details: said, with its line: ${what}  (${m.warnings.filter((w) => /^line /.test(w)).length} said)`);
+    const u1 = m.byKey.get('D/r1/u1');
+    const u2 = m.byKey.get('D/r1/u2');
+    eq([u1.attrs, u1.uSize, u2.attrs], [{ role: 'x', serial: '1' }, 1, { role: 'x', rack: '1' }],
+       'details: what is wrong is left out, and the rest applied');
+    eq(m.details.cables.get(m.links[0]).attrs, { ports: 'x' }, 'details: a cable keeps the rest of its line');
+  }
+
+  // Ranges in link selectors: exactly what the same range makes as ids.
+  {
+    const m = parseLayout('dc D\n  rack r[01..04]\n    node u[01..12]\n    node "[spare]"\n    node spare\n');
+    const n = (sel) => m.all.filter(compileSelector(sel)).length;
+    eq(n('id=u[01..10]'), 40, 'selector ranges: id=u[01..10], ten ids in each of four racks');
+    eq(n('id=u[1..10]'), 4, 'selector ranges: padded as the range is, so u[1..10] takes u10 but not u01');
+    eq(n('path=D/r[01..02]/u[01..03]'), 6, 'selector ranges: two in one path');
+    eq(n('id=u[01..02,11],kind=node'), 12, 'selector ranges: a comma inside the brackets belongs to the range');
+    eq(n('id=u[01|05]|id=u12'), 12, 'selector ranges: and so does a bar');
+    eq(n('name=[spare]'), 8, 'selector ranges: a name that already holds brackets still matches as written (and spare, which the range makes)');
+    eq(n('id=R[1..4'), 0, 'selector ranges: a bracket never closed is only a character');
+    eq(n('id=u[x..1]'), 0, 'selector ranges: a range that does not expand matches only as written');
+    eq(n('+x[1..2]'), 0, 'selector ranges: in a tag too');
+    const wired = parseLayout('dc D\n  rack r[1..2]\n    node u[01..20]\n    node lf\nnet n\nlink n id=u[01..12] id=lf scope=rack\n');
+    eq(wired.links.length, 24, 'selector ranges: a link rule wires exactly the ends its range names');
+  }
+
+  // The floor from DV-015's research: four racks, a leaf and twenty servers
+  // each, and a link line for every server's cable to its leaf.
+  const floor = ({ unique = false, comments = false, names = false, split = false } = {}) => {
+    const pad = (v) => String(v).padStart(2, '0');
+    const lines = ['dc hall', '  row a'];
+    let asset = 9100;
+    for (let r = 1; r <= 4; r++) {
+      lines.push(`    rack r0${r} u=42`, `      node leaf${r} at=42 role=leaf +switch`);
+      if (split) lines.push(`      node lfb at=41 role=leaf +switch`);
+      for (let u = 1; u <= 20; u++) {
+        // A serial is the maker's, nothing the layout's ids could write.
+        const extra = (unique ? ` serial=SN${(r * 7919 + u * 104729) % 1000003} mac=b8:ce:f6:${r}0:82:${pad(u)} +asset${asset++}` : '')
+          + (names ? ` name=web-${['prod', 'test'][u % 2]}-${r * 20 + u}` : '');
+        lines.push(`      node u${pad(u)} role=server${extra}`);
+      }
+    }
+    lines.push('', 'net data');
+    for (let r = 1; r <= 4; r++) {
+      for (let u = 1; u <= 20; u++) {
+        const leaf = split && u > 12 ? 'lfb' : `leaf${r}`;
+        lines.push(`link data path=hall/a/r0${r}/u${pad(u)} path=hall/a/r0${r}/${leaf}${comments ? `  # eth0 <-> Ethernet${u}` : ''}`);
+      }
+    }
+    return `${lines.join('\n')}\n`;
+  };
+  const sameButCableDetails = (a, b) => {
+    const strip = (d) => ({ ...d, cables: d.cables.map((c) => c.split('\u0001').slice(0, 6).join('\u0001')).sort() });
+    return drawingDifference(strip(drawingOf(parseLayout(a))), strip(drawingOf(parseLayout(b)))) === null;
+  };
+  {
+    const plain = compactOf(floor());
+    const text = floor({ unique: true, comments: true });
+    const full = compactOf(text);
+    eq(mainLines(full.text), mainLines(plain.text),
+       'compact: with its own serial, MAC and tag on every server and a port on every cable, the floor has the main lines it has without them');
+    eq(mainLines(full.text).length, 16, `compact: sixteen of them  (${full.report.linesBefore} → ${full.report.linesAfter})`);
+    ok(sameButCableDetails(text, full.text), 'compact: and draws the same');
+    eq([full.report.moved, full.report.details, full.report.commentsToDetails], [240, { elements: 80, cables: 80 }, 80],
+       'compact: 240 values to 80 #~detail lines, and 80 ports to 80 #~cable lines');
+    const m = parseLayout(full.text);
+    eq([m.byKey.get('hall/a/r03/u17').attrs, [...m.byKey.get('hall/a/r03/u17').tags]],
+       [{ role: 'server', serial: `SN${(3 * 7919 + 17 * 104729) % 1000003}`, mac: 'b8:ce:f6:30:82:17' }, ['asset9156']],
+       'compact: each server keeps its own values');
+    const ports = new Set(m.links.map((l) => m.details.cables.get(l)).filter(Boolean).map((d) => `${d.from.path} ${d.to.path} ${d.attrs.ports}`));
+    ok(ports.size === 80 && ports.has('hall/a/r02/u07 hall/a/r02/leaf2 eth0 <-> Ethernet7'),
+       `compact: and every cable its port, between the two ends its line named first and second  (${ports.size})`);
+    eq(m.warnings, [], 'compact: the details part reads back with nothing to warn of');
+    ok(new RegExp(`^#~detail hall/a/r01/u01 serial=SN${7919 + 104729} mac=b8:ce:f6:10:82:01 \\+asset9100$`, 'm').test(full.text),
+       'compact: a #~detail line gives the values in the order its line had them');
+    eq(compactOf(full.text).text, full.text, 'compact: and compacting it again changes nothing');
+    ok(reportLines(full.report).some((l) => /^240 values that kept lines apart moved to 80 #~detail lines/.test(l)),
+       `compact: the report says what moved  (${reportLines(full.report).join(' | ')})`);
+
+    // The check has to be able to fail on a detail, too.
+    const elementsOnly = floor({ unique: true });
+    const short = compactOf(elementsOnly).text;
+    eq(sameDrawing(elementsOnly, short), null, 'check: the compacted floor with its serials passes');
+    const mutations = [
+      ['a serial changed', short.replace(`serial=SN${7919 + 104729} `, 'serial=SN1 ')],
+      ['a details line dropped', short.replace(/^#~detail hall\/a\/r04\/u20 .*\n/m, '')],
+      ['a tag dropped', short.replace(' +asset9100', '')],
+      ['details given to another element', short.replace('#~detail hall/a/r01/u01 ', '#~detail hall/a/r01/leaf1 ')],
+    ];
+    for (const [what, mutated] of mutations) ok(mutated !== short && sameDrawing(elementsOnly, mutated) !== null, `check: fails when ${what}`);
+    const cables = (t) => drawingOf(parseLayout(t)).cables;
+    ok(JSON.stringify(cables(full.text)) !== JSON.stringify(cables(full.text.replace('Ethernet7"', 'Ethernet8"'))),
+       'check: and when a cable’s port changes');
+    ok(JSON.stringify(cables(full.text)) !== JSON.stringify(cables(full.text.replace(/^#~cable .*\n/m, ''))),
+       'check: or a #~cable line goes');
+  }
+  {
+    // What stays: name=, which results files find elements by, and anything a link rule names.
+    const named = compactOf(floor({ names: true }));
+    eq(mainLines(named.text).length, mainLines(floor({ names: true })).length - 79, 'compact: a name= not made from ids keeps its lines, and only the links fold');
+    ok(named.report.left.some((l) => /name= \(web-test-21, web-prod-22\), which results files find elements by/.test(l.why)),
+       `compact: and the report says which value, and why it stays  (${JSON.stringify(named.report.left[0])})`);
+    const rule = compactOf(`${floor({ unique: true })}net mgmt\nlink mgmt mac=b8:ce:f6:10:82:01 path=hall/a/r01/leaf1\n`);
+    ok(!rule.text.includes('#~detail')
+       && rule.report.left.some((l) => /mac= \(b8:ce:f6:10:82:01, b8:ce:f6:10:82:02\), which a link rule or a model line names/.test(l.why)),
+       `compact: a key a link rule selects on stays on its line, and the report says so  (${JSON.stringify(rule.report.left[0])})`);
+    // A value placeholders can write is written with them, not moved.
+    const lifted = compactOf(floor().replace(/^(      node u(\d\d) role=server)$/gm, '$1 host=r-u$2'));
+    ok(!lifted.text.includes('#~detail') && lifted.text.includes('node u[01..20] role=server host=r-{id}'),
+       'compact: a value that only repeats the id becomes a placeholder, and stays on the line'
+       + `  (${mainLines(lifted.text).find((l) => l.includes('u[01'))})`);
+    const off = compactOf(floor({ unique: true, comments: true }), { details: false });
+    ok(!off.text.includes('#~') && off.text.includes('# path=hall/a/r01/u01 path=hall/a/r01/leaf1: eth0 <-> Ethernet1'),
+       'compact: details: false keeps every value on its line, and the ports as comments');
+    const dropped = compactOf(floor({ comments: true }), { comments: 'drop' });
+    ok(!dropped.text.includes('#~') && dropped.report.commentsDropped === 80, 'compact: --drop-comments drops the ports, as it did');
+  }
+  {
+    // Ranges where a glob takes too many ends and a list would be long.
+    const text = floor({ split: true });
+    const out = compactOf(text);
+    const rules = out.text.split('\n').filter((l) => l.startsWith('link'));
+    eq(rules, ['link data id=u[01..12] id=leaf* scope=rack', 'link data id=u[13..20] id=lfb scope=rack'],
+       'compact: servers 1-12 to one leaf and 13-20 to another fold into two rules, by range');
+    ok(same(text, out.text), 'compact: making exactly the cables the lines did');
+    ok(!rules.some((l) => /id=u\*/.test(l)), 'compact: and id=u*, which would take every server, is not written');
+    eq(compactOf(out.text).text, out.text, 'compact: and compacting them again changes nothing');
+  }
+  // The two fabric examples: every port kept as a cable detail, the same cables.
+  for (const file of ['examples/fabric/fabric.dc', 'examples/fabric-links/wired.dc']) {
+    const text = readFileSync(join(root, file), 'utf8');
+    const out = compactOf(text);
+    ok(sameButCableDetails(text, out.text), `compact: ${file}: the same elements and cables`);
+    const want = [];
+    const before = parseLayout(text);
+    for (const line of text.split('\n')) {
+      const mm = /^link data (\S+) (\S+) count=2\s+# (.*)$/.exec(line);
+      if (!mm) continue;
+      const end = (sel) => before.all.find(compileSelector(sel)).path;
+      for (const ports of mm[3].split(', ')) want.push(`${end(mm[1])} ${end(mm[2])} ${ports}`);
+    }
+    const m = parseLayout(out.text);
+    const got = m.links.map((l) => m.details.cables.get(l)).filter(Boolean).map((d) => `${d.from.path} ${d.to.path} ${d.attrs.ports}`);
+    eq([got.length, got.sort()], [20, want.sort()], `compact: ${file}: every port kept, on its own cable, the first end’s first`);
+    eq(compactOf(out.text).text, out.text, `compact: ${file}: and compacting it again changes nothing`);
+  }
+  // Time: compacted, a floor with unique values parses no slower than its
+  // long form, which is a line per server and per cable.
+  {
+    const pad = (v) => String(v).padStart(2, '0');
+    const lines = ['dc hall', '  row a'];
+    for (let r = 1; r <= 40; r++) {
+      lines.push(`    rack r${pad(r)} u=48`, '      node leaf at=48 role=leaf +switch');
+      for (let u = 1; u <= 40; u++) lines.push(`      node u${pad(u)} role=server serial=S${r}x${u} +a${r}x${u}`);
+    }
+    lines.push('net data');
+    for (let r = 1; r <= 40; r++) for (let u = 1; u <= 40; u++) lines.push(`link data path=hall/a/r${pad(r)}/u${pad(u)} path=hall/a/r${pad(r)}/leaf  # eth0 <-> Ethernet${u}`);
+    const long = `${lines.join('\n')}\n`;
+    const t0 = Date.now();
+    const out = compactOf(long);
+    const compactMs = Date.now() - t0;
+    const parseMs = (t) => {
+      let best = Infinity;
+      for (let i = 0; i < 3; i++) { const t1 = performance.now(); parseLayout(t); best = Math.min(best, performance.now() - t1); }
+      return best;
+    };
+    const [a, b] = [parseMs(long), parseMs(out.text)];
+    eq(mainLines(out.text).length, 7, `compact: 1,600 servers with their own values come down to seven main lines, in ${compactMs}ms`);
+    ok(b <= a * 1.5 + 25, `compact: and parse no slower than the long file  (${Math.round(a)}ms long, ${Math.round(b)}ms compacted)`);
+    ok(compactMs < 30000, `compact: in ${compactMs}ms`);
+  }
+  // The help says it.
+  {
+    const help = spawnSync(process.execPath, [join(root, 'tools', 'dccompact'), '--help'], { encoding: 'utf8' }).stdout;
+    ok(help.includes('--no-details') && help.includes('#~detail') && help.includes('#~cable'), 'dccompact --help describes the details part and --no-details');
+    const off = spawnSync(process.execPath, [join(root, 'tools', 'dccompact'), '--no-details', '-q'], { encoding: 'utf8', input: floor({ unique: true }) });
+    ok(off.status === 0 && !off.stdout.includes('#~'), 'dccompact --no-details writes no details part');
   }
 }
 

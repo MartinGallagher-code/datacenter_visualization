@@ -2691,6 +2691,62 @@ await test('a bond with balance=even', async () => {
   ok(nics.length > 0 && nics.every((x) => x === 50), `every NIC carries exactly half  (${nics.join(', ')}%)`);
 }, { url: '?layout=fx/bonded-even.dc' });
 
+// The details part (DV-015): an element's values from its #~detail line
+// are its own -- the filter finds it by them, the inspector shows them, in
+// italics, with the line they came from -- and a cable's ports from its
+// #~cable line show when it is hovered, each at its own end.
+await test('the details part', async () => {
+  await openLayout([
+    'dc D',
+    '  row A dir=x',
+    '    rack r1 u=8',
+    '      node leaf at=8 role=leaf +switch',
+    '      node u[1..2] role=server',
+    'net data gbps=25',
+    'link data role=server role=leaf scope=rack',
+    '#~detail D/A/r1/u2 serial=SN77 +asset9',
+    '#~cable data D/A/r1/u1 D/A/r1/leaf ports="eth0 <-> Ethernet1"',
+    '#~cable data D/A/r1/leaf D/A/r1/u2 ports="Ethernet2 <-> eth0"',
+  ].join('\n'));
+  await page.locator('#btn-fit').click().catch(() => {});
+  await page.waitForTimeout(400);
+  await page.fill('#filter', 'serial=SN77');
+  await page.waitForTimeout(400);
+  eq(await page.evaluate(() => document.querySelector('#filter-count').textContent), '1 / 6',
+     'the filter finds an element by a value from its details line, and only that one');
+  await page.evaluate(() => [...document.querySelectorAll('#tree .tree-row')].find((r) => /^u2/.test(r.innerText.trim())).click());
+  await page.waitForTimeout(200);
+  const shown = await page.evaluate(() => {
+    const dt = [...document.querySelectorAll('#inspector dt.from-detail')].map((d) => [d.textContent, d.title, d.nextElementSibling.textContent]);
+    const tags = [...document.querySelectorAll('#inspector .tag')].map((t) => t.textContent);
+    return { dt, tags };
+  });
+  eq(shown.dt, [['serial', 'from its details line, line 8', 'SN77']], 'the inspector shows the value, marked as from its details line');
+  ok(shown.tags.includes('asset9'), `and the tag it gives  (${shown.tags.join(' ')})`);
+  await page.fill('#filter', '');
+  await page.waitForTimeout(400);
+  // Sweep the floor for each server's cable to its leaf.
+  const tips = await page.evaluate(() => {
+    const c = document.querySelector('#view');
+    const r = c.getBoundingClientRect();
+    const seen = new Set();
+    for (let y = 4; y < r.height; y += 3) {
+      for (let x = 4; x < r.width; x += 3) {
+        c.dispatchEvent(new PointerEvent('pointermove', { clientX: r.left + x, clientY: r.top + y, bubbles: true }));
+        const tip = document.querySelector('#tooltip');
+        if (tip.hidden) continue;
+        if (/Ethernet/.test(tip.textContent)) seen.add(tip.textContent.replace(/\n/g, ' | '));
+      }
+    }
+    return [...seen].sort();
+  });
+  ok(tips.includes('data: r1/leaf ↔ r1/u1 | 1 cable · 25G | r1/u1 eth0 ↔ r1/leaf Ethernet1')
+     && tips.includes('data: r1/leaf ↔ r1/u2 | 1 cable · 25G | r1/leaf Ethernet2 ↔ r1/u2 eth0'),
+     `hovering a cable shows its ports, each at its own end, as its #~cable line names them  (${tips.join(' || ')})`);
+  ok(tips.some((t) => /2 cables .*\| r1\/u1 eth0 ↔ r1\/leaf Ethernet1 \| r1\/leaf Ethernet2 ↔ r1\/u2 eth0$/.test(t)),
+     'and where two are drawn as one, the ports of each');
+});
+
 // cables=bus: a bus drawn across the registers it serves, each register's
 // cable dropping straight onto it rather than all meeting it at one end.
 // On the page: counted, drawn, and found under the pointer.
