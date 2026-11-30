@@ -20,6 +20,17 @@
 //     link <net> <selectorA> [<selectorB>] [scope=rack] [mode=star|mesh|chain|ring|pair]
 //          [cap=N] [splice=N] [gbps=N] [weight=N]
 //
+// And the details part, what is unique to one element or one cable, kept out
+// of the main lines so they can be written as ranges (DV-015):
+//
+//     #~detail <path> [key=value ...] [+tag ...]
+//     #~cable <net> <path> <path> [key=value ...] [+tag ...]
+//
+// Each is applied as the file is read, exactly as if it were written on the
+// element's own line (or the cable's), so search, filters, link rules and
+// results files all see it. They start #~ so a reader that predates them
+// skips them as comments: no file that does not use them changes meaning.
+//
 // Scale notes: a hyperscale campus is a few hundred thousand elements, so the
 // element records lean on structural sharing -- inherited attributes live on the
 // prototype chain and tag sets are shared between siblings with identical tags.
@@ -145,11 +156,27 @@ function readAttrs(tokens) {
 
 // ---------------------------------------------------------------- syntax tree
 
+// A details line: `#~detail` or `#~cable`, then the rest of the line read the
+// way any line is. To every reader before them it is a comment.
+export const DETAIL_LINE = /^[ \t]*#~(detail|cable)(?=[ \t]|$)/i;
+
 function buildSyntaxTree(text, warnings) {
-  const root = { kind: '@root', children: [], indent: -1 };
+  const root = { kind: '@root', children: [], indent: -1, details: [] };
   const stack = [root];
 
   text.split(/\r?\n/).forEach((raw, lineNo) => {
+    // A details line belongs to no element and takes no place in the tree,
+    // the way a comment takes none: it is gathered here, wherever it stands.
+    const detail = DETAIL_LINE.exec(raw);
+    if (detail) {
+      const tokens = tokenize(raw.slice(detail[0].length));
+      if (tokens.open) {
+        warnings.push(`line ${lineNo + 1}: a ${tokens.open} is never closed, so the rest of the line `
+          + `became one value: ${tokens[tokens.length - 1]}`);
+      }
+      root.details.push({ kind: detail[1].toLowerCase(), tokens, line: lineNo + 1 });
+      return;
+    }
     const tokens = tokenize(raw);
     if (!tokens.length) return;
     if (tokens.open) {
@@ -415,16 +442,18 @@ function checkCables(attrs, what, model, line) {
 
 const quoteTokens = (list) => list.map((t) => `"${t}"`).join(', ');
 
-function makeElement(kind, id, parent, attrs, tags, model, line) {
-  let key = parent ? `${parent.key}/${id}` : id;
-  if (model.byKey.has(key)) {
-    let n = 2;
-    while (model.byKey.has(`${key}#${n}`)) n++;
-    model.warnings.push(
-      `${line ? `line ${line}: ` : ''}duplicate path "${key}" renamed to "${key}#${n}"`);
-    key = `${key}#${n}`;
-  }
+/** The path a new element takes: its parent's and its id, or that with #2, #3, ... when it is taken. */
+function claimKey(parent, id, model, line) {
+  const key = parent ? `${parent.key}/${id}` : id;
+  if (!model.byKey.has(key)) return key;
+  let n = 2;
+  while (model.byKey.has(`${key}#${n}`)) n++;
+  model.warnings.push(
+    `${line ? `line ${line}: ` : ''}duplicate path "${key}" renamed to "${key}#${n}"`);
+  return `${key}#${n}`;
+}
 
+function makeElement(kind, id, key, parent, attrs, tags, model) {
   // Tag sets are shared: siblings with the same own-tags reuse one Set.
   const parentTags = parent ? parent.tagsAll : EMPTY_TAGS;
   let own = EMPTY_TAGS;
@@ -714,15 +743,23 @@ function materialize(syn, parent, model) {
     checkUnits(attrs, wrote, model, syn.line);
     checkColor(attrs, wrote, model, syn.line);
 
+    // What the details part gives this element, applied as if written at
+    // the end of its line: after the line's own checks (the details line had
+    // its own), and before its model's datasheet, which a line's values
+    // override. A new object, never the line's: a range's elements share it.
+    const key = claimKey(parent, id, model, syn.line);
+    let ownTags = tags;
+    const detail = model.detailsByPath ? model.detailsByPath.get(key) : undefined;
+    if (detail) ({ attrs, tags: ownTags } = withDetail(attrs, tags, detail, model, syn.line));
+
     // model= names a device defined once with a `model` line: its settings
     // and tags are this element's too, where it does not set its own.
     // Checked on the model's own line, not again on every device using it.
-    let ownTags = tags;
     if (attrs.model !== undefined && model.models.size) {
       const def = model.models.get(String(attrs.model).toLowerCase());
       if (def) {
         attrs = { ...def.attrs, ...attrs };
-        ownTags = [...def.tags, ...tags];
+        ownTags = [...def.tags, ...ownTags];
       } else {
         const guess = nearest(String(attrs.model), [...model.models.values()].map((d) => d.name));
         if (guess) {
@@ -732,7 +769,8 @@ function materialize(syn, parent, model) {
       }
     }
 
-    const el = makeElement(syn.kind, id, parent, attrs, ownTags, model, syn.line);
+    const el = makeElement(syn.kind, id, key, parent, attrs, ownTags, model);
+    if (detail) model.details.elements.set(el, detail);
 
     // U-slot bookkeeping. Auto-placed children take the lowest run of free slots
     // that fits, so an explicitly placed `tor at=42` does not shove the rest of
@@ -783,6 +821,152 @@ function materialize(syn, parent, model) {
       el.uUsed = undefined;
       el.tagCache = undefined;
     }
+  }
+}
+
+// ------------------------------------------------------------------- details
+
+// What a details line may not set. On an element: what places it, sizes it,
+// numbers it or decides whether it is made at all -- its details say what it
+// is, never where, so the floor plan is the same with or without them. On a
+// cable: its link rule's options, which make the cables.
+export const DETAIL_REFUSED = new Set(['id', 'u', 'w', 'at', 'size', 'cols', 'dir', 'gap', 'align', 'seq', 'if', 'cables', 'model']);
+export const CABLE_DETAIL_REFUSED = LINK_OPTS;
+
+/** "-- did you mean X?" for a path that differs from one there is only in its case, or ''. */
+function pathHint(model, path) {
+  if (!model.byLowerKey) {
+    model.byLowerKey = new Map();
+    for (const el of model.all) {
+      const k = el.key.toLowerCase();
+      if (!model.byLowerKey.has(k)) model.byLowerKey.set(k, el.key);
+    }
+  }
+  const near = model.byLowerKey.get(String(path).toLowerCase());
+  return near ? ` -- did you mean ${near}? Paths are matched as written` : '';
+}
+
+/**
+ * The details lines, read and checked once each: element details by path,
+ * and cable details in the order they are written. A mistake is reported on
+ * its own line, and what it got wrong is left out rather than guessed at.
+ */
+function readDetails(lines, model) {
+  const byPath = new Map();
+  const cables = [];
+  for (const d of lines) {
+    const cable = d.kind === 'cable';
+    const head = [];
+    let i = 0;
+    while (i < d.tokens.length && head.length < (cable ? 3 : 1) && !isAttrToken(d.tokens[i])) head.push(d.tokens[i++]);
+    if (head.length < (cable ? 3 : 1)) {
+      model.warnings.push(cable
+        ? `line ${d.line}: #~cable needs a net and the paths of the cable's two ends, as in `
+          + '#~cable data hall/a/r01/u05 hall/a/r01/leaf1 ports="eth0 <-> Ethernet5" -- ignored'
+        : `line ${d.line}: #~detail needs the path of the element it is for, as in `
+          + '#~detail hall/a/r01/u05 serial=SN123 -- ignored');
+      continue;
+    }
+    const { attrs, tags } = readAttrs(d.tokens.slice(i));
+    const what = `#~${d.kind} ${head.join(' ')}`;
+    const refused = cable ? CABLE_DETAIL_REFUSED : DETAIL_REFUSED;
+    for (const key of Object.keys(attrs)) {
+      if (!refused.has(key)) continue;
+      model.warnings.push(`line ${d.line}: ${what}: ${key}= `
+        + (cable ? 'makes the cables, so it belongs on the link line'
+          : 'shapes the floor plan, so it belongs on the element’s own line')
+        + ', not in the details -- ignored');
+      delete attrs[key];
+    }
+    if (cable) {
+      cables.push({ net: head[0], ends: [head[1], head[2]], attrs, tags: tags.map((t) => t.toLowerCase()), line: d.line });
+      continue;
+    }
+    // Checked here, once, the way a model line is: what the element's own
+    // line checks, it checks again only for the values written there.
+    checkNumbers(attrs, what, model, d.line, ELEMENT_REALS, false);
+    checkNumbers(attrs, what, model, d.line, ELEMENT_WHOLE);
+    checkUnits(attrs, what, model, d.line);
+    checkColor(attrs, what, model, d.line);
+    const path = head[0];
+    const had = byPath.get(path);
+    if (had) {
+      model.warnings.push(`line ${d.line}: ${what}: this element's details are on line ${had.line} already -- `
+        + 'this line is ignored');
+      continue;
+    }
+    byPath.set(path, { path, attrs, tags, line: d.line, used: false });
+  }
+  return { byPath, cables };
+}
+
+/**
+ * A line's attributes and tags with its element's details added, as if they
+ * were written at the end of the line. A key the line sets itself is kept as
+ * the line has it, and said: two values for one key is a mistake, and which
+ * one was meant cannot be known.
+ */
+function withDetail(attrs, tags, detail, model, line) {
+  detail.used = true;
+  const merged = { ...attrs };
+  for (const key of Object.keys(detail.attrs)) {
+    if (Object.prototype.hasOwnProperty.call(attrs, key)) {
+      warnOnce(model, `detail\u0000${detail.line}\u0000${key}`, `line ${detail.line}: #~detail ${detail.path}: `
+        + `${key}= is on the element's own line too (line ${line}) -- its ${key}=${attrs[key]} is kept`);
+      continue;
+    }
+    merged[key] = detail.attrs[key];
+  }
+  return { attrs: merged, tags: detail.tags.length ? [...tags, ...detail.tags] : tags };
+}
+
+/** Element details that found no element, each said on its own line. */
+function unusedDetails(byPath, model) {
+  for (const d of byPath.values()) {
+    if (d.used) continue;
+    model.warnings.push(`line ${d.line}: #~detail ${d.path}: no element has that path${pathHint(model, d.path)} -- ignored`);
+  }
+}
+
+/**
+ * Each cable detail onto its cable: the cables of its net between its two
+ * ends, in the order they were made, the first line to the first cable --
+ * so the two cables of a count=2 pair take one line each.
+ */
+function applyCableDetails(cables, model) {
+  if (!cables.length) return;
+  const byPair = new Map();
+  for (const link of model.links) {
+    const key = `${link.net}\u0000${link.a.n}\u0000${link.b.n}`;
+    const list = byPair.get(key);
+    if (list) list.push(link);
+    else byPair.set(key, [link]);
+  }
+  const taken = new Map();
+  for (const c of cables) {
+    const what = `#~cable ${c.net} ${c.ends.join(' ')}`;
+    const missing = c.ends.find((p) => !model.byKey.has(p));
+    if (missing !== undefined) {
+      model.warnings.push(`line ${c.line}: ${what}: no element has the path ${missing}${pathHint(model, missing)} -- ignored`);
+      continue;
+    }
+    const [from, to] = c.ends.map((p) => model.byKey.get(p));
+    const [x, y] = from.n < to.n ? [from, to] : [to, from];
+    const key = `${c.net}\u0000${x.n}\u0000${y.n}`;
+    const list = byPair.get(key);
+    if (!list) {
+      model.warnings.push(`line ${c.line}: ${what}: ${model.nets.has(c.net) ? `no cable of net ${c.net} joins those two`
+        : `there is no net called ${c.net}`} -- ignored`);
+      continue;
+    }
+    const k = taken.get(key) || 0;
+    if (k >= list.length) {
+      model.warnings.push(`line ${c.line}: ${what}: ${list.length === 1 ? 'one cable joins' : `${list.length} cables join`} `
+        + `those two on net ${c.net}, and this is detail line ${k + 1} for them -- ignored`);
+      continue;
+    }
+    taken.set(key, k + 1);
+    model.details.cables.set(list[k], { attrs: c.attrs, tags: c.tags, line: c.line, from, to });
   }
 }
 
@@ -1112,6 +1296,9 @@ export function parseLayout(text, { scan = false } = {}) {
     rootTagCache: new Map(),
     // Devices defined once by a `model` line, by name in lower case.
     models: new Map(),
+    // What the details part gave: element -> its #~detail line, cable ->
+    // its #~cable line, each { attrs, tags, line } (a cable's with from, to).
+    details: { elements: new Map(), cables: new Map() },
   };
 
   const syntax = buildSyntaxTree(text, warnings);
@@ -1262,6 +1449,8 @@ const truthy = (value) => {
     }
   };
   sift(syntax, elementNodes);
+  const details = readDetails(syntax.details, model);
+  model.detailsByPath = details.byPath.size ? details.byPath : null;
 
   // A single top-level element becomes the root; otherwise (several elements,
   // or one line that itself expands to several) synthesise one around them.
@@ -1274,6 +1463,8 @@ const truthy = (value) => {
   }
 
   if (elementNodes.length) materialize(rootSyn, null, model);
+  if (model.detailsByPath) unusedDetails(model.detailsByPath, model);
+  model.detailsByPath = undefined;
   model.root = model.all[0] || null;
   if (model.root) model.title = model.root.name;
 
@@ -1299,6 +1490,8 @@ const truthy = (value) => {
     }
   }
   model.links = buildLinks(rules, model, { scan });
+  applyCableDetails(details.cables, model);
+  model.byLowerKey = undefined;
   checkPorts(model);
 
   // A declared fabric that draws nothing looks like a broken rule, so nets

@@ -138,7 +138,8 @@ export function resolveNames(req) {
 const netShape = (n) => JSON.stringify(
   [n.name, n.label, n.color, n.style, n.width, n.gbps, n.traffic, n.bond ?? null, n.balance ?? null]);
 
-const cableKey = (net, a, b, gbps, weight) => [net, a, b, gbps, weight, ''].join('\u0001');
+// net, ends, capacity, weight, splice and details, as compact.js drawingOf has a cable.
+const cableKey = (net, a, b, gbps, weight) => [net, a, b, gbps, weight, '', ''].join('\u0001');
 
 // A device whose ports= its cables now overflow: a real finding about the
 // floor plan, said rather than refused (checkPorts in js/parse.js).

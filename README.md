@@ -19,7 +19,7 @@ hostnames on request.
 
 No build step, no dependencies, no server-side anything. Static files only.
 
-Current version **1.61.0** — see [CHANGELOG.md](CHANGELOG.md). One number
+Current version **1.62.0** — see [CHANGELOG.md](CHANGELOG.md). One number
 covers the viewer, the file formats and the tools; the formats are the
 compatibility promise, so a file that loads today loads on every later 1.x
 ([how a release is cut](docs/releasing.md)).
@@ -97,6 +97,11 @@ Those eight lines are 504 elements: ranges expand (`A..D`, `R[01..06]`,
 expansion. That multiplication is what makes the biggest datacenter fit on a
 page — the `examples/mega.dc` campus is 8 halls × 24 rows × 40 racks × 41
 devices from one nesting.
+
+What is unique to one element or one cable — a serial number, a MAC, the
+ports at a cable's ends — need not keep its line from being a range: it can
+be written apart, at the end of the file, in [the details part](#the-details-part)
+(`#~detail`, `#~cable`), and is applied from there as the file is read.
 
 ### Kinds
 
@@ -256,6 +261,11 @@ made either. A condition that cannot be read is reported and ignored, and
   test run against — one `nic_gbps=25` on a row covers every server in it.
   What the viewer itself draws as capacity is `gbps=` on a net or a link
   rule — see [Capacity](#capacity-what-a-cable-carries).
+- **An element's attributes and tags can also come from a `#~detail` line**
+  at the end of the file, by its path — the same as writing them at the end
+  of its own line, inheritance and all. That is how a serial or an asset tag
+  on every server leaves the server lines free to be one range: see
+  [the details part](#the-details-part).
 - `+tag` tags are free-form keywords; every element can carry many, and every
   element also carries its ancestors' tags. `+a,b,c` adds three at once. One
   tag means something to the viewer: [cable load](#cable-load-where-a-flow-metric-lands)
@@ -320,6 +330,14 @@ link storage +storage,role=server scope=row mode=mesh  # full mesh within a row
 - Selectors: `+tag`, `^tag` (non-inherited), `kind=rack`, `attr=value`,
   bare glob against id/path/ancestors, `!` negation, `|` alternatives,
   `,` for AND.
+- **Ranges work in selectors** as they do in ids: `id=u[01..12]`,
+  `path=hall/a/r[01..04]/u[01..20]`, `R[1..4,7..10]`, `[web|db]`. Each picks
+  exactly what the same range makes as ids, padding and all — `id=u[1..10]`
+  takes `u10` but not `u01` — and the text around it still takes globs.
+  Commas and bars inside the brackets belong to the range, not to the
+  selector. A selector that held brackets before 1.62.0 (a `name=` is free
+  text) still matches what it did, and what its range makes besides; one
+  whose brackets do not expand (`[x..1]`) matches only as written.
 - `color=` takes any CSS colour — hex (`#4fa3ff`, `#fff`), a name (`teal`),
   or a function (`rgb(1,2,3)`, quoted if it contains a space). One the browser
   cannot read is reported and dropped: the canvas ignores a colour it cannot
@@ -337,8 +355,9 @@ link storage +storage,role=server scope=row mode=mesh  # full mesh within a row
   `path=`, a bare path or name, `name=`, `id=`, any `key=value`, or one of
   these with more terms after a comma — because those are looked up rather
   than tested against every element. An end with a wildcard (`*` or `?`), a
-  tag (`+tag`, `^tag`) or a `!` cannot be looked up, and is tested against
-  every element once for each different way it is written, not once per line:
+  range (`id=u[01..20]`), a tag (`+tag`, `^tag`) or a `!` cannot be looked
+  up, and is tested against every element once for each different way it is
+  written, not once per line:
   a wildcard on every line of that file takes about 7 seconds (about nine
   minutes before, going by its first thousand lines), and the load report then
   says why it was slow and what to write instead.
@@ -384,6 +403,66 @@ link storage +storage,role=server scope=row mode=mesh  # full mesh within a row
 Networks toggle on and off in the UI, and modest fabrics start on (see
 above). Collapsed or zoomed-out regions merge their cables into one thicker
 line; very dense views fade automatically.
+
+### The details part
+
+What is unique to one element — a serial number, a MAC, an asset tag — or
+to one cable — the ports at its two ends — can be written apart from the
+lines above, at the end of the file, a line each, by path:
+
+```
+dc hall
+  row a
+    rack r[01..04] u=42
+      node leaf at=42 role=leaf +switch
+      node u[01..20] role=server
+
+net data
+link data id=u* id=leaf scope=rack
+
+#~detail hall/a/r01/u01 serial=SN112648 mac=b8:ce:f6:10:82:01 +asset9100
+#~detail hall/a/r01/u02 serial=SN217377 mac=b8:ce:f6:10:82:02 +asset9101
+#~cable data hall/a/r01/u01 hall/a/r01/leaf ports="eth0 <-> Ethernet1"
+#~cable data hall/a/r01/u02 hall/a/r01/leaf ports="eth0 <-> Ethernet2"
+```
+
+So the lines that make the floor plan stay ranges and rules, which they
+could not be with a different serial on every server and a comment on every
+link line, and the details are still in the file. `dccompact` writes this
+part itself, [from a file that has them on its lines](#dccompact--the-same-floor-plan-written-shorter).
+
+- **`#~detail PATH key=value … +tag …`** gives the element at that path
+  values of its own. They are applied as the file is read, **exactly as if
+  written at the end of its own line**: what it holds inherits them, the
+  filter and link rules select on them, results files find it by a `name=`
+  given there, and the inspector lists them (in italics; hover one for the
+  line it came from). The path is the element's full path, as the inspector
+  shows it, matched as written.
+- **`#~cable NET PATH PATH key=value …`** gives one cable values of its own:
+  its net, then its two ends, in either order. The cables of a `count=2`
+  pair take a line each, the first line to the first cable.
+  `ports="eth0 <-> Ethernet5"` names its two ports, the first end's first;
+  **hovering the cable shows each at its end** — `r01/u05 eth0 ↔ r01/leaf
+  Ethernet5` — and anything else the line gives (`note="patched 2026-11"`).
+- **They start `#~`**, so every reader older than 1.62.0 — this viewer,
+  `dcfabric`, anything else that reads a `.dc` — skips them as comments. No
+  file that does not use them changes meaning, and an older viewer draws a
+  file that does exactly as this one does, without its details. Every word
+  is still free to be an element kind, `detail` and `cable` included.
+- **They may stand anywhere** and take no place in the tree, as a comment
+  takes none; `dccompact` writes them at the end. Values are taken as
+  written: a `{placeholder}` in one is not filled in.
+- **A details line says what an element is, never where.** `id=`, `u=`,
+  `w=`, `at=`, `size=`, `cols=`, `dir=`, `gap=`, `align=`, `seq=`, `if=`,
+  `cables=` and `model=` belong on the element's own line; one given in a
+  details line is reported and left out. A cable's details cannot give its
+  rule's options either (`gbps=`, `count=`, `scope=`, …).
+- **Mistakes are reported on their own line**, never guessed at: a path no
+  element has (naming the one meant when it differs only in case), a path
+  given details twice (the later line is left out), a value the element's
+  own line sets too (the line's is kept), a number or size the viewer cannot
+  read (checked as on any line), a cable detail for two ends no cable of
+  that net joins, and more cable details than there are cables.
 
 ### How cables are drawn
 
@@ -2504,7 +2583,9 @@ adds the table's cables to it instead, and leaves everything else as it is.
   Each pair is one rule, `link data path=hall/a/a1/leaf1
   path=hall/net/n1/spine1 count=2  # Ethernet49 <-> Ethernet1, ...`: by path,
   so it selects its two devices and nothing else, with their ports in the
-  comment, first device's port first.
+  comment, first device's port first. [`dccompact`](#dccompact--the-same-floor-plan-written-shorter)
+  folds those lines into a few rules and keeps each port as a `#~cable`
+  line, which the viewer shows when the cable is hovered.
 - **Rows with an end the `.dc` does not have are not drawn** — an upstream
   router, a server it does not show — and are counted, naming the first few
   names it lacks.
@@ -2572,11 +2653,13 @@ timestamp             host    port         uplink (Gb/s)   downlink (Gb/s)
 - **A port the neighbour table does not have is counted and named, not
   drawn**, as is one on a cable the table contradicts itself about.
 
-**What it cannot show yet:** a cable in a `.dc` has no port, so the viewer
-shares a pair's total between its parallel cables by their capacity. The
-total is right, but one hot member of a bundle — 10 and 30 Gb/s on two
-uplinks to one spine — draws as 20 and 20. Each member's own load needs the
-viewer to know which port each cable is on.
+**What it cannot show yet:** the counters are not matched to a cable's
+port, so the viewer shares a pair's total between its parallel cables by
+their capacity. The total is right, but one hot member of a bundle — 10 and
+30 Gb/s on two uplinks to one spine — draws as 20 and 20. A cable's ports
+can now be in the `.dc` (a `#~cable` line's `ports=`, which `dccompact`
+writes from these comments), so each member's own load is a matter of
+reading the counters against them.
 
 ### `dccompact` — the same floor plan, written shorter
 
@@ -2588,6 +2671,7 @@ the file it writes draws exactly what the file it read did:
 ```sh
 dccompact fabric.dc > short.dc
 dccompact --drop-comments fabric.dc -o short.dc
+dccompact --no-details floor.dc > short.dc   # every value left on its line
 tools/dccompact floor.dc > short.dc          # ... or straight from a clone
 ```
 
@@ -2603,6 +2687,9 @@ What it rewrites:
 | `rack r01` and `rack r02`, each holding the same | `rack r[01..02]`, what they hold written once |
 | `name=wr01r01u01`, `name=wr01r01u02`, … | `name={room}{rack}{id}`: a value that only repeats the line's own id and its ancestors' becomes [placeholders](#placeholders) |
 | a `link` line per pair of switches | a few rules: `link data kind=node,id=leaf* kind=node,id=spine* count=2`, with `mode=pair`, `mode=chain`, `scope=rack` and the like where they make exactly those cables |
+| ends a glob would take too many of, or more than sixteen | ranges: `link data id=u[01..12] id=lfa scope=rack` and `link data id=u[13..20] id=lfb scope=rack` for servers split between two leaves |
+| `serial=`, `mac=` or `+asset…` different on every server | moved to [the details part](#the-details-part), a `#~detail` line per server at the end, so the server lines merge |
+| a `link` line's comment, `# Ethernet49 <-> Ethernet1, Ethernet50 <-> Ethernet2` | a `#~cable` line per cable, `ports="Ethernet49 <-> Ethernet1"`, which the viewer shows when the cable is hovered |
 
 Build from data's plan for `examples/live/room-wr01.tsv` is 18 rack and
 node lines; compacted it is
@@ -2616,14 +2703,50 @@ dc DATA name="Hosts in the data" +generated
         node u[01..08] name={room}{rack}{id} +generated
 ```
 
+**What moves to the details part.** A value only some of a run of
+neighbouring lines have keeps them from being one line. Where it is one
+the viewer does not read, it moves to that element's `#~detail` line at the
+end of the file, and the lines merge; the details are applied from there as
+the file is read, so search, filters, link rules and results files see them
+as before. The floor from DV-015 — four racks, a leaf and twenty servers
+each, every server with its own `serial=`, `mac=` and `+asset` tag and every
+cable's port in a comment, 172 lines — compacts to the same 16 lines of
+floor plan and cables it does without them, then 80 `#~detail` and 80
+`#~cable` lines.
+
+- **Only where moving them lets lines merge.** A value on a line that merges
+  with nothing stays where it is; so does one every line of the run has
+  alike (it stays on the merged line), and one placeholders can write
+  (`host=r-u01`, `host=r-u02` is `host=r-{id}` on the merged line).
+- **What never moves:** `name=` (results files find elements by it), every
+  setting the viewer reads (`id=`, `u=`, `at=`, `role=`, `color=`, `gbps=`,
+  `ports=`, `model=`, `nic_gbps=`, `uplinks=` and the rest), the `+switch`
+  tag, and any attribute or tag the file's own link rules or model lines
+  name: a rule that selects on `serial=` keeps every `serial=` on its line.
+- **Only from a line that makes one element**, since a details line names one
+  path; and not for an element that has a details line already.
+- **A folded link line's comment** — the ports `dcfabric` writes — becomes a
+  `#~cable` line for each of its cables: one port pair each where the comment
+  lists one a cable, else the whole comment as `note=` on the first. It is
+  done only where the line made every cable of its net between its two ends.
+- **`--no-details`** keeps every value on its line and a folded link line's
+  comment above the rules, as 1.60.0 did.
+- **The file can come out longer.** The details part is a line per element
+  and per cable, so a floor where every server has its own serial is about
+  as long compacted as it was, or longer: what changes is that the floor plan
+  and the cables are a few lines, and the details are apart from them. The
+  report counts them apart: `29 lines → 39 lines, 20 of them details`.
+
 **Nothing it writes is trusted.** The result is read back with the viewer's
 own parser and compared with the original: the same elements in the same
-order, with the same paths, kinds, ids, names, own attributes, tags and rack
-slots; the same nets, the same cables (net, both ends, capacity, weight and
-splice — compared as a set, since rules that are merged may draw them in a
-different order), the same device models and title; the same boxes on the
-floor plan; and the same warnings, by what they say rather than the line
-they name. A rewrite that does not come back the same is undone, line for
+order, with the same paths, kinds, ids, names, own attributes and tags
+(compared as sets, since a value from a details line comes after those on
+the line), and rack slots; the same nets, the same cables (net, both ends,
+capacity, weight, splice and details — compared as a set, since rules that
+are merged may draw them in a different order — with every port a comment
+gave on the cable it was written for), the same device models and title;
+the same boxes on the floor plan; and the same warnings, by what they say
+rather than the line they name. A rewrite that does not come back the same is undone, line for
 line, and the report says which line and why. So is anything it cannot be
 sure of before it tries:
 
@@ -2643,18 +2766,27 @@ sure of before it tries:
   floor first. A bare `leaf*` also takes a tier called `leaf` and anything
   named `Leaf…`, so `link data leaf* spine* count=2` over the switches in
   `examples/fabric/fabric.dc` makes 36 cables where there were 20: the
-  selectors it writes are `kind=`, `id=` and `path=`, and none is kept
-  unless its rule makes exactly the cables the lines did. A pair written
-  twice is two cables, which no one rule makes, and stays twice.
-- **A merged line's own comment** is kept above it with the id it was on —
-  `# leaf1 spine1: Ethernet49 <-> Ethernet1, Ethernet50 <-> Ethernet2` — or
-  left out with
-  `--drop-comments`. Comments that differ inside the lines being merged keep
-  them apart.
+  selectors it writes are `kind=`, `id=` and `path=`, globs, lists and
+  [ranges](#networks), and none is kept unless its rule makes exactly the
+  cables the lines did. A range is written only where it is much the
+  shorter, since a viewer before 1.62.0 reads it as matching nothing. A pair
+  written twice is two cables, which no one rule makes, and stays twice.
+  Lines of one net fold only with lines of the same `count=`, `gbps=` and
+  `weight=`.
+- **A merged element line's own comment** is kept above it with the id it
+  was on, or left out with `--drop-comments`. A folded link line's becomes
+  its cables' details (above); with `--no-details` it is kept above the
+  rules, `# leaf1 spine1: Ethernet49 <-> Ethernet1, Ethernet50 <-> Ethernet2`,
+  and `--drop-comments` leaves it out. Comments that differ inside the lines
+  being merged keep them apart.
 
 Compacting a compacted file changes nothing. The report, on standard error
-(`-q` for none), gives the lines before and after, says the elements and
-cables are the same, and lists what was left as written and why. The exit
+(`-q` for none), gives the lines before and after (and how many of them are
+details), says the elements and cables are the same, what moved to the
+details part, and lists what was left as written and why — for lines alike
+but for a value, which value and why it stays: `line 12: left as written --
+the next node line differs from it in name= (web-test-21, web-prod-22),
+which results files find elements by`. The exit
 status is 0 when the layout is written, compacted or not; 1 when the file
 cannot be read or holds no floor plan; 2 for a mistake on the command line.
 
@@ -2668,7 +2800,12 @@ so if there is none; the editor's **Compact** needs nothing at all.
 it twice. `examples/mega.dc` — 256,000 elements and 561,000 cables, with
 nothing to compact — takes about 4 seconds; `examples/small.dc` written out a
 line per element and per cable (4,992 lines) compacts back to 28 lines in
-about a second.
+about a second. 1,600 servers in 40 racks, each with its own serial, MAC and
+asset tag, and a port comment on each of their 1,600 link lines (3,284 lines,
+233 KB), compact to 7 lines of floor plan and cables and 3,200 of details in
+about a third of a second, and the result parses no slower than the long
+file (26 ms against 31 ms); 8,000 such servers take about a second, and
+parse in 141 ms against 146.
 
 **One thing that does change:** a run's files carry the sha256 of the layout
 they were made on ([the run carries its layout](#the-run-carries-its-layout)),
@@ -3235,7 +3372,8 @@ js/tsv.js                 the wide-table reader: detection, the arrow that
                           read out of hostnames
 js/compact.js             the same layout written shorter, and the check that
                           it draws the same: Compact in the editor, and
-                          dccompact (js/dccompact.mjs is its command line)
+                          dccompact (js/dccompact.mjs is its command line);
+                          what keeps lines apart moved to the details part
 js/dclinks.mjs            the .dc half of dcfabric links: each table name
                           found with the viewer's parser, and the check that
                           the file written is the old one plus its cables

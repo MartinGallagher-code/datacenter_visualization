@@ -12,6 +12,14 @@
 //   rack r01 {8 nodes} rack r02 {8} ->  rack r[01..02] {8 nodes}  (subtrees once)
 //   name=wr01r01u01, wr01r01u02     ->  name={room}{rack}{id}     (placeholders)
 //   link data leaf1 spine1 ... x8   ->  link data kind=node,id=leaf* kind=node,id=spine*
+//   serial=SN1 on u01, SN2 on u02   ->  #~detail hall/r01/u01 serial=SN1 ... (details)
+//   link ... # Ethernet1 <-> eth0   ->  #~cable data hall/r01/u01 hall/r01/leaf1 ports=...
+//
+// The last two are the details part (DV-015): a value only one element has
+// -- a serial, a MAC, an asset tag -- keeps lines that are otherwise alike
+// from merging, so it moves to a `#~detail` line at the end of the file,
+// by path, and is applied from there as the file is read. Only values the
+// viewer does not read move, and only where moving them lets lines merge.
 //
 // It is DOM-free: the layout editor's Compact button and `dccompact` both use
 // it. Nothing it writes is trusted. Every result is read back by the viewer's
@@ -35,13 +43,25 @@
 //   or as exact lists, and every one is tried against the whole floor first.
 
 import { expand, subst } from './expand.js';
-import { compileSelector } from './select.js';
-import { parseLayout, LINK_OPTS } from './parse.js';
+import { compileSelector, splitOutside } from './select.js';
+import { parseLayout, DETAIL_LINE, LINK_OPTS } from './parse.js';
 import { layout } from './layout.js';
 
 // The lines the parser reads as directives rather than elements, at the top
 // level and under one another (parse.js `sift`).
 const DIRECTIVES = new Set(['net', 'link', 'title', 'model']);
+// What stays on an element's line however much it differs from its
+// neighbours': every setting the viewer reads (so the floor plan, capacity
+// and cable load read the same from the lines alone), name=, which results
+// files find elements by, and the one tag the viewer reads. Anything else --
+// a serial, a MAC, an asset tag -- may move to the details part, where that
+// lets lines merge. So may nothing a link rule or a model line names.
+export const STANDARD_KEYS = new Set([
+  'id', 'name', 'u', 'w', 'at', 'cols', 'dir', 'gap', 'align', 'size', 'seq', 'if', 'cables', 'label', 'model',
+  'gbps', 'pps', 'buffer', 'ports', 'breakout', 'latency', 'stream', 'cpugbps', 'rxcost', 'busy', 'cores', 'addr',
+  'nic_gbps', 'uplinks', 'uplink_gbps', 'color', 'role',
+]);
+export const STANDARD_TAGS = new Set(['switch']);
 // Placeholders every line has, which a kind of the same name never reaches.
 const CONTEXT_NAMES = new Set(['id', 'i', 'i0', 'n', 'seq', 'kind', 'parent', 'path']);
 const COUNTS_IN_LINE = /\{(?:i|i0|n)(?::\d+)?\}/;
@@ -348,6 +368,207 @@ const quoteValue = (v) => {
   return null;
 };
 
+/**
+ * A path, a net or a tag as one token of a details line, quoted where it
+ * must be; null where no token can hold it -- one with `=` in it, or a
+ * leading `+`, would read as a setting or a tag rather than a path.
+ */
+function nameToken(text) {
+  const s = String(text);
+  if (!s || s.includes('=') || s.startsWith('+') || /[\r\n]/.test(s)) return null;
+  if (s.startsWith('#')) return s.includes('"') ? (s.includes("'") ? null : `'${s}'`) : `"${s}"`;
+  return quoteValue(s);
+}
+
+// ----------------------------------------------------------------- details
+
+/**
+ * What a compaction knows about the file before any rewrite, shared by every
+ * attempt at it: the elements each line made, the attributes and tags the
+ * file's link rules and model lines name, and each pair's cables per net.
+ */
+function contextOf(tree, model) {
+  const madeBy = new Map();      // 0-based line -> the elements it made
+  for (const el of model.all) {
+    const k = el.line - 1;
+    const list = madeBy.get(k);
+    if (list) list.push(el);
+    else madeBy.set(k, [el]);
+  }
+  const keys = new Set();
+  const tags = [];
+  const nameTag = (pattern) => tags.push(compileTag(pattern));
+  for (const node of tree.nodes) {
+    if (!node.directive) continue;
+    if (node.kind === 'link') {
+      for (const tok of node.rest) {
+        const t = tok.text;
+        const eqAt = t.indexOf('=');
+        if (eqAt > 0 && LINK_OPTS.has(t.slice(0, eqAt).toLowerCase())) continue;
+        for (const term of splitOutside(t, ',')) {
+          for (let alt of splitOutside(term, '|')) {
+            while (alt.startsWith('!')) alt = alt.slice(1);
+            if (alt.startsWith('+') || alt.startsWith('^')) nameTag(alt.slice(1));
+            else if (alt.indexOf('=') > 0) {
+              const key = alt.slice(0, alt.indexOf('=')).toLowerCase();
+              if (key === 'tag') nameTag(alt.slice(4));
+              else keys.add(key);
+            }
+          }
+        }
+      }
+    } else if (node.kind === 'model') {
+      for (const tok of node.rest) {
+        const t = tok.text;
+        if (t.startsWith('+')) for (const piece of t.slice(1).split(',')) nameTag(piece);
+        else if (t.indexOf('=') > 0) keys.add(t.slice(0, t.indexOf('=')).toLowerCase());
+      }
+    }
+  }
+  const pairCables = new Map();
+  for (const link of model.links) {
+    const key = `${link.net}\u0000${link.a.n}\u0000${link.b.n}`;
+    const list = pairCables.get(key);
+    if (list) list.push(link);
+    else pairCables.set(key, [link]);
+  }
+  return { model, madeBy, named: { keys, tags }, pairCables };
+}
+
+/** A tag a selector names, as a test of a tag: exactly, or as the glob it is. */
+function compileTag(pattern) {
+  const p = String(pattern).toLowerCase();
+  if (!/[*?[]/.test(p)) return (tag) => tag === p;
+  const match = compileSelector(`tag=${p}`);
+  return (tag) => match({ tagsAll: [tag] });
+}
+
+/** Why a setting stays on its line, or '' when it may move. */
+function staysBecause(key, run) {
+  if (key === 'name') return 'which results files find elements by';
+  if (STANDARD_KEYS.has(key)) return 'which the viewer reads';
+  if (run.ctx && run.ctx.named.keys.has(key)) return 'which a link rule or a model line names';
+  return '';
+}
+
+function tagStays(tag, run) {
+  const t = tag.toLowerCase();
+  return STANDARD_TAGS.has(t) || (run.ctx ? run.ctx.named.tags.some((test) => test(t)) : true);
+}
+
+/**
+ * The one element a line makes, when its values may move to the details
+ * part, or null: a line that makes several -- a range, or one under a range
+ * -- would need a details line for each, and one already merged stands for
+ * several. So does an element that has a details line already.
+ */
+function movableElement(o, run) {
+  if (run.opts.details === false || !run.ctx || o.multi || o.newSpec !== undefined) return null;
+  const made = run.ctx.madeBy.get(o.node.line);
+  if (!made || made.length !== 1) return null;
+  const el = made[0];
+  if (run.ctx.model.details.elements.has(el) || nameToken(el.path) === null) return null;
+  return el;
+}
+
+/**
+ * A line's tokens, split into those that must match its neighbours' as they
+ * stand (`core`, as indexes into its tokens) and those that may move to the
+ * details part instead: attributes by key, tags token by token.
+ */
+function splitOf(o, run) {
+  if (o.split) return o.split;
+  const el = movableElement(o, run);
+  const core = [];
+  const attrs = new Map();   // key -> token index
+  const tags = [];           // { t, pieces }
+  const count = new Map();
+  for (const tok of o.toks) if (tok.key !== null) count.set(tok.key, (count.get(tok.key) || 0) + 1);
+  o.toks.forEach((tok, t) => {
+    if (el && tok.key !== null && count.get(tok.key) === 1 && !staysBecause(tok.key, run)
+        && !tok.value.includes('{') && quoteValue(tok.value) !== null) {
+      attrs.set(tok.key, t);
+      return;
+    }
+    if (el && tok.key === null && tok.text.startsWith('+') && !tok.text.includes('{')) {
+      const pieces = tok.text.slice(1).split(',').filter(Boolean);
+      if (pieces.length && pieces.every((p) => !tagStays(p, run) && nameToken(`x${p}`) !== null)) {
+        tags.push({ t, pieces });
+        return;
+      }
+    }
+    core.push(t);
+  });
+  o.split = { el, core, attrs, tags };
+  return o.split;
+}
+
+/**
+ * For each line a run writes, what becomes of the values that may move:
+ * kept on the line where every member has the same; written with
+ * placeholders where they all lift to the same template; otherwise moved
+ * to each member's details line. Tags are kept where every member has them.
+ */
+function planMoves(shapes, run) {
+  const base = shapes[0];
+  const plans = [];
+  for (let e = 0; e < base.length; e++) {
+    if (base[e].comment !== undefined) { plans.push(null); continue; }
+    const splits = shapes.map((s) => splitOf(s[e].out, run));
+    const attrs = new Map();
+    const keys = new Set();
+    for (const sp of splits) for (const k of sp.attrs.keys()) keys.add(k);
+    for (const key of keys) {
+      const toks = shapes.map((s, i) => {
+        const t = splits[i].attrs.get(key);
+        return t === undefined ? null : s[e].out.toks[t];
+      });
+      if (toks.every((t) => t && t.text === toks[0].text)) attrs.set(key, 'keep');
+      else attrs.set(key, (toks.every(Boolean) && liftAll(toks, shapes, e, run)) || 'move');
+    }
+    const tags = new Map();
+    const has = splits.map((sp) => new Set(sp.tags.flatMap((g) => g.pieces.map((p) => p.toLowerCase()))));
+    for (const set of has) for (const tag of set) if (!tags.has(tag)) tags.set(tag, has.every((h) => h.has(tag)) ? 'keep' : 'move');
+    plans.push({ attrs, tags });
+  }
+  return plans;
+}
+
+/** The placeholder template every member's value lifts to, as { template }, or null. */
+function liftAll(toks, shapes, e, run) {
+  if (run.opts.placeholders === false) return null;
+  const namesOf = (s) => {
+    const own = s[e].out;
+    const ownId = e === 0 ? (s[0].out.ids && s[0].out.ids.length === 1 ? s[0].out.ids[0] : null)
+      : (own.ids && own.ids.length === 1 ? own.ids[0] : null);
+    return namesFor(own.node.kind, ownId, s[e].chainIn);
+  };
+  const fresh = liftValue(toks[0].value, namesOf(shapes[0]));
+  if (!fresh.includes('{') || quoteValue(fresh) === null) return null;
+  for (let i = 0; i < shapes.length; i++) {
+    const names = namesOf(shapes[i]);
+    if (liftValue(toks[i].value, names) !== fresh || subst(fresh, ctxObject(names)) !== toks[i].value) return null;
+  }
+  return { template: fresh };
+}
+
+/** An edit that takes a token out of its line, with the space before it. */
+function removeToken(o, tok) {
+  const node = o.node;
+  const at = node.rest.indexOf(tok.tok);
+  const prev = at > 0 ? node.rest[at - 1] : (node.specTok || node.kindTok);
+  return { start: prev.end, end: tok.tok.end, text: '' };
+}
+
+/** Add values to an element's details line, in the order they were written. */
+function addDetail(run, el, attrs, tags) {
+  if (!attrs.length && !tags.length) return;
+  let d = run.details.get(el);
+  if (!d) run.details.set(el, (d = { attrs: [], tags: [] }));
+  for (const pair of attrs) d.attrs.push(pair);
+  for (const tag of tags) d.tags.push(tag);
+}
+
 // ---------------------------------------------------------------- the tree
 
 /** A line's own ids, or null when they cannot be known from its text alone. */
@@ -514,9 +735,11 @@ function tryRun(kids, outs, k, chain, run, quiet) {
   const members = [k];
   const shapes = [entriesOf(outs[k], chain)];
   const firstKind = first.kind;
-  // Per entry, per token: the template every member writes, once two differ.
+  // Per entry, per token that must match: the template every member writes,
+  // once two differ.
   const templates = new Map();
   const topComments = [commentText(outs[k])];
+  let stopped = null;
   for (let j = k + 1; j < kids.length; j++) {
     const kid = kids[j];
     // Only blank lines may stand between two members of a run.
@@ -526,12 +749,22 @@ function tryRun(kids, outs, k, chain, run, quiet) {
     const why = cannotMerge(kid, outs[j], run);
     if (why !== '') break;
     const shape = entriesOf(outs[j], chain);
-    if (!sameShape(shapes, shape, templates, run)) break;
+    if (!sameShape(shapes, shape, templates, run)) {
+      stopped = run.why;
+      break;
+    }
     members.push(j);
     shapes.push(shape);
     topComments.push(commentText(outs[j]));
   }
-  if (members.length < 2) return null;
+  if (members.length < 2) {
+    // A line alike its neighbour in everything but a value that cannot
+    // move: say which, and why it stays, rather than nothing.
+    if (stopped && !quiet) {
+      run.left.push({ line: first.line + 1, why: `the next ${firstKind} line differs from it in ${stopped}` });
+    }
+    return null;
+  }
   const ids = [];
   for (const m of members) for (const id of outs[m].ids) ids.push(id);
   const { spec, why } = planRange(ids);
@@ -543,22 +776,81 @@ function tryRun(kids, outs, k, chain, run, quiet) {
   }
 
   // The first member stands for all of them. Its own line takes the range,
-  // and every token that differs takes its template.
+  // every token that differs takes its template, and every value that
+  // differs and may move goes to each member's details line.
+  // Planned while each member still has its own id, so a value that
+  // placeholders can write ({id}, {rack}) is written with them, not moved.
+  const moves = planMoves(shapes, run);
   const head = outs[k];
   head.newSpec = spec;
   head.ids = ids;
   head.edits.push({ start: first.specTok.start, end: first.specTok.end, text: spec });
-  let lifted = false;
+  const lifts = [];
   for (const [key, template] of templates) {
-    const [entryAt, tokAt] = key.split(':').map(Number);
-    const entry = shapes[0][entryAt];
-    const o = entry.out;
+    const [entryAt, coreAt] = key.split(':').map(Number);
+    const o = shapes[0][entryAt].out;
+    lifts.push([o, splitOf(o, run).core[coreAt], template]);
+  }
+  let moved = 0;
+  shapes[0].forEach((entry, e) => {
+    const plan = moves[e];
+    if (!plan) return;
+    const sp = splitOf(entry.out, run);
+    for (const [key, what] of plan.attrs) {
+      if (what.template !== undefined && sp.attrs.has(key)) lifts.push([entry.out, sp.attrs.get(key), what.template]);
+    }
+    // Each member's values that move, onto its element's details line.
+    shapes.forEach((s) => {
+      const o = s[e].out;
+      const own = splitOf(o, run);
+      const attrs = [];
+      for (const [key, t] of own.attrs) if (plan.attrs.get(key) === 'move') attrs.push([o.toks[t].keyRaw, o.toks[t].value]);
+      const tags = [];
+      for (const g of own.tags) for (const p of g.pieces) if (plan.tags.get(p.toLowerCase()) === 'move') tags.push(p);
+      addDetail(run, own.el, attrs, tags);
+      moved += attrs.length + tags.length;
+    });
+  });
+  let lifted = false;
+  for (const [o, tokAt, template] of lifts) {
     const tok = o.toks[tokAt];
     const text = `${tok.keyRaw}=${quoteValue(template)}`;
     o.edits.push({ start: tok.tok.start, end: tok.tok.end, text });
     o.toks[tokAt] = { ...tok, text: `${tok.keyRaw}=${template}`, value: template };
     lifted = true;
   }
+  // What moved comes off the first member's lines, which stand for every
+  // member's now; and each of them stands for several elements from here
+  // on, so nothing on them moves again when a run of these runs is made.
+  shapes[0].forEach((entry, e) => {
+    const o = entry.out;
+    if (!o) return;
+    const plan = moves[e];
+    if (plan) {
+      const sp = splitOf(o, run);
+      const gone = new Set();
+      for (const [key, t] of sp.attrs) {
+        if (plan.attrs.get(key) !== 'move') continue;
+        o.edits.push(removeToken(o, o.toks[t]));
+        gone.add(t);
+      }
+      for (const g of sp.tags) {
+        const keep = g.pieces.filter((p) => plan.tags.get(p.toLowerCase()) !== 'move');
+        if (keep.length === g.pieces.length) continue;
+        const tok = o.toks[g.t];
+        if (keep.length) {
+          o.edits.push({ start: tok.tok.start, end: tok.tok.end, text: `+${keep.join(',')}` });
+          o.toks[g.t] = { ...tok, text: `+${keep.join(',')}` };
+        } else {
+          o.edits.push(removeToken(o, tok));
+          gone.add(g.t);
+        }
+      }
+      if (gone.size) o.toks = o.toks.filter((_, t) => !gone.has(t));
+    }
+    o.multi = true;
+    o.split = null;
+  });
 
   // The members' own trailing comments: one they all share stays on the
   // line; otherwise each is kept above it, with the id it was written on, or
@@ -579,6 +871,9 @@ function tryRun(kids, outs, k, chain, run, quiet) {
   }
 
   const lastLine = kids[members[members.length - 1]].last;
+  // Every member but the first is written by the first now, so what the
+  // report says about lines inside them no longer names a line there is.
+  for (const m of members.slice(1)) run.absorbed.push([kids[m].line, kids[m].last]);
   run.units.push({
     key: `r${first.line}`,
     lines: members.map((m) => kids[m].line),
@@ -588,6 +883,7 @@ function tryRun(kids, outs, k, chain, run, quiet) {
     kind: firstKind,
     spec,
     lifted,
+    moved,
     span: lastLine - first.line + 1,
   });
   return { out: head, end: members[members.length - 1] };
@@ -600,6 +896,7 @@ function tryRun(kids, outs, k, chain, run, quiet) {
  */
 function sameShape(shapes, shape, templates, run) {
   const base = shapes[0];
+  run.why = null;
   if (shape.length !== base.length) return false;
   const pending = new Map();
   for (let e = 0; e < base.length; e++) {
@@ -618,18 +915,34 @@ function sameShape(shapes, shape, templates, run) {
       if (commentText(oa) !== commentText(ob)) return false;
       if (oa.pre.length !== ob.pre.length) return false;
     }
-    if (oa.toks.length !== ob.toks.length) return false;
-    for (let t = 0; t < oa.toks.length; t++) {
-      const ta = oa.toks[t];
-      const tb = ob.toks[t];
-      const key = `${e}:${t}`;
+    // The tokens that must match. Those that may move to the details part
+    // are compared once the run is known (planMoves): they never stop one.
+    const ca = splitOf(oa, run).core;
+    const cb = splitOf(ob, run).core;
+    if (ca.length !== cb.length) return false;
+    for (let c = 0; c < ca.length; c++) {
+      const ta = oa.toks[ca[c]];
+      const tb = ob.toks[cb[c]];
+      const key = `${e}:${c}`;
       const template = templates.get(key) ?? pending.get(key);
       if (template === undefined && ta.text === tb.text) continue;
-      if (run.opts.placeholders === false) return false;
-      if (ta.key === null || ta.key !== tb.key || ta.keyRaw !== tb.keyRaw) return false;
+      // Why they stop here, for the report: a value that differs and stays.
+      const fail = () => {
+        if (ta.key !== null && ta.key === tb.key) {
+          const stays = staysBecause(ta.key, run) || (run.opts.details === false ? 'and --no-details keeps every value on its line'
+            : ta.value.includes('{') || tb.value.includes('{') ? 'written with placeholders'
+              : 'and the line makes several elements, or has a details line of its own, so it cannot move by path');
+          run.why = `${ta.keyRaw}= (${ta.value}, ${tb.value}), ${stays}`;
+        } else if (ta.key === null && tb.key === null && ta.text.startsWith('+') && tb.text.startsWith('+')) {
+          run.why = `its tags (${ta.text}, ${tb.text}), which the viewer or a link rule reads, or which sit on a line that cannot move by path`;
+        }
+        return false;
+      };
+      if (run.opts.placeholders === false) return fail();
+      if (ta.key === null || ta.key !== tb.key || ta.keyRaw !== tb.keyRaw) return fail();
       // A value already written with braces is a template of its own, or
       // literal braces subst would leave alone: neither is safe to rewrite.
-      if (ta.value.includes('{') || tb.value.includes('{')) return false;
+      if (ta.value.includes('{') || tb.value.includes('{')) return fail();
       const namesOf = (entry, s) => {
         const own = entry.out;
         const ownId = e === 0 ? (s.out.ids && s.out.ids.length === 1 ? s.out.ids[0] : null)
@@ -638,23 +951,25 @@ function sameShape(shapes, shape, templates, run) {
       };
       const tb2 = liftValue(tb.value, namesOf(b, shape[0]));
       if (template !== undefined) {
-        if (tb2 !== template || subst(template, ctxObject(namesOf(b, shape[0]))) !== tb.value) return false;
+        if (tb2 !== template || subst(template, ctxObject(namesOf(b, shape[0]))) !== tb.value) return fail();
         continue;
       }
       // The first difference at this token: every member so far must write
       // the same template, or the run stops here.
       const fresh = liftValue(ta.value, namesOf(a, base[0]));
-      if (fresh !== tb2 || !fresh.includes('{') || quoteValue(fresh) === null) return false;
+      if (fresh !== tb2 || !fresh.includes('{') || quoteValue(fresh) === null) return fail();
       for (const s of [...shapes, shape]) {
         const entry = s[e];
         const names = namesOf(entry, s[0]);
-        if (liftValue(entry.out.toks[t].value, names) !== fresh) return false;
-        if (subst(fresh, ctxObject(names)) !== entry.out.toks[t].value) return false;
+        const value = entry.out.toks[splitOf(entry.out, run).core[c]].value;
+        if (liftValue(value, names) !== fresh) return fail();
+        if (subst(fresh, ctxObject(names)) !== value) return fail();
       }
       pending.set(key, fresh);
     }
   }
   for (const [key, value] of pending) templates.set(key, value);
+  run.why = null;
   return true;
 }
 
@@ -764,14 +1079,46 @@ function selectorsFor(set) {
       tries.add(ids.map((v) => `id=${v}`).join('|'));
       if (kindPart) tries.add(`${kindPart}${ids.map((v) => `id=${v}`).join('|')}`);
     }
+    // A range picks out exactly the ids it lists, however many: the ends a
+    // glob would take too many of, and more than a list of sixteen.
+    const r = ids.length > 1 ? rangeSpec(ids) : null;
+    if (r && r.includes('[')) {
+      tries.add(`id=${r}`);
+      if (kindPart) tries.add(`${kindPart}id=${r}`);
+    }
   }
   if (!paths.some((v) => SELECTOR_UNSAFE.test(v))) {
     const g = globOf(paths);
     tries.add(`path=${g}`);
     if (kindPart) tries.add(`${kindPart}path=${g}`);
     if (paths.length <= 16) tries.add(paths.map((v) => `path=${v}`).join('|'));
+    const r = pathRange(paths);
+    if (r) tries.add(`path=${r}`);
   }
   return [...tries].sort((x, y) => x.length - y.length);
+}
+
+/**
+ * Paths as one with a range for each part that varies --
+ * hall/a/r[01..04]/u[01..20] -- when they are every combination of the
+ * values each part takes, each once; or null.
+ */
+function pathRange(paths) {
+  if (paths.length < 2) return null;
+  const split = paths.map((p) => p.split('/'));
+  const n = split[0].length;
+  if (split.some((parts) => parts.length !== n)) return null;
+  const columns = [];
+  let combinations = 1;
+  for (let i = 0; i < n; i++) {
+    const values = [...new Set(split.map((parts) => parts[i]))];
+    columns.push(values);
+    combinations *= values.length;
+  }
+  if (combinations !== paths.length || new Set(paths).size !== paths.length) return null;
+  const parts = columns.map((values) => (values.length === 1 ? values[0] : rangeSpec(values)));
+  if (parts.some((part) => part === null) || !parts.some((part) => part.includes('['))) return null;
+  return parts.join('/');
 }
 
 /** Every element a selector matches, in floor order; asked once per selector. */
@@ -845,6 +1192,10 @@ function pairsOfRule(model, rule, cache, accept = () => true) {
 // What a selector that takes more than its side costs, in characters:
 // kind=node,id=d* over id=d*, which also takes rooms DH1 and DH2.
 const INEXACT = 12;
+// And what a range costs over a glob or a list that is as exact: readers
+// before ranges in selectors read it as matching nothing, so it is written
+// only where it is much the shorter.
+const RANGED = 8;
 
 /**
  * One rule for these pairs out of those that `step` describes -- the sets of
@@ -870,7 +1221,10 @@ function ruleFor(step, want, taken, model, cache) {
   for (const selA of listA) {
     for (const selB of listB) {
       combos.push({
-        selA, selB, cost: selA.length + (selB || '').length + INEXACT * (2 - exact(selA, step.set) - exact(selB, step.other)),
+        selA,
+        selB,
+        cost: selA.length + (selB || '').length + INEXACT * (2 - exact(selA, step.set) - exact(selB, step.other))
+          + RANGED * ((selA.includes('[') ? 1 : 0) + (selB && selB.includes('[') ? 1 : 0)),
       });
     }
   }
@@ -1039,7 +1393,37 @@ function foldLinks(tree, model, run) {
   return { before, removed };
 }
 
-/** Write one fold: its rules where its first line was, with the lines' comments above them, or dropped. */
+/**
+ * A folded link line's comment as the details of the cables it made, or
+ * null where they cannot be: dcfabric writes one port pair a cable,
+ * `Ethernet49 <-> Ethernet1, Ethernet50 <-> Ethernet2` for count=2, and each
+ * becomes that cable's ports=; any other comment is a note= on the first.
+ * Only where this line made every cable of its net between its two ends,
+ * none of which has a details line yet, so each lands on a cable of its own.
+ */
+function cableDetailsOf(p, comment, run) {
+  if (run.opts.details === false || !run.ctx) return null;
+  const net = p.node.specTok.text;
+  const [x, y] = p.a.n < p.b.n ? [p.a, p.b] : [p.b, p.a];
+  const links = run.ctx.pairCables.get(`${net}\u0000${x.n}\u0000${y.n}`) || [];
+  const count = p.opts.find((o) => o.key === 'count');
+  const n = count ? Math.trunc(Number(count.value)) : 1;
+  if (links.length !== n || links.some((l) => run.ctx.model.details.cables.has(l))) return null;
+  const ends = [nameToken(p.a.path), nameToken(p.b.path)];
+  if (ends.includes(null) || nameToken(net) === null) return null;
+  const parts = comment.split(/\s*,\s*/);
+  const values = parts.length === n && parts.every((part) => /^\S.*<->.*\S$/.test(part))
+    ? parts.map((part) => ['ports', part]) : [['note', comment]];
+  if (values.some(([, v]) => quoteValue(v) === null)) return null;
+  return values.map(([key, value], k) => ({
+    link: links[k],
+    text: `#~cable ${nameToken(net)} ${ends.join(' ')} ${key}=${quoteValue(value)}`,
+    detail: { attrs: { [key]: value }, tags: [], from: p.a, to: p.b },
+    order: [x.n, y.n, k],
+  }));
+}
+
+/** Write one fold: its rules where its first line was, with the lines' comments as cable details, above them, or dropped. */
 function writeFold(folded, rules, before, removed, run) {
   const first = folded.reduce((x, y) => (y.node.line < x.node.line ? y : x)).node;
   const lead = first.lead;
@@ -1047,11 +1431,21 @@ function writeFold(folded, rules, before, removed, run) {
   for (const p of folded) {
     const c = commentBody(p.node);
     if (c === null) continue;
-    if (run.opts.comments === 'drop') run.stats.commentsDropped++;
-    else {
-      text.push(`${lead}# ${p.ends.join(' ')}: ${c}`);
-      run.stats.commentsKept++;
+    if (run.opts.comments === 'drop') {
+      run.stats.commentsDropped++;
+      continue;
     }
+    const details = cableDetailsOf(p, c, run);
+    if (details) {
+      for (const d of details) {
+        run.cables.push(d);
+        run.cableExpect.set(d.link, d.detail);
+      }
+      run.stats.commentsToDetails++;
+      continue;
+    }
+    text.push(`${lead}# ${p.ends.join(' ')}: ${c}`);
+    run.stats.commentsKept++;
   }
   const net = first.raw.slice(first.specTok.start, first.specTok.end);
   const opts = folded[0].opts.map((o) => ` ${o.raw}`).join('');
@@ -1102,10 +1496,38 @@ function writeDirective(node, tree, links, sink) {
   for (let i = node.line; i <= node.last; i++) sink.push(tree.lines[i]);
 }
 
+/**
+ * The details lines a pass wrote: one per element, in floor-plan order,
+ * with its values in the order its line had them; then one per cable, by
+ * its ends, a count=2 pair's two in the order the cables are made.
+ */
+function detailsText(run) {
+  const out = [];
+  for (const [el, d] of [...run.details].sort((x, y) => x[0].n - y[0].n)) {
+    const parts = [`#~detail ${nameToken(el.path)}`];
+    for (const [key, value] of d.attrs) parts.push(`${key}=${quoteValue(value)}`);
+    for (const tag of d.tags) parts.push(quoteValue(`+${tag}`));
+    out.push(parts.join(' '));
+  }
+  const byEnds = (x, y) => x.order[0] - y.order[0] || x.order[1] - y.order[1] || x.order[2] - y.order[2];
+  for (const c of [...run.cables].sort(byEnds)) out.push(c.text);
+  return out;
+}
+
 /** One pass: every rewrite not disabled, and the text it makes. */
-function build(tree, model, opts, disabled) {
+function build(tree, model, opts, disabled, ctx = null) {
   const run = {
-    tree, opts, disabled, units: [], left: [], stats: { commentsKept: 0, commentsDropped: 0 },
+    tree,
+    opts,
+    disabled,
+    ctx,
+    units: [],
+    left: [],
+    absorbed: [],             // [first, last] lines of members a run's first now writes
+    stats: { commentsKept: 0, commentsDropped: 0, commentsToDetails: 0 },
+    details: new Map(),       // element -> { attrs: [[key, value]], tags: [] }, moved off its line
+    cables: [],               // cable details made from link lines' comments
+    cableExpect: new Map(),   // cable -> the detail it should read back with
   };
   const items = compactChildren(tree.root, [], run);
   const links = foldLinks(tree, model, run);
@@ -1118,7 +1540,26 @@ function build(tree, model, opts, disabled) {
   } else {
     for (const line of tree.lines) sink.push(line);
   }
-  return { lines: sink, units: run.units, left: run.left, stats: run.stats };
+  // The details part, at the end: after anything already there, before the
+  // file's last newline.
+  const details = detailsText(run);
+  if (details.length) {
+    const tail = sink.length > 1 && sink[sink.length - 1] === '' ? sink.pop() : null;
+    if (!tree.lines.some((line) => DETAIL_LINE.test(line))) {
+      if (sink.length && sink[sink.length - 1].trim()) sink.push('');
+      sink.push('# Details: what is unique to one element or one cable, applied to it as the file is read.');
+    }
+    for (const line of details) sink.push(line);
+    if (tail !== null) sink.push(tail);
+  }
+  return {
+    lines: sink,
+    units: run.units,
+    left: run.left.filter((l) => !run.absorbed.some(([a, b]) => l.line - 1 >= a && l.line - 1 <= b)),
+    stats: run.stats,
+    cableExpect: run.cableExpect,
+    detailLines: { elements: run.details.size, cables: run.cables.length },
+  };
 }
 
 // ------------------------------------------------------------------- check
@@ -1136,25 +1577,45 @@ export const normalWarning = (w) => String(w)
  * What a parsed layout draws, as lists that compare with ===: the title;
  * every element in order, with its path, kind, id, name, parent, own
  * attributes and tags, rack slot and the box layout.js gives it; the nets;
- * every cable, as a sorted list; the device models; and the warnings, by
- * what they say rather than which line they name.
+ * every cable, with its details, as a sorted list; the device models; and
+ * the warnings, by what they say rather than which line they name.
+ *
+ * An element's attributes and tags are compared as sets, sorted: a value
+ * from its details line is applied after those on its own line, and is the
+ * same value wherever it was written.
  */
-export function drawingOf(model) {
+export function drawingOf(model, extra = null) {
   if (model.root) layout(model.root);
   const elements = model.all.map((el) => [
     el.path, el.kind, el.id, el.name, el.parent ? el.parent.path : '',
-    JSON.stringify(Object.entries(el.attrs)), [...el.tags].join(' '),
+    JSON.stringify(Object.entries(el.attrs).sort(byKey)), [...el.tags].sort().join(' '),
     el.uAt ?? '', el.uSize ?? '', el.uHeight ?? '', box(el),
   ].join('\u0001'));
   const nets = [...model.nets.values()].map((n) => JSON.stringify(
     [n.name, n.label, n.color, n.style, n.width, n.gbps, n.traffic, n.bond ?? null, n.balance ?? null, n.enabled]));
-  const cables = model.links.map((l) => [
-    l.net, l.a.path, l.b.path, l.gbps, l.weight,
-    l.splice ? `${l.splice.to.path}<${l.splice.members.map((m) => m.path).join(',')}` : '',
-  ].join('\u0001')).sort();
   const models = [...model.models.values()].map((m) => JSON.stringify([m.name, Object.entries(m.attrs), m.tags]));
   const warnings = [...new Set(model.warnings.map(normalWarning))].sort();
-  return { title: model.title, elements, nets, cables, models, warnings };
+  return { title: model.title, elements, nets, cables: cablesOf(model, extra), models, warnings };
+}
+
+const byKey = (x, y) => (x[0] < y[0] ? -1 : x[0] > y[0] ? 1 : 0);
+
+/** A cable's details as one comparable string: its two ends in the order written, and its values. */
+const detailText = (d) => (d ? JSON.stringify([d.from.path, d.to.path, Object.entries(d.attrs).sort(byKey), [...d.tags].sort()]) : '');
+
+/**
+ * Every cable, sorted: its net, ends, capacity, weight, splice and details.
+ * `extra` gives cables details they do not have in `model` -- what a
+ * compaction turns link lines' comments into, which the original carries
+ * only as comments -- so the check can hold the result to them.
+ */
+function cablesOf(model, extra = null) {
+  const own = model.details ? model.details.cables : null;
+  return model.links.map((l) => [
+    l.net, l.a.path, l.b.path, l.gbps, l.weight,
+    l.splice ? `${l.splice.to.path}<${l.splice.members.map((m) => m.path).join(',')}` : '',
+    detailText((extra && extra.get(l)) || (own && own.get(l))),
+  ].join('\u0001')).sort();
 }
 
 function firstDifference(a, b, what) {
@@ -1191,32 +1652,38 @@ export function sameDrawing(textA, textB) {
  * The same layout, written shorter.
  *
  * @param text  the .dc text
- * @param opts  { comments: 'keep' | 'drop', links: true, placeholders: true }
+ * @param opts  { comments: 'keep' | 'drop', links: true, placeholders: true, details: true }
  *              keep (the default) moves a merged line's own comment above
- *              it, with the id it was on; drop leaves it out
+ *              it, with the id it was on, and a folded link line's into its
+ *              cables' details; drop leaves it out. details: false keeps
+ *              every value on its line, as before the details part
  * @returns     { text, changed, report } -- text is the input itself when
  *              nothing could be compacted
  */
 export function compactLayout(text, opts = {}) {
-  const options = { comments: 'keep', links: true, placeholders: true, ...opts };
+  const options = { comments: 'keep', links: true, placeholders: true, details: true, ...opts };
   const source = String(text ?? '');
   const tree = readTree(source);
   const model = parseLayout(source);
   const before = drawingOf(model);
+  const ctx = contextOf(tree, model);
   const eol = source.includes('\r\n') ? '\r\n' : '\n';
   const disabled = new Set();
   const reverted = [];
   let checks = 1;
 
   const attempt = (off) => {
-    const result = build(tree, model, options, off);
+    const result = build(tree, model, options, off, ctx);
     result.text = result.lines.join(eol);
     return result;
   };
+  // A comment made into cable details is held to them: the result must
+  // read back with exactly those details on exactly those cables.
   const verdict = (result) => {
     if (!result.units.length) return null;
     checks++;
-    return drawingDifference(before, drawingOf(parseLayout(result.text)));
+    const want = result.cableExpect.size ? { ...before, cables: cablesOf(model, result.cableExpect) } : before;
+    return drawingDifference(want, drawingOf(parseLayout(result.text)));
   };
 
   let result = attempt(disabled);
@@ -1247,16 +1714,23 @@ export function compactLayout(text, opts = {}) {
   const changed = result.units.length > 0;
   const out = changed ? result.text : source;
   const countLines = (t) => t.split(/\r?\n/).length - (/\r?\n$/.test(t) ? 1 : 0);
+  const countDetails = (t) => t.split(/\r?\n/).filter((line) => DETAIL_LINE.test(line)).length;
   const report = {
     changed,
     linesBefore: countLines(source),
     linesAfter: countLines(out),
+    // How many of those lines are the details part's #~detail and #~cable.
+    detailsBefore: countDetails(source),
+    detailsAfter: countDetails(out),
     elements: model.all.length,
     cables: model.links.length,
     ranges: result.units.filter((u) => u.type === 'range'),
     links: result.units.filter((u) => u.type === 'link'),
     commentsKept: changed ? result.stats.commentsKept : 0,
     commentsDropped: changed ? result.stats.commentsDropped : 0,
+    commentsToDetails: changed ? result.stats.commentsToDetails : 0,
+    details: changed ? result.detailLines : { elements: 0, cables: 0 },
+    moved: changed ? result.units.reduce((n, u) => n + (u.moved || 0), 0) : 0,
     left: dedupeLeft(result.left),
     reverted,
     checks,
@@ -1284,8 +1758,9 @@ const plural = (n, one, many = `${one}s`) => `${n.toLocaleString('en-US')} ${n =
 export function reportLines(report, { limit = 12 } = {}) {
   const out = [];
   const r = report;
+  const ofThem = (n) => (n ? `, ${n.toLocaleString('en-US')} of them details` : '');
   if (r.changed) {
-    out.push(`${plural(r.linesBefore, 'line')} → ${plural(r.linesAfter, 'line')}; `
+    out.push(`${plural(r.linesBefore, 'line')}${ofThem(r.detailsBefore)} → ${plural(r.linesAfter, 'line')}${ofThem(r.detailsAfter)}; `
       + `the same ${plural(r.elements, 'element')} and ${plural(r.cables, 'cable')}, checked`);
   } else {
     out.push(`${plural(r.linesBefore, 'line')}, ${plural(r.elements, 'element')} and ${plural(r.cables, 'cable')}: `
@@ -1301,6 +1776,14 @@ export function reportLines(report, { limit = 12 } = {}) {
     const lines = r.links.reduce((n, u) => n + u.count, 0);
     const rules = r.links.reduce((n, u) => n + u.rules, 0);
     out.push(`${plural(lines, 'link line')} folded into ${plural(rules, 'rule')}`);
+  }
+  if (r.moved) {
+    out.push(`${plural(r.moved, 'value')} that kept lines apart moved to ${plural(r.details.elements, '#~detail line')} at the end, `
+      + 'applied to each element as the file is read');
+  }
+  if (r.commentsToDetails) {
+    out.push(`${plural(r.commentsToDetails, 'comment')} on folded link lines kept as ${plural(r.details.cables, '#~cable line')}, `
+      + 'one for each cable');
   }
   if (r.commentsKept) out.push(`${plural(r.commentsKept, 'comment')} on merged lines kept above them, with the id each was on`);
   if (r.commentsDropped) out.push(`${plural(r.commentsDropped, 'comment')} on merged lines dropped`);

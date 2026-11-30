@@ -2975,6 +2975,24 @@ function renderElementFindings(state, host, node) {
 
 const TIP_FLOWS = 5;
 const TIP_ENDS = 3;
+// How many cables' details a tooltip lists before it says how many more.
+const TIP_DETAILS = 4;
+
+/**
+ * A cable's details line (#~cable) in words: ports as each end's port --
+ * `u05 eth0 ↔ leaf1 Ethernet5`, in the order the line names the ends --
+ * then anything else it gives, `key value`, and its tags.
+ */
+export function cableDetailWords(d) {
+  const parts = [];
+  for (const [key, value] of Object.entries(d.attrs)) {
+    const pair = key === 'ports' ? /^(.*?)\s*<->\s*(.*)$/.exec(value) : null;
+    if (pair) parts.push(`${shortPath(d.from)} ${pair[1]} ↔ ${shortPath(d.to)} ${pair[2]}`);
+    else parts.push(`${key} ${value}`);
+  }
+  for (const tag of d.tags) parts.push(`+${tag}`);
+  return parts.join(' · ');
+}
 
 /** Whether `el` is `block`, or inside it. */
 const within = (el, block) => {
@@ -3052,6 +3070,19 @@ export function cableTip(state, hit, view, flows) {
   }
   if (unknown) cap += ` · ${unknown === links.length ? 'no' : `${unknown} with no`} gbps=`;
   lines.push(cap);
+
+  // What the details part says of them: each cable's ports, as dcfabric
+  // read them, or whatever else its #~cable line gives.
+  const details = state.model.details ? state.model.details.cables : null;
+  if (details && details.size) {
+    const said = [];
+    for (const link of links) {
+      const d = details.get(link);
+      if (d) said.push(cableDetailWords(d));
+    }
+    for (const words of said.slice(0, TIP_DETAILS)) lines.push(words);
+    if (said.length > TIP_DETAILS) lines.push(`… and ${said.length - TIP_DETAILS} more with details`);
+  }
   if (!view) return lines;
 
   // What they carry, each way: from the side named first (or out of the port
@@ -3773,10 +3804,18 @@ export function renderInspector(state, host, actions) {
 
   const attrs = [];
   for (const k in node.attrsEff) if (k !== 'name') attrs.push([k, node.attrsEff[k]]);
+  // Which of them its details line gave, said on hover: they are its own,
+  // written at the end of the file rather than on its line.
+  const detail = state.model.details ? state.model.details.elements.get(node) : null;
   if (attrs.length) {
     const kv = el('dl', 'kv');
     for (const [k, v] of attrs) {
-      kv.append(el('dt', null, k));
+      const dt = el('dt', null, k);
+      if (detail && Object.prototype.hasOwnProperty.call(detail.attrs, k) && node.attrs[k] === detail.attrs[k]) {
+        dt.className = 'from-detail';
+        dt.title = `from its details line, line ${detail.line}`;
+      }
+      kv.append(dt);
       kv.append(el('dd', null, String(v)));
     }
     host.append(kv);

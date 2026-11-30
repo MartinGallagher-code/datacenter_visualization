@@ -11,6 +11,10 @@
 // attribute keys and values, net names, container kinds already in use), so
 // the vocabulary of *this* layout is always on the list.
 
+// What a #~detail line may not set, which it is never offered: the parser's
+// own list, so the two cannot drift.
+import { DETAIL_REFUSED } from './parse.js';
+
 const KINDS = [
   ['dc', 'the root'],
   ['room', 'a hall; cols= shapes its grid'],
@@ -78,6 +82,17 @@ const LINK_KEYS = [
   ['count=', 'cables per pair: a bundle of members, each of gbps= (count=6 gbps=400)'],
 ];
 
+// A details line: what is unique to one element (by its path) or one cable
+// (by its net and its two ends), applied as the file is read.
+const DETAIL_LINES = [
+  ['#~detail', 'what is unique to one element, by path: #~detail hall/a/r01/u05 serial=SN123 +asset9117'],
+  ['#~cable', 'what is unique to one cable: #~cable data hall/a/r01/u05 hall/a/r01/leaf1 ports="eth0 <-> Ethernet5"'],
+];
+const CABLE_DETAIL_KEYS = [
+  ['ports=', 'its two ports, the first end’s first: ports="eth0 <-> Ethernet5" -- shown when the cable is hovered'],
+  ['note=', 'anything else about this one cable, shown when it is hovered'],
+];
+
 const MODES = ['star', 'mesh', 'chain', 'ring', 'pair'];
 const SPLICES = ['4', '2', '8'];   // the usual breakout ratios
 const STYLES = ['solid', 'dashed'];
@@ -99,15 +114,18 @@ function harvest(text) {
   const keys = new Set();
   const values = new Map();
   for (const raw of text.split('\n')) {
-    const line = raw.trim();
-    if (!line || line.startsWith('#')) continue;
+    let line = raw.trim();
+    // A #~detail line's values are this layout's vocabulary too.
+    const detail = /^#~detail\s+\S+\s*(.*)$/i.exec(line);
+    if (detail) line = `#~detail ${detail[1]}`;
+    else if (!line || line.startsWith('#')) continue;
     const tokens = line.split(/\s+/);
     const kind = tokens[0].toLowerCase();
     if (kind === 'net') {
       if (tokens[1] && !tokens[1].includes('=')) nets.add(tokens[1]);
     } else if (kind === 'model') {
       if (tokens[1] && !tokens[1].includes('=')) models.add(tokens[1]);
-    } else if (kind !== 'link' && kind !== 'title') {
+    } else if (kind !== 'link' && kind !== 'title' && !kind.startsWith('#')) {
       kinds.add(kind);
     }
     for (const t of tokens.slice(1)) {
@@ -151,16 +169,36 @@ export function suggestionsFor(text, caret) {
   const before = text.slice(0, caret);
   const lineStart = before.lastIndexOf('\n') + 1;
   const line = before.slice(lineStart);
-  if (line.trimStart().startsWith('#')) return null;
-
   const word = /[^\s]*$/.exec(line)[0];
   const from = caret - word.length;
   const prior = line.slice(0, line.length - word.length).trim();
   const priorTokens = prior ? prior.split(/\s+/) : [];
+  // A comment says nothing, but for the details lines, which are written
+  // the way a comment starts so that older readers skip them.
+  const detailKind = priorTokens.length ? /^#~(detail|cable)$/i.exec(priorTokens[0]) : null;
+  if (line.trimStart().startsWith('#') && !detailKind && !(!priorTokens.length && word.startsWith('#~'))) return null;
   const h = harvest(text);
 
   let options = [];
-  if (!priorTokens.length) {
+  if (!priorTokens.length && word.startsWith('#')) {
+    options = [...DETAIL_LINES];
+  } else if (detailKind) {
+    const eq = word.indexOf('=');
+    const key = eq > 0 ? word.slice(0, eq).toLowerCase() : null;
+    if (detailKind[1].toLowerCase() === 'cable') {
+      // A net, then the paths of the two ends, then what it gives.
+      if (priorTokens.length === 1) options = [...h.nets].map((n) => [n, 'the cable’s net']);
+      else if (priorTokens.length >= 4 && !key) options = [...CABLE_DETAIL_KEYS];
+    } else if (priorTokens.length >= 2) {
+      // After the path: this layout's own keys and tags, never one that
+      // places the element.
+      if (key) options = DETAIL_REFUSED.has(key) ? [] : valueOptions(key, {}, h);
+      else {
+        for (const k of h.keys) if (!DETAIL_REFUSED.has(k)) options.push([`${k}=`, 'attribute used in this layout']);
+        for (const t of h.tags) options.push([`+${t}`, 'tag used in this layout']);
+      }
+    }
+  } else if (!priorTokens.length) {
     options = [...KINDS];
     for (const k of h.kinds) {
       if (!KINDS.some(([t]) => t === k)) options.push([k, 'container kind used in this layout']);
@@ -456,6 +494,11 @@ const REFERENCE = [
     ['node s[1..16] role=server model=P2100G', 'servers with one such card each'],
     ['node leaf9 model=7050DX4-32S buffer=64MB', 'its own setting wins over the model’s'],
   ]],
+  ['Details', 'What is unique to one element or one cable, kept apart from the lines above so they can be ranges: applied as the file is read, as if written on the element’s line. Older readers skip these lines as comments.', [
+    ['#~detail hall/a/r01/u05 serial=SN123 mac=b8:ce:f6:20:82:3c +asset9117', 'one element, by its path: any attribute or tag but those that place it (u=, at=, id=, ...)'],
+    ['#~cable data hall/a/r01/u05 hall/a/r01/leaf1 ports="eth0 <-> Ethernet5"', 'one cable, by its net and its two ends: its ports, shown when it is hovered'],
+    ['#~cable data hall/a/r01/leaf1 hall/net/n1/spine1 note="patched 2026-11"', 'a count=2 pair takes two such lines, the first for the first cable'],
+  ]],
   ['Selectors', 'For link rules and the filter bar.', [
     ['+tag', 'tag (inherited too)', true],
     ['^tag', 'tag on the element itself', true],
@@ -466,6 +509,8 @@ const REFERENCE = [
     ['!+decom', 'negation', true],
     ['a|b', 'or', true],
     ['+gpu,role=server', 'comma is AND', true],
+    ['id=u[01..12]', 'a range: exactly the ids it makes, u01 to u12 (link rules)', true],
+    ['path=hall/a/r[01..04]/u[01..20]', 'ranges in a path; commas and bars inside them belong to the range', true],
   ]],
   ['Filter bar and generator hosts', 'The filter bar, and the load generator’s hosts box, take more: sections and boolean logic.', [
     ['in:A01', 'inside A01 (by id, name or path: in:H1/A01)', true],

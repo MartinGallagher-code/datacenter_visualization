@@ -2693,6 +2693,62 @@ await test('a bond with balance=even', async () => {
   ok(nics.length > 0 && nics.every((x) => x === 50), `every NIC carries exactly half  (${nics.join(', ')}%)`);
 }, { url: '?layout=fx/bonded-even.dc' });
 
+// The details part (DV-015): an element's values from its #~detail line
+// are its own -- the filter finds it by them, the inspector shows them, in
+// italics, with the line they came from -- and a cable's ports from its
+// #~cable line show when it is hovered, each at its own end.
+await test('the details part', async () => {
+  await openLayout([
+    'dc D',
+    '  row A dir=x',
+    '    rack r1 u=8',
+    '      node leaf at=8 role=leaf +switch',
+    '      node u[1..2] role=server',
+    'net data gbps=25',
+    'link data role=server role=leaf scope=rack',
+    '#~detail D/A/r1/u2 serial=SN77 +asset9',
+    '#~cable data D/A/r1/u1 D/A/r1/leaf ports="eth0 <-> Ethernet1"',
+    '#~cable data D/A/r1/leaf D/A/r1/u2 ports="Ethernet2 <-> eth0"',
+  ].join('\n'));
+  await page.locator('#btn-fit').click().catch(() => {});
+  await page.waitForTimeout(400);
+  await page.fill('#filter', 'serial=SN77');
+  await page.waitForTimeout(400);
+  eq(await page.evaluate(() => document.querySelector('#filter-count').textContent), '1 / 6',
+     'the filter finds an element by a value from its details line, and only that one');
+  await page.evaluate(() => [...document.querySelectorAll('#tree .tree-row')].find((r) => /^u2/.test(r.innerText.trim())).click());
+  await page.waitForTimeout(200);
+  const shown = await page.evaluate(() => {
+    const dt = [...document.querySelectorAll('#inspector dt.from-detail')].map((d) => [d.textContent, d.title, d.nextElementSibling.textContent]);
+    const tags = [...document.querySelectorAll('#inspector .tag')].map((t) => t.textContent);
+    return { dt, tags };
+  });
+  eq(shown.dt, [['serial', 'from its details line, line 8', 'SN77']], 'the inspector shows the value, marked as from its details line');
+  ok(shown.tags.includes('asset9'), `and the tag it gives  (${shown.tags.join(' ')})`);
+  await page.fill('#filter', '');
+  await page.waitForTimeout(400);
+  // Sweep the floor for each server's cable to its leaf.
+  const tips = await page.evaluate(() => {
+    const c = document.querySelector('#view');
+    const r = c.getBoundingClientRect();
+    const seen = new Set();
+    for (let y = 4; y < r.height; y += 3) {
+      for (let x = 4; x < r.width; x += 3) {
+        c.dispatchEvent(new PointerEvent('pointermove', { clientX: r.left + x, clientY: r.top + y, bubbles: true }));
+        const tip = document.querySelector('#tooltip');
+        if (tip.hidden) continue;
+        if (/Ethernet/.test(tip.textContent)) seen.add(tip.textContent.replace(/\n/g, ' | '));
+      }
+    }
+    return [...seen].sort();
+  });
+  ok(tips.includes('data: r1/leaf ↔ r1/u1 | 1 cable · 25G | r1/u1 eth0 ↔ r1/leaf Ethernet1')
+     && tips.includes('data: r1/leaf ↔ r1/u2 | 1 cable · 25G | r1/leaf Ethernet2 ↔ r1/u2 eth0'),
+     `hovering a cable shows its ports, each at its own end, as its #~cable line names them  (${tips.join(' || ')})`);
+  ok(tips.some((t) => /2 cables .*\| r1\/u1 eth0 ↔ r1\/leaf Ethernet1 \| r1\/leaf Ethernet2 ↔ r1\/u2 eth0$/.test(t)),
+     'and where two are drawn as one, the ports of each');
+});
+
 // cables=bus: a bus drawn across the registers it serves, each register's
 // cable dropping straight onto it rather than all meeting it at one end.
 // On the page: counted, drawn, and found under the pointer.
@@ -3035,13 +3091,17 @@ await test('Compact writes the layout shorter and draws the same', async () => {
   await page.click('#editor-compact');
   await page.waitForTimeout(900);
   const after = await read();
-  ok(after.text.split('\n').length < before.text.split('\n').length,
-     `the editor text is shorter  (${before.text.split('\n').length} → ${after.text.split('\n').length} lines)`);
+  // The ports move from comments to a #~cable line per cable, so the text
+  // as a whole grows; the lines that make the floor plan and cables shrink.
+  const main = (t) => t.split('\n').filter((l) => l.trim() && !l.trimStart().startsWith('#')).length;
+  ok(main(after.text) < main(before.text),
+     `the floor plan and cables are fewer lines  (${main(before.text)} → ${main(after.text)})`);
+  ok((after.text.match(/^#~cable data /gm) || []).length === 20, 'and each cable’s ports are a #~cable line of its own');
   ok(after.text.includes('node leaf[1..4] role=switch +switch'), 'neighbouring lines became a range');
   ok(after.text.includes('link data kind=node,id=leaf* kind=node,id=spine* count=2'), 'and link lines a rule');
   eq(after.summary, before.summary, 'the floor plan has the same elements, nets and cables');
   eq(after.count, before.count, 'and the same element count');
-  ok(after.note && /^Compacted: 29 lines → 27 lines; the same 9 elements and 20 cables, checked/.test(after.note),
+  ok(after.note && /^Compacted: 29 lines → 39 lines, 20 of them details; the same 9 elements and 20 cables, checked/.test(after.note),
      `and it says what it did  (${after.note})`);
   await page.click('#editor-compact');
   await page.waitForTimeout(600);
