@@ -25,7 +25,7 @@
 // prototype chain and tag sets are shared between siblings with identical tags.
 
 import { expand, subst } from './expand.js';
-import { compileSelector, globToRegExp, hasGlob } from './select.js';
+import { compileSelector, globToRegExp, hasGlob, selectorIndex } from './select.js';
 
 // What a link rule takes. `bidir` and `label` were in here and read by
 // nothing: cables in this model are undirected -- a pair is deduped by a
@@ -985,15 +985,19 @@ function spliceRuns(els, size) {
   return runs;
 }
 
-// A selector that is one exact path= -- no wildcard, no AND, no OR -- picks
-// the elements with that path, whatever its case: one, or the few that
-// differ only in case. A rule of two of them looks those up instead of
-// testing every element. dcfabric links writes one such rule per pair of
-// devices, and tens of thousands of rules each testing a quarter of a
-// million elements took minutes to load; looked up, it takes a moment.
-const EXACT_PATH = /^path=([^,|*?]*)$/i;
+// A file wired one `link` line per cable has tens of thousands of rules, and
+// each tested its selectors against every element on the floor: minutes to
+// load. Rules are wired from the few elements their selectors could select
+// instead -- found in an index (selectorIndex), or, for a selector the index
+// cannot narrow, by testing every element once for that selector rather than
+// once per rule that names it. Either way the compiled selector still decides,
+// so a rule wires exactly what it did when every element was tested.
+//
+// `scan` tests every element for every rule, as before; the tests compare the
+// two.
+const SCANNED_MAX = 4000000;   // elements kept from scans, ~32 MB at most
 
-function buildLinks(rules, model) {
+function buildLinks(rules, model, { scan = false } = {}) {
   const seen = new Set();
   const links = [];
   const splices = [];
@@ -1001,22 +1005,47 @@ function buildLinks(rules, model) {
   model.all.forEach((el, i) => { el.n = i; });
   let netIndex = 0;
 
-  let byLowerPath = null;
-  // The elements an exact path= selects, in floor-plan order; null when the
-  // selector is anything else.
-  const exactPath = (selector) => {
-    const m = EXACT_PATH.exec(String(selector).trim());
-    if (!m) return null;
-    if (!byLowerPath) {
-      byLowerPath = new Map();
-      for (const el of model.all) {
-        const k = el.path.toLowerCase();
-        const list = byLowerPath.get(k);
-        if (list) list.push(el);
-        else byLowerPath.set(k, [el]);
-      }
+  const started = performance.now();
+  let scans = 0;
+  const lookup = scan ? null : selectorIndex(model.all);
+  const compiled = new Map();
+  const compile = (selector) => {
+    let match = compiled.get(selector);
+    if (!match) compiled.set(selector, (match = compileSelector(selector)));
+    return match;
+  };
+  // What a selector the index cannot narrow selects, tested once and kept
+  // while there is room; past that, tested again when it is next named.
+  const scanned = new Map();
+  let kept = 0;
+  const candidatesOf = (selector, match) => {
+    const list = lookup(selector);
+    if (list) return list;
+    let hit = scanned.get(selector);
+    if (hit) return hit;
+    hit = model.all.filter(match);
+    scans++;
+    if (kept + hit.length <= SCANNED_MAX) {
+      scanned.set(selector, hit);
+      kept += hit.length;
     }
-    return byLowerPath.get(m[1].toLowerCase()) || [];
+    return hit;
+  };
+  // Two lists in floor-plan order, as one.
+  const merge = (x, y) => {
+    if (!y.length || x === y) return x;
+    if (!x.length) return y;
+    const out = [];
+    let i = 0;
+    let j = 0;
+    while (i < x.length && j < y.length) {
+      if (x[i].n < y[j].n) out.push(x[i++]);
+      else if (y[j].n < x[i].n) out.push(y[j++]);
+      else { out.push(x[i++]); j++; }
+    }
+    while (i < x.length) out.push(x[i++]);
+    while (j < y.length) out.push(y[j++]);
+    return out;
   };
 
   for (const rule of rules) {
@@ -1065,17 +1094,13 @@ function buildLinks(rules, model) {
     let unpaired = 0;
     let matchedA = 0;
     let matchedB = 0;
-    const matchA = compileSelector(rule.selA);
-    const matchB = rule.selB ? compileSelector(rule.selB) : null;
+    const matchA = compile(rule.selA);
+    const matchB = rule.selB ? compile(rule.selB) : null;
 
-    // Every element, or only those two exact path= selectors name: no other
-    // element matches either, so testing them would change nothing.
-    let candidates = model.all;
-    const onlyA = exactPath(rule.selA);
-    const onlyB = rule.selB ? exactPath(rule.selB) : [];
-    if (onlyA && onlyB) {
-      candidates = onlyB.length ? [...new Set([...onlyA, ...onlyB])].sort((x, y) => x.n - y.n) : onlyA;
-    }
+    // Every element, or only those the two selectors could select: no other
+    // element matches either, so testing it would change nothing.
+    const candidates = scan ? model.all
+      : merge(candidatesOf(rule.selA, matchA), matchB ? candidatesOf(rule.selB, matchB) : []);
 
     const groups = new Map();
     let firstA = null;
@@ -1190,6 +1215,9 @@ function buildLinks(rules, model) {
     }
   }
 
+  // How long wiring took, and how many selectors had to be tested against
+  // every element to do it: a slow load can then say why (slowLinksNotice).
+  model.linkStats = { rules: rules.length, scans: scan ? rules.length : scans, ms: performance.now() - started };
   return links;
 }
 
@@ -1213,7 +1241,9 @@ export function looksLikeLayout(text) {
   return false;
 }
 
-export function parseLayout(text) {
+// `scan`: wire every link rule by testing every element, as before the index
+// (buildLinks). For the tests, which compare the two; nothing else sets it.
+export function parseLayout(text, { scan = false } = {}) {
   const warnings = [];
   const model = {
     byKey: new Map(),
@@ -1412,7 +1442,7 @@ const truthy = (value) => {
       });
     }
   }
-  model.links = buildLinks(rules, model);
+  model.links = buildLinks(rules, model, { scan });
   checkPorts(model);
 
   // A declared fabric that draws nothing looks like a broken rule, so nets

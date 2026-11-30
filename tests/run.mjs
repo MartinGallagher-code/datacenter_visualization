@@ -21,7 +21,8 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { expand, subst } from '../js/expand.js';
-import { compileSelector } from '../js/select.js';
+import { compileSelector, tokenKey } from '../js/select.js';
+import { FORMS, wiredFloor, wiredLayout, wiredLines } from './wired.mjs';
 import {
   parseLayout, isColor, looksLikeLayout, LINK_OPTS, NUMBERS, portsUsed, readBreakout, readBytes, readDuration, readPorts,
   TILE_COL_MAX, TILE_ROW_LETTERS, TILE_STARTS, tileColNumber, tileRowLetters, tileRowNumber,
@@ -56,7 +57,7 @@ import {
   classify, formatSize, matchesFilter, namedAsData, pathLabel, readable, sortEntries, treeFromFiles,
 } from '../js/browse.js';
 import {
-  droppedLayoutsNotice, layoutNotice, prefixed, resultsFileNotice,
+  droppedLayoutsNotice, layoutNotice, prefixed, resultsFileNotice, slowLinksNotice, SLOW_LINKS_MS,
 } from '../js/report.js';
 import {
   AREA_PORT_STEP, bindProblem, buildIperf, buildMx, buildNetmesh, hostConnections, hostToken, mergeAreas, mxSizes, mxWorkers, rateGroups, runPairs, runProblem, runScript, runTar, runWhy, scriptName, tagged, tarball, tarName, tcpPayloadShare,
@@ -4557,7 +4558,8 @@ if (python.error) {
 
   // A rule of two exact path= selectors is looked up rather than tested
   // against every element. It has to wire exactly what testing every
-  // element does: `path=X,path=X` selects the same and is not looked up.
+  // element does (`scan`), and what `path=X,path=X`, which selects the same,
+  // wires when every element is tested.
   const floor = 'dc d\n  row w\n    rack r[1..3]\n      node u[1..3]\n  rack R1\n    node u1\n  rack r1 scope=x\n';
   const rules = [
     'link a path=d/w/r1/u1 path=d/w/r2/u2', 'link a path=D/W/R3/U3 path=d/w/r1/u1 count=2', 'link a path=d/R1/u1 path=d/w/r1/u2',
@@ -4565,10 +4567,172 @@ if (python.error) {
     'link a path=d/w/r1/u3 path=d/w/r2/u3 scope=rack', 'link a path=d/w/r1 path=d/w/r2/u1 mode=chain', 'link a path=d/w/r1/u1 path=d/w/r1/u1',
     'link a path=d/r1 path=d/w/r3/u3',
   ];
-  const wire = (text) => { const m = parseLayout(text); return [m.links.map((l) => `${l.net} ${l.a.path} ${l.b.path}`), m.warnings.map((w) => w.replace(/"[^"]*"/g, '"…"'))]; };
+  const wire = (text, opts) => { const m = parseLayout(text, opts); return [m.links.map((l) => `${l.net} ${l.a.path} ${l.b.path}`), m.warnings.map((w) => w.replace(/"[^"]*"/g, '"…"'))]; };
   const slow = rules.map((r) => r.replace(/path=(\S+)/g, 'path=$1,path=$1'));
-  eq(wire(`${floor}${rules.join('\n')}\n`), wire(`${floor}${slow.join('\n')}\n`),
+  eq(wire(`${floor}${rules.join('\n')}\n`), wire(`${floor}${slow.join('\n')}\n`, { scan: true }),
      'a rule of exact paths, looked up, wires what testing every element wires: case, two of a path, none, scope, a container');
+  eq(wire(`${floor}${rules.join('\n')}\n`), wire(`${floor}${rules.join('\n')}\n`, { scan: true }),
+     'and the same rules, every element tested');
+}
+
+// ----------------------------------------------------------- selector lookup
+// DV-014: a floor wired one link line per cable took minutes to load when its
+// ends were anything but an exact path=, because every line tested both its
+// selectors against every element: 35,000 lines on 12,611 elements, close to
+// two minutes. Rules are now wired from an index (selectorIndex), and a
+// selector the index cannot narrow is tested against every element once, not
+// once per line. The compiled selector still decides, so a rule has to wire
+// exactly what testing every element for it wires: parseLayout's `scan`.
+// Every case here is compared with that -- the cables, in order, with their
+// speeds and splices, and every warning.
+{
+  const wiring = (text, opts) => {
+    const m = parseLayout(text, opts);
+    return {
+      links: m.links.map((l) => `${l.net} ${l.a.path} ${l.b.path} ${l.gbps} ${l.weight}`
+        + `${l.splice ? ` splice to ${l.splice.to.path} of ${l.splice.members.length}` : ''}`),
+      warnings: m.warnings,
+      splices: m.splices.length,
+    };
+  };
+  const same = (text, name) => {
+    const fast = wiring(text);
+    eq(fast, wiring(text, { scan: true }), name);
+    return fast;
+  };
+
+  // Every example floor plan, as shipped.
+  const examples = readdirSync(join(root, 'examples'), { recursive: true }).filter((f) => f.endsWith('.dc')).sort();
+  ok(examples.length >= 10, `the examples are found (${examples.length})`);
+  for (const file of examples) same(readFileSync(join(root, 'examples', file), 'utf8'), `looked up, ${file} wires what testing every element wires`);
+
+  // Every form a selector takes, on a floor built to trip a lookup: two racks
+  // whose names differ only in case and a third that repeats one (renamed
+  // R01#2 and keeping its id), inherited attributes, names in Greek and German,
+  // a Kelvin sign that lower-cases to k but is not k to a regular expression,
+  // and a dotted capital I that lower-cases to two characters.
+  const floor = [
+    'net a gbps=10', 'net b',
+    'dc d',
+    '  hall H1 name="Hall One" region=EU +prod',
+    '    row A',
+    '      rack R01 u=10',
+    '        node u01 role=server name=web01 +gpu',
+    '        node u02 role=server name=WEB02',
+    '        node tor role=tor +switch name=TorA',
+    '      rack r01 u=10',
+    '        node u01 role=server name=Straße',
+    '        node u02 role=server name=ΣΊΣΥΦΟΣ',
+    '        node u03 role=server name=\u212a-one',
+    '        node u04 role=server name=\u0130stanbul +gpu',
+    '        node tor role=tor +switch',
+    '      rack R01 u=10',
+    '        node u01 role=server',
+    '    row B',
+    '      rack B1 u=10 constructor=x',
+    '        node u[01..04] role=server name=b{id}',
+    '        node tor role=tor +switch',
+    '  hall H2',
+    '    row A',
+    '      rack R01 u=10',
+    '        node u01 role=server +gpu',
+    '        node u02 role=server',
+    '',
+  ].join('\n').replace(/\\u([0-9a-f]{4})/g, (_, h) => String.fromCharCode(parseInt(h, 16)));
+  const rules = [
+    // Looked up: exact path=, name=, id=, kind=, key=value, bare tokens.
+    'link a path=d/H1/A/R01/u01 path=d/H1/A/R01/tor', 'link a PATH=D/h1/a/r01/U02 path=d/h1/a/r01/tor',
+    'link a name=web01 name=toRa', 'link a id=u01 id=tor', 'link a web01 TorA', 'link a d/H1/A/R01/u01 tor scope=rack',
+    'link a R01 tor', 'link b R01 tor scope=rack', 'link a H1 H2', 'link a A tor scope=row', 'link a kind=node,role=server kind=rack',
+    'link a region=eu role=tor', 'link a REGION=Eu,role=server role=tor scope=row', 'link b constructor=x tor',
+    'link b __proto__=x tor', 'link b tostring=x tor', 'link a straße σίσυφος', 'link a STRASSE tor', 'link a name=σίσυφος name=TORA',
+    'link a k-one tor', 'link a name=k-one tor', 'link a istanbul tor', 'link a name=i\\u0307stanbul tor', 'link a \u212a-one tor',
+    'link a name=web01,name=WEB01 tor', 'link a !!name=web01 tor', 'link a name=web01|name=web02|R01#2 tor',
+    'link a name=b* role=tor scope=rack', 'link a d/H2 d/H1/A/R01/tor', 'link a =web01 tor', 'link a name= tor', 'link a id=u0 tor',
+    // Not looked up: wildcards, tags, negations, a selector of nothing.
+    'link a +gpu +switch', 'link a ^gpu tor', 'link a !kind=node tor scope=rack', 'link a tag=GPU tor',
+    'link a name=web01|+gpu tor', 'link a d/H1/A/R01/u0? tor', 'link a , tor', 'link a | tor', 'link a name=nothere tor',
+    'link a +nothere tor', 'link a role=server,!name=web01 tor scope=row', 'link a u* tor scope=rack',
+    // Modes, splices, counts and caps.
+    'link b role=server mode=mesh scope=rack', 'link b role=server mode=chain scope=row', 'link b role=server mode=ring',
+    'link b role=server mode=pair', 'link b role=server role=tor mode=pair scope=hall', 'link b role=server role=tor splice=2 scope=rack',
+    'link b role=server role=tor count=3 gbps=25 weight=2', 'link b role=server role=tor cap=3', 'link b name=web01|name=WEB02|Straße mode=mesh',
+    'link b role=server role=tor scope=rw',
+  ].map((r) => r.replace(/\\u([0-9a-f]{4})/g, (_, h) => String.fromCharCode(parseInt(h, 16))));
+  const all = same(`${floor}${rules.join('\n')}\n`, 'every form of selector, looked up, wires what testing every element wires');
+  ok(all.links.length > 200 && all.warnings.length > 5, `and the case has cables and warnings to compare (${all.links.length}, ${all.warnings.length})`);
+  for (const rule of rules) same(`${floor}${rule}\n${rule}\n`, `looked up as tested, twice over: ${rule}`);
+  // The end that is not TorA: a cable keeps its ends in floor-plan order.
+  const picks = (selector) => parseLayout(`${floor}link a ${selector} name=TorA\n`).links
+    .map((l) => (l.a.name === 'TorA' ? l.b : l.a).path);
+  eq(picks('STRASSE'), [], 'a bare STRASSE is not Straße: the expression compares letter by letter');
+  eq(picks('σίσυφος'), ['d/H1/A/r01/u02'], 'but σίσυφος finds ΣΊΣΥΦΟΣ, final sigma and all');
+  eq([picks('k-one'), picks('name=k-one')], [[], ['d/H1/A/r01/u03']],
+     'the Kelvin sign is k to name=, which lower-cases, and not to a bare token');
+  eq([picks('istanbul'), picks('name=i\u0307stanbul')], [[], ['d/H1/A/r01/u04']],
+     'a dotted capital I is not i to a bare token, and is i and a dot to name=');
+
+  // The lookup may hand over more than a selector picks, never less: for a bare
+  // token, an ASCII code unit has to match only ASCII ones, as tokenKey assumes.
+  let crossed = 0;
+  for (let u = 128; u < 0x10000; u++) if (/^[\x00-\x7f]$/i.test(String.fromCharCode(u))) crossed++;
+  eq(crossed, 0, 'no code unit above 127 matches an ASCII one without case, so tokenKey may fold them all to one key');
+  let wrong = 0;
+  for (let a = 0; a < 128; a++) {
+    const re = new RegExp(`^\\x${a.toString(16).padStart(2, '0')}$`, 'i');
+    for (let b = 0; b < 128; b++) {
+      if (re.test(String.fromCharCode(b)) !== (tokenKey(String.fromCharCode(a)) === tokenKey(String.fromCharCode(b)))) wrong++;
+    }
+  }
+  eq(wrong, 0, 'and two ASCII units match without case exactly when tokenKey gives them one key');
+
+  // The generated floor in every form of line, small enough to test every element.
+  for (const form of [...Object.keys(FORMS), 'mixed']) {
+    const text = wiredLayout({ rows: 2, racks: 3, servers: 4, lines: 300, form });
+    const got = same(text, `a floor wired one line per cable, written ${form}: looked up as tested`);
+    eq([got.links.length, got.warnings.length], [300, 0], `every one of its 300 lines is a cable (${form})`);
+  }
+
+  // A selector the index cannot narrow is tested against every element once,
+  // however many lines name it; one it can is never tested against them all.
+  const stats = (lines) => parseLayout(wiredFloor({ rows: 2, racks: 3, servers: 4 }) + lines.join('\n')).linkStats;
+  eq(stats(Array(500).fill('link data +server name=leaf-r01-k01')).scans, 1, 'a tag on 500 lines is tested once');
+  eq(stats(['link data srv-r01-k01-s0* leaf-r01-k01', 'link data srv-r01-k02-s0* leaf-r01-k01']).scans, 2, 'two wildcards, two tests');
+  eq(stats(wiredLines({ rows: 2, racks: 3, servers: 4, lines: 300, form: 'mixed' }).trim().split('\n')).scans, 0,
+     'every exact form is looked up: none is tested against every element');
+
+  // The owner's file: 2.5 MB, 46,000 lines, every form in turn, on 12,611
+  // elements. Testing every element took 109 s to parse it; looked up,
+  // about a second. The ceiling is far above that, for CI.
+  const big = wiredLayout({ lines: 46000, form: 'mixed' });
+  const t0 = Date.now();
+  const wired = parseLayout(big);
+  const ms = Date.now() - t0;
+  ok(big.length > 2400000, `the generated file is the size of the owner's (${big.length} bytes)`);
+  eq([wired.all.length, wired.links.length, wired.warnings.length], [12611, 46000, 0], 'it has every element and every cable');
+  ok(ms < 15000, `a 2.5 MB floor wired one line per cable parses in ${ms}ms (ceiling 15 s; minutes before DV-014)`);
+  // A wildcard on every line cannot be looked up, but its expression is
+  // built once per selector now, not once per element tested: 500 such lines
+  // took 7 s and take under one.
+  const globbed = wiredLayout({ lines: 500, form: 'name' }).replace(/^(link data name=\S+) (name=\S+)$/gm, '$1* $2*');
+  const t1 = Date.now();
+  const g = parseLayout(globbed);
+  const globMs = Date.now() - t1;
+  eq([g.links.length, g.warnings.length], [500, 0], 'a wildcard on every line still wires every cable');
+  ok(globMs < 5000, `500 wildcard lines parse in ${globMs}ms (ceiling 5 s; 7 s before DV-014)`);
+  console.log(`  wired: ${big.length.toLocaleString()} bytes, ${wired.links.length} links, parse ${ms}ms; 500 wildcard lines ${globMs}ms`);
+
+  // A load that was slow for this reason says so afterwards, and what to write instead.
+  eq(slowLinksNotice('f.dc', { rules: 9, scans: 0, ms: 9000 }, 250000), null, 'slow, but nothing tested against every element: not this note');
+  eq(slowLinksNotice('f.dc', { rules: 9, scans: 9, ms: SLOW_LINKS_MS - 1 }, 250000), null, 'quick enough: nothing to say');
+  eq(slowLinksNotice('f.dc', { rules: 9, scans: 2, ms: 3000 }, 1000), null, 'two tests of a small floor did not make it slow');
+  const slowNote = slowLinksNotice('f.dc', { rules: 9000, scans: 9000, ms: 14200 }, 12611);
+  eq([slowNote.level, slowNote.text], ['note', 'f.dc: wiring the cables took 14 s, testing 9,000 link ends against every one of the 12,611 elements'],
+     'a slow one says how long, and why');
+  ok(slowNote.lines.some((l) => /wildcard/.test(l)) && slowNote.lines.some((l) => /path=, name=, id=/.test(l)),
+     'and what is slow to write, and what is quick');
+  eq(slowLinksNotice('', { rules: 1, scans: 1000, ms: 2500 }, 20000).text,
+     'wiring the cables took 2.5 s, testing 1,000 link ends against every one of the 20,000 elements', 'a load with no name says it without one');
 }
 
 // ----------------------------------------------------------------- dcfabric
