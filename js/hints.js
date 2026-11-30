@@ -13,7 +13,7 @@
 
 const KINDS = [
   ['dc', 'the root'],
-  ['room', 'a hall; cols= shapes its grid'],
+  ['room', 'a hall; cols= shapes its grid, layout=tiles stands its racks at their floor tiles'],
   ['row', 'lines racks up on a shared floor'],
   ['rack', 'stacks children into U-slots'],
   ['node', 'a device'],
@@ -49,6 +49,10 @@ const ELEMENT_KEYS = [
   ['busy=', 'the share of a server’s CPU other work takes, off its cpugbps= or its cores=: busy=20%'],
   ['model=', 'a device defined by a model line: its settings and tags are this one’s too'],
   ['addr=', 'the address the load tools reach a server at, when its name does not resolve: addr=10.1.{rack}.{id}'],
+  ['layout=', 'tiles, on a room line: each rack stands at its floor tile, from its tile_row= and tile_col='],
+  ['tile_start=', 'where tile A1 is in a layout=tiles room: top-left (the default), top-right, bottom-left or bottom-right'],
+  ['tile_row=', 'the row of floor tiles a rack stands on, in letters: A to Z, then AA, BB … ZZ, then AAA'],
+  ['tile_col=', 'the tile a rack stands on along its row, a whole number: tile_col=154'],
 ];
 
 const NET_KEYS = [
@@ -84,6 +88,10 @@ const STYLES = ['solid', 'dashed'];
 const YES_NO = ['yes', 'no', 'true', 'false'];
 const DIRS = ['x', 'y'];
 const ALIGNS = ['center', 'left', 'right'];
+const LAYOUTS = ['tiles'];
+// Where tile A1 is: a copy of the parser's TILE_STARTS (this file imports
+// nothing), which the suite holds it to.
+const TILE_START_OPTIONS = ['top-left', 'top-right', 'bottom-left', 'bottom-right'];
 const SPEEDS = ['1', '10', '25', '40', '100', '200', '400', '800'];   // common port speeds, Gb/s
 
 const IDENT = /^[a-z_][\w-]*$/i;
@@ -203,7 +211,8 @@ export function suggestionsFor(text, caret) {
     } else {
       if (key) {
         options = valueOptions(key, {
-          dir: DIRS, align: ALIGNS, seq: [...h.kinds], ...(h.models.size ? { model: [...h.models] } : {}),
+          dir: DIRS, align: ALIGNS, layout: LAYOUTS, tile_start: TILE_START_OPTIONS,
+          seq: [...h.kinds], ...(h.models.size ? { model: [...h.models] } : {}),
         }, h);
       } else {
         options = [];
@@ -378,6 +387,13 @@ const REFERENCE = [
     ['node BUSWAY w=200 cables=bus +switch', 'a busway along a row: each rack’s cable drops straight onto it'],
     ['cage C u=60', 'a container at least 60U tall'],
     ['row [1..4] cols=1 align=center', 'a row stacked: network layer over its racks'],
+  ]],
+  ['Floor tiles', 'A room with layout=tiles stands each rack at its floor tile; empty tiles and empty rows of tiles are gaps. None of these inherit.', [
+    ['room HC42 layout=tiles', 'racks by floor tile: the room is as big as its outermost racks'],
+    ['rack AI_HC_42_R154_73 u=48 tile_row=R tile_col=154', 'on tile R154: row R down the side, tile 154 along the top'],
+    ['room HC42 layout=tiles tile_start=bottom-right', 'tile A1 in the bottom right corner (top-left unless it says)'],
+    ['tile_start=top-right', 'or top-left, bottom-left, bottom-right', true],
+    ['tile_row=AA', 'after Z: AA, BB … ZZ, then AAA', true],
   ]],
   ['Ranges', 'Expand in the id position; children are created once per expansion.', [
     ['[01..20]', 'zero-padding kept', true],

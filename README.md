@@ -19,7 +19,7 @@ hostnames on request.
 
 No build step, no dependencies, no server-side anything. Static files only.
 
-Current version **1.60.0** — see [CHANGELOG.md](CHANGELOG.md). One number
+Current version **1.63.0** — see [CHANGELOG.md](CHANGELOG.md). One number
 covers the viewer, the file formats and the tools; the formats are the
 compatibility promise, so a file that loads today loads on every later 1.x
 ([how a release is cut](docs/releasing.md)).
@@ -247,8 +247,9 @@ made either. A condition that cannot be read is reported and ignored, and
 
 - `key=value` attributes are free-form and **inherit** downward (children see
   the parent's `region=us-east` unless they override it). Layout-only keys
-  — `id`, `name`, `u`, `at`, `cols`, `dir`, `gap`, `align`, `seq`, `if` — do
-  not inherit.
+  — `id`, `name`, `u`, `at`, `cols`, `dir`, `gap`, `align`, `seq`, `if`, and
+  the [floor tile](#racks-at-their-floor-tiles-layouttiles) keys `layout`,
+  `tile_start`, `tile_row` and `tile_col` — do not inherit.
 - Attributes the viewer does not draw are still worth writing: they show in
   the inspector, and other tools read the same file. `nic_gbps=` on servers
   and `uplinks=` / `uplink_gbps=` on racks are the hardware binnacle's
@@ -302,6 +303,74 @@ made either. A condition that cannot be read is reported and ignored, and
   between 1 and 1000 (`gap` from 0), and a net's `width` between 0.1 and 100. Anything else
   is reported and ignored rather than quietly coerced — `u=1e9` used to read
   as 1 and `u=-5` drew a rack of negative height.
+
+### Racks at their floor tiles: `layout=tiles`
+
+A room is normally drawn the way its file lists it: rows stacked, racks side
+by side in each. A room whose line says `layout=tiles` is drawn as its floor
+is instead: each rack stands at its floor tile, from two values on the
+rack's own line — `tile_row=`, the letters down the side of the hall, and
+`tile_col=`, the tile number along the top. Where the rack is listed in the
+file makes no difference, and nothing is read out of its name: a NetBox
+export writes the two values, and the viewer reads only those.
+
+```
+dc B42 name="Building 42"
+  room HC42 name="Hall HC" layout=tiles
+    row R
+      rack AI_HC_42_R154_73 u=48 serial=SN0154 status=active tile_row=R tile_col=154
+        node tor at=48 role=tor +switch
+      rack AI_HC_42_R156_74 u=48 serial=SN0156 status=active tile_row=R tile_col=156
+    row T
+      rack AI_HC_42_T150_75 u=48 serial=SN0150 status=active tile_row=T tile_col=150
+```
+
+Rack R156 stands two tiles along from R154, with tile R155 an empty gap
+between them, and row T two lines down, with row S an empty line between.
+`examples/tiles.dc` is a small hall drawn this way, cabled.
+
+- **The view is from the front, as everywhere else:** one row of tiles is a
+  line of rack faces, and the next row of tiles the next line down the page.
+  An empty tile is a gap one rack wide, and an empty row of tiles a gap as
+  tall as a line of racks, so the drawing is true to the floor.
+- **Rows of tiles are letters, repeated past Z:** A to Z, then AA, BB … ZZ,
+  then AAA … — rows 1 to 26, 27 to 52, 53 to 78. Case does not matter. No
+  letter is skipped in the count: a letter no rack names, I and O included,
+  is an empty row. `tile_col=` is a whole number from 1.
+- **The room is as big as its outermost racks** — its lowest and highest
+  `tile_row` and `tile_col` — and shows its row letters down its side and
+  its tile numbers along its top.
+- **`tile_start=` names the corner where tile A1 is**: `top-left` (the
+  default), `top-right`, `bottom-left` or `bottom-right`. Letters then run
+  down or up the page from that corner, and numbers across from it; the
+  letters and numbers drawn on the room's edges show which way.
+- **Rows may stay in the room**, as above, as a level between the room and
+  its racks (so may any other container). The tiles say where every rack
+  stands, and each row is drawn as the smallest box around its racks. It is
+  still picked, searched, filtered and closed, and keeps its path, its
+  `{row}` placeholder, its `scope=row` link rules and the values its racks
+  inherit from it. Rows are drawn first and the racks over them, so where
+  two rows' racks interleave, no rack is painted over.
+- **Nothing moves when something is hidden.** A closed row covers the tiles
+  its racks stand on, and opens again where it was; a rack the filter hides
+  leaves its tile empty. Cables, overlays and search work as anywhere else,
+  and a cable joins a rack where it stands.
+- **One rack per tile.** A second rack on a tile already taken is reported,
+  naming both racks and the tile: the first listed keeps it.
+- **What cannot stand on a tile is drawn beside the grid**, to its right,
+  and reported: a rack with no tile values or one that cannot be read, the
+  second rack on a tile, and anything else in the room that holds no rack
+  on a tile (a row whose racks have no values is drawn there whole, as a
+  row).
+- Each problem is one warning on its line: a value that is not a row of
+  tiles or a tile number, or is out of range (more than ten letters, a
+  number over 10000), `tile_row=` or `tile_col=` on a line that is not a
+  rack, `tile_start=` that is not a corner or is on a room without
+  `layout=tiles`, and `layout=` with any value but `tiles`, or on a line
+  that is not a `room`.
+- **A file without `layout=tiles` draws exactly as before**, tile values or
+  not — they are notes in the inspector until the room asks for them — and
+  an older viewer ignores the keys and draws the racks in file order.
 
 ### Networks
 
@@ -3169,6 +3238,7 @@ examples/small-results.tsv  two nightly runs of four tests
 examples/mega.dc          scale test (~256k elements on one page)
 examples/hostnames.dc     flat hostname naming (wr12r06u15 style)
 examples/splice.dc        four servers spliced into each cable to the ToR
+examples/tiles.dc         a hall drawn by its floor tiles (layout=tiles), gaps and all
 examples/dual-plane.dc    dual-homed servers, spliced to TOR a and TOR b,
                           spines per pod and two planes of superspines, with
                           every net's capacity

@@ -42,9 +42,13 @@ const DEFAULT_CAP = 2000000;
 // Attributes that describe *this* element only and must not cascade to children.
 // gbps= on an element is a switch's own forwarding capacity, so a rack's
 // would say nothing about its servers.
+// A rack's tile_row= and tile_col= are where that rack stands, and a room's
+// layout= and tile_start= how that room is drawn: none of them says anything
+// about what is inside.
 const NON_INHERITED = new Set([
   'id', 'name', 'at', 'u', 'w', 'cols', 'dir', 'gap', 'label', 'size', 'seq', 'align', 'cables', 'if', 'gbps', 'pps',
   'buffer', 'ports', 'breakout', 'latency', 'stream', 'cpugbps', 'rxcost', 'busy', 'cores', 'addr',
+  'layout', 'tile_start', 'tile_row', 'tile_col',
 ]);
 
 const DEFAULT_NET_COLORS = ['#4fa3ff', '#ff9f43', '#4dd4ac', '#c986ff', '#ff6b8b', '#f5d442'];
@@ -413,6 +417,144 @@ function checkCables(attrs, what, model, line) {
   }
 }
 
+// ---------------------------------------------------------------- floor tiles
+
+// A room with layout=tiles stands each rack at its floor tile: tile_row= (the
+// letters along the side) and tile_col= (the numbers along the top), both on
+// the rack's own line. tile_start= on the room line names the corner where
+// tile A1 is, so the letters and numbers can run either way.
+export const TILE_STARTS = ['top-left', 'top-right', 'bottom-left', 'bottom-right'];
+// As many letters as a row may have (A to Z, AA to ZZ, ... ten of one letter
+// is row 260), and the highest tile number. A hall 10,000 tiles across is
+// already absurd; the ceilings are there to catch a typo.
+export const TILE_ROW_LETTERS = 10;
+export const TILE_COL_MAX = 10000;
+
+/**
+ * A row of tiles as a number: A to Z are 1 to 26, then AA, BB ... ZZ are 27 to
+ * 52, AAA to ZZZ 53 to 78, and so on -- one letter, repeated. Case does not
+ * matter. Returns the number, 'range' for more letters than a row may have,
+ * or null for anything else (AB, R1, an empty value).
+ */
+export function tileRowNumber(raw) {
+  const s = String(raw ?? '').trim().toUpperCase();
+  if (!/^([A-Z])\1*$/.test(s)) return null;
+  if (s.length > TILE_ROW_LETTERS) return 'range';
+  return (s.length - 1) * 26 + (s.charCodeAt(0) - 64);
+}
+
+/** The letters a row number is written with: 1 is A, 27 is AA, 53 is AAA. */
+export function tileRowLetters(n) {
+  const times = Math.floor((n - 1) / 26) + 1;
+  return String.fromCharCode(65 + ((n - 1) % 26)).repeat(times);
+}
+
+/** A tile number: a whole number from 1. Returns it, 'range', or null. */
+export function tileColNumber(raw) {
+  const s = String(raw ?? '').trim();
+  if (!/^\d+$/.test(s)) return null;
+  const n = Number(s);
+  return n >= 1 && n <= TILE_COL_MAX ? n : 'range';
+}
+
+/**
+ * Reads layout= and tile_start= on a room line, and makes the room a tile
+ * room where it asks to be one. layout=tiles is for a room: anywhere else,
+ * or any other value, is reported and changes nothing.
+ */
+function readTileRoom(el, attrs, what, model, line) {
+  const raw = attrs.layout;
+  if (raw !== undefined) {
+    const value = String(raw).toLowerCase();
+    if (value !== 'tiles') {
+      warnOnce(model, `layout\u0000${line}\u0000${raw}`, `line ${line}: ${what}: layout=${raw} is not a layout `
+        + 'this viewer knows -- layout=tiles on a room line stands its racks at their floor tiles; ignored');
+    } else if (el.kind !== 'room') {
+      warnOnce(model, `layout\u0000${line}\u0000${raw}`, `line ${line}: ${what}: layout=tiles is for a room line, `
+        + `and this is a ${el.kind} -- ignored`);
+    } else {
+      let start = 'top-left';
+      if (attrs.tile_start !== undefined) {
+        const s = String(attrs.tile_start).toLowerCase();
+        if (TILE_STARTS.includes(s)) start = s;
+        else {
+          warnOnce(model, `tstart\u0000${line}\u0000${attrs.tile_start}`, `line ${line}: ${what}: `
+            + `tile_start=${attrs.tile_start} is not ${TILE_STARTS.join(', ')} -- tile A1 is at the top left`);
+        }
+      }
+      el.tiles = {
+        start,
+        flipX: start.endsWith('right'),
+        flipY: start.startsWith('bottom'),
+        racks: [],            // the racks that stand on a tile, in the order they were listed
+        taken: new Map(),     // row * (TILE_COL_MAX + 1) + col -> the rack on that tile
+      };
+      return;
+    }
+  }
+  if (attrs.tile_start !== undefined) {
+    warnOnce(model, `tstart\u0000${line}`, `line ${line}: ${what}: tile_start= says where tile A1 is in a room `
+      + 'with layout=tiles, and this line has none -- ignored');
+  }
+}
+
+/**
+ * Stands a rack in a tile room at its tile, or says why it cannot. A rack
+ * with no tile, or one already taken, is drawn beside the grid: the first
+ * rack listed on a tile keeps it. Anything other than a rack carrying the two
+ * values is reported, since they place racks and nothing else.
+ */
+function placeOnTile(el, attrs, what, model, line) {
+  const hasRow = attrs.tile_row !== undefined;
+  const hasCol = attrs.tile_col !== undefined;
+  let room = null;
+  for (let p = el; p; p = p.parent) if (p.kind === 'room') { room = p; break; }
+  if (!room || !room.tiles) return;
+  const where = `room "${room.id}" (layout=tiles)`;
+  if (el.kind !== 'rack') {
+    if (hasRow || hasCol) {
+      warnOnce(model, `tnot\u0000${line}`, `line ${line}: ${what}: tile_row= and tile_col= stand a rack at its tile, `
+        + `and this is a ${el.kind} -- ignored; they go on each rack's own line`);
+    }
+    return;
+  }
+  const beside = '-- drawn beside the grid';
+  if (!hasRow || !hasCol) {
+    const has = hasRow ? `has tile_row=${attrs.tile_row} and no tile_col=`
+      : hasCol ? `has tile_col=${attrs.tile_col} and no tile_row=` : 'has no tile_row= or tile_col=';
+    warnOnce(model, `tnone\u0000${line}`, `line ${line}: rack ${what} in ${where} ${has} ${beside}`);
+    return;
+  }
+  const row = tileRowNumber(attrs.tile_row);
+  const col = tileColNumber(attrs.tile_col);
+  let bad = false;
+  if (row === null || row === 'range') {
+    warnOnce(model, `trow\u0000${line}\u0000${attrs.tile_row}`, `line ${line}: rack ${what}: tile_row=${attrs.tile_row} `
+      + (row === null ? 'is not a row of tiles -- write one letter, or one letter repeated (A to Z, then AA to ZZ, AAA ...)'
+        : `is more than ${TILE_ROW_LETTERS} letters`) + ` ${beside}`);
+    bad = true;
+  }
+  if (col === null || col === 'range') {
+    warnOnce(model, `tcol\u0000${line}\u0000${attrs.tile_col}`, `line ${line}: rack ${what}: tile_col=${attrs.tile_col} `
+      + (col === null ? 'is not a tile number -- write a whole number from 1' : `is outside 1..${TILE_COL_MAX}`)
+      + ` ${beside}`);
+    bad = true;
+  }
+  if (bad) return;
+  const key = row * (TILE_COL_MAX + 1) + col;
+  const first = room.tiles.taken.get(key);
+  if (first) {
+    const tile = `${tileRowLetters(row)}${col}`;
+    warnOnce(model, `ttaken\u0000${line}\u0000${key}`, `line ${line}: rack "${el.id}" is on tile ${tile} `
+      + `in ${where}, and rack "${first.id}"${first.line ? ` (line ${first.line})` : ''} already is -- one rack `
+      + `per tile, so "${el.id}" is drawn beside the grid`);
+    return;
+  }
+  room.tiles.taken.set(key, el);
+  room.tiles.racks.push(el);
+  el.tile = { row, col };
+}
+
 const quoteTokens = (list) => list.map((t) => `"${t}"`).join(', ');
 
 function makeElement(kind, id, parent, attrs, tags, model, line) {
@@ -733,6 +875,8 @@ function materialize(syn, parent, model) {
     }
 
     const el = makeElement(syn.kind, id, parent, attrs, ownTags, model, syn.line);
+    readTileRoom(el, attrs, wrote, model, syn.line);
+    placeOnTile(el, attrs, wrote, model, syn.line);
 
     // U-slot bookkeeping. Auto-placed children take the lowest run of free slots
     // that fits, so an explicitly placed `tor at=42` does not shove the rest of

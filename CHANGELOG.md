@@ -12,6 +12,58 @@ command-line tools**. A file that loads today loads on every later 1.x. The
 JavaScript modules are internal: they are read, forked and patched freely, but
 their shapes are not a promise.
 
+## 1.63.0 — 2026-11-30
+
+Racks drawn at their floor tiles (DV-016). Numbered after 1.61.0 and 1.62.0,
+which DV-014 and DV-015 take: both were open when this was written.
+
+- **`layout=tiles` on a room line** stands each rack in that room at its
+  floor tile, read from two values on the rack's own line: `tile_row=` (the
+  letters down the side of the hall) and `tile_col=` (the tile number along
+  the top) -- `rack AI_HC_42_R154_73 u=48 tile_row=R tile_col=154`. Where
+  the rack is listed in the file makes no difference. Nothing is read out of
+  a rack's name.
+- **Rows are letters, repeated past Z:** A to Z, then AA, BB ... ZZ, then
+  AAA ... (rows 1 to 26, 27 to 52, 53 to 78). No letter is skipped in the
+  count: a letter no rack names, I and O included, is an empty row.
+- **Empty tiles are gaps**, one rack wide, and an empty row of tiles is a
+  gap as tall as a line of racks. The room is as big as its outermost racks:
+  its lowest and highest `tile_row` and `tile_col`.
+- **`tile_start=` names the corner where tile A1 is**: `top-left` (the
+  default), `top-right`, `bottom-left` or `bottom-right`. The room shows its
+  row letters down its side and its tile numbers along its top, so the
+  direction can be read off the drawing.
+- **Rows may stay in a tile room**, as a level above the racks. The tiles
+  say where every rack stands, and each row is drawn as the smallest box
+  around its racks: it is still picked, searched and closed, and keeps its
+  path, `{row}`, `scope=row` rules and inherited values. A closed row covers
+  its racks' tiles, so nothing else moves; so does a rack the filter hides.
+  Rows are drawn first and the racks over them, so where rows interleave no
+  rack is painted over.
+- **Problems are warnings, one per line:** a tile value that cannot be read
+  or is out of range, two racks on one tile (the first listed keeps it), a
+  rack in a tile room with no values, tile values on a line that is not a
+  rack, a `tile_start=` that is not a corner or has no `layout=tiles`, and
+  `layout=` with any value but `tiles`, or on a line that is not a room.
+  A rack that cannot stand on a tile is drawn beside the grid.
+- **A file without `layout=tiles` draws exactly as before**, tile values or
+  not, and an older viewer ignores the keys and draws the racks in file
+  order. `layout=`, `tile_start=`, `tile_row=` and `tile_col=` are not
+  inherited, and `layout=` was not read before, so a file that used it as a
+  note of its own now gets a warning.
+- The editor completes the four keys and their values, the Syntax panel has
+  a Floor tiles section, the README documents it, and
+  `examples/tiles.dc` is a small hall on tiles in the owner's naming.
+- Tests: positions by number (gaps between tiles and rows, skipped letters,
+  AA after Z), the four corners, the room's size, rows (nested and
+  interleaved), closing a row or the room, filtering, each warning once,
+  picking and the drawing order, the letters and numbers drawn, cables
+  leaving each moved rack, `dccompact` and `dcfabric links` on a tile hall,
+  2,000 racks on a 26 by 160 hall laid out in about twice the time of plain
+  rows (milliseconds), and in the browser: clicking a rack at its tile, an
+  empty tile, an empty row, a cable at a moved rack, and closing and opening
+  a row and the room.
+
 ## 1.60.0 — 2026-11-24
 
 Each cable its own speed in `dcfabric` (DV-012, for arista_tools AT-009).

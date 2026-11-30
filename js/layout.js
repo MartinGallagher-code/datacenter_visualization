@@ -49,6 +49,12 @@ function visibleChildren(el, isVisible) {
 function measure(el, isVisible) {
   const kids = visibleChildren(el, isVisible);
   el.shown = kids;
+  if (el.tileView) el.tileView = null;
+
+  if (kids.length && el.tiles) {
+    measureTiles(el, kids, isVisible);
+    return;
+  }
 
   if (!kids.length) {
     const c = pick(COLLAPSED, el.kind);
@@ -192,6 +198,215 @@ function gridColumns(el, count) {
   // Rows stack vertically inside a room; everything else tends toward a square.
   if (el.kind === 'room') return 1;
   return Math.max(1, Math.ceil(Math.sqrt(count)));
+}
+
+// ---------------------------------------------------------------- floor tiles
+
+// A room with layout=tiles stands each rack at its floor tile. The view is
+// from the front, as everywhere else: one row of tiles is one line of rack
+// faces, and the next row of tiles the next line down the page (or up, from a
+// bottom corner). An empty tile is a gap one rack wide, and an empty row of
+// tiles a gap as tall as a line. Each line leaves a row's label band above
+// its racks and a row's padding below them, so a row in the room is boxed
+// exactly as a row is anywhere else.
+const TILE_GAP = GAP.row;                 // between two tiles of a row of them
+const LINE_TOP = LABEL.row + PAD.row;     // above the racks of a line: a row's band
+const LINE_BOTTOM = PAD.row;
+const LINE_GAP = GAP.default;             // between two lines: the aisle
+const AXIS_TOP = 14;                      // the tile numbers, along the top of the grid
+const AXIS_SIDE = 26;                     // the row letters, down its side
+const SIDE_GAP = GAP.default * 2;         // between the grid and what has no tile
+
+/** A rack's height when it is open, whether it is or not: what sets the line height. */
+const rackHeight = (rack) => labelOf('rack') + (rack.uHeight || 42) * U_PX + padOf('rack') * 2;
+
+const union = (a, b) => (!a ? b : !b ? a : {
+  x0: Math.min(a.x0, b.x0), y0: Math.min(a.y0, b.y0), x1: Math.max(a.x1, b.x1), y1: Math.max(a.y1, b.y1),
+});
+
+/** Every rack beneath `el` that stands on a tile, shown or not. */
+function tileRacksIn(el, out = []) {
+  for (const child of el.children) {
+    if (child.kind === 'rack') {
+      if (child.tile) out.push(child);
+    } else if (!child.tiles) {
+      tileRacksIn(child, out);
+    }
+  }
+  return out;
+}
+
+/**
+ * Lays a tile room out, still in the one pass: each rack at its tile, what
+ * holds racks (rows, or any other level) as the smallest box around them,
+ * and what has no tile beside the grid. Positions are worked out in the
+ * room's own coordinates, then turned into each element's `rel` to its
+ * parent, so `place` and everything after it work as they always have.
+ */
+function measureTiles(room, kids, isVisible) {
+  const t = room.tiles;
+  // The grid is every rack in the room with a tile, shown or not, so closing
+  // a row or filtering never moves a rack: what is hidden leaves a gap.
+  let rowMin = Infinity;
+  let rowMax = -Infinity;
+  let colMin = Infinity;
+  let colMax = -Infinity;
+  let tallest = 0;
+  for (const rack of t.racks) {
+    const { row, col } = rack.tile;
+    rowMin = Math.min(rowMin, row);
+    rowMax = Math.max(rowMax, row);
+    colMin = Math.min(colMin, col);
+    colMax = Math.max(colMax, col);
+    tallest = Math.max(tallest, rackHeight(rack));
+  }
+  const rows = t.racks.length ? rowMax - rowMin + 1 : 0;
+  const cols = t.racks.length ? colMax - colMin + 1 : 0;
+  const pad = padOf(room.kind);
+  const label = labelOf(room.kind);
+  const colPitch = RACK_W + TILE_GAP;
+  const rowPitch = LINE_TOP + tallest + LINE_BOTTOM + LINE_GAP;
+  const gridX = pad + AXIS_SIDE;
+  const gridY = label + pad + AXIS_TOP;
+  // The top-left corner of a tile's place in its line.
+  const cellOf = ({ row, col }) => ({
+    x: gridX + (t.flipX ? colMax - col : col - colMin) * colPitch,
+    y: gridY + (t.flipY ? rowMax - row : row - rowMin) * rowPitch,
+  });
+
+  const at = new Map();   // element -> its top-left corner, in the room's coordinates
+  const levels = [];      // open containers that hold racks: drawn as frames, outermost first
+  const closed = [];      // closed ones, each over its racks' tiles
+  const racks = [];       // racks on their tiles
+  const beside = [];      // what has no tile, beside the grid
+
+  // A container's box around what it holds on the grid, with its own padding
+  // and label band: for a row of racks, exactly its line.
+  const frame = (el, ext) => {
+    const p = padOf(el.kind);
+    const x = ext.x0 - p;
+    const y = ext.y0 - labelOf(el.kind) - p;
+    el.box = { x: 0, y: 0, w: ext.x1 + p - x, h: ext.y1 + p - y };
+    at.set(el, { x, y });
+    return { x0: x, y0: y, x1: x + el.box.w, y1: y + el.box.h };
+  };
+
+  // Places `el` and what is in it; returns the extent of what it stood on the
+  // grid, or null when nothing.
+  const visit = (el) => {
+    if (el.kind === 'rack') {
+      measure(el, isVisible);
+      if (!el.tile) {
+        beside.push(el);
+        return null;
+      }
+      const cell = cellOf(el.tile);
+      // Standing on the floor of its line, as racks in a row do.
+      const y = cell.y + LINE_TOP + tallest - el.box.h;
+      at.set(el, { x: cell.x, y });
+      racks.push(el);
+      return { x0: cell.x, y0: y, x1: cell.x + el.box.w, y1: y + el.box.h };
+    }
+    // A tile room of its own, or anything with nothing in it, has no tile.
+    if (el.tiles || !el.children.length) {
+      measure(el, isVisible);
+      beside.push(el);
+      return null;
+    }
+    if (el.collapsed) {
+      // Closed, a row covers its racks' tiles, so nothing else moves and it
+      // is opened again where it stands.
+      let ext = null;
+      for (const rack of tileRacksIn(el)) {
+        const cell = cellOf(rack.tile);
+        const top = cell.y + LINE_TOP;
+        ext = union(ext, { x0: cell.x, y0: top, x1: cell.x + RACK_W, y1: top + tallest });
+      }
+      if (!ext) {
+        measure(el, isVisible);
+        beside.push(el);
+        return null;
+      }
+      el.shown = [];
+      closed.push(el);
+      return frame(el, ext);
+    }
+    const mark = [levels.length, closed.length, racks.length, beside.length];
+    levels.push(el);
+    const kids = visibleChildren(el, isVisible);
+    el.shown = kids;
+    let ext = null;
+    for (const child of kids) ext = union(ext, visit(child));
+    if (!ext) {
+      // Nothing in it stands on a tile, so it is drawn beside the grid
+      // whole, laid out as it would be anywhere else.
+      [levels.length, closed.length, racks.length, beside.length] = mark;
+      measure(el, isVisible);
+      beside.push(el);
+      return null;
+    }
+    return frame(el, ext);
+  };
+  for (const child of kids) visit(child);
+
+  let right = gridX + (cols ? cols * colPitch - TILE_GAP : 0);
+  let bottom = gridY + (rows ? rows * rowPitch - LINE_GAP : 0);
+  let side = null;
+  if (beside.length) {
+    // A wrapping grid of its own, right of the tiles; or where the tiles
+    // would be, when no rack has one.
+    const gap = GAP.default;
+    const sx = cols ? right + SIDE_GAP : pad;
+    const sy = cols ? gridY : label + pad;
+    const per = Math.max(1, Math.ceil(Math.sqrt(beside.length)));
+    let x = sx;
+    let y = sy;
+    let lineHeight = 0;
+    let n = 0;
+    for (const el of beside) {
+      if (n === per) {
+        x = sx;
+        y += lineHeight + gap;
+        lineHeight = 0;
+        n = 0;
+      }
+      at.set(el, { x, y });
+      x += el.box.w + gap;
+      lineHeight = Math.max(lineHeight, el.box.h);
+      right = Math.max(right, x - gap);
+      bottom = Math.max(bottom, y + lineHeight);
+      n++;
+    }
+    side = { x: sx, y: sy };
+  }
+
+  const origin = { x: 0, y: 0 };
+  for (const list of [levels, closed, racks, beside]) {
+    for (const el of list) {
+      const mine = at.get(el);
+      const up = el.parent === room ? origin : at.get(el.parent);
+      el.rel = { x: mine.x - up.x, y: mine.y - up.y };
+    }
+  }
+
+  room.box = {
+    x: 0,
+    y: 0,
+    w: Math.max(right + pad, 120, widthOf(room) * U_PX),
+    h: Math.max(bottom + pad, heightOf(room) * U_PX),
+  };
+  // What the renderer and the picker need: the frames to draw first, what to
+  // draw whole over them (closed rows under the racks, so a rack is never
+  // hidden), and the grid, for its letters and numbers.
+  room.tileView = {
+    levels,
+    items: [...closed, ...racks, ...beside],
+    grid: {
+      x: gridX, y: gridY, rows, cols, colPitch, rowPitch, rowMin, rowMax, colMin, colMax,
+      flipX: t.flipX, flipY: t.flipY, rackTop: LINE_TOP, tallest, axisTop: AXIS_TOP, axisSide: AXIS_SIDE,
+    },
+    side,
+  };
 }
 
 function place(el, x, y) {
