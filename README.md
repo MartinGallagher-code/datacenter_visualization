@@ -19,7 +19,7 @@ hostnames on request.
 
 No build step, no dependencies, no server-side anything. Static files only.
 
-Current version **1.65.0** — see [CHANGELOG.md](CHANGELOG.md). One number
+Current version **1.67.0** — see [CHANGELOG.md](CHANGELOG.md). One number
 covers the viewer, the file formats and the tools; the formats are the
 compatibility promise, so a file that loads today loads on every later 1.x
 ([how a release is cut](docs/releasing.md)).
@@ -270,7 +270,7 @@ made either. A condition that cannot be read is reported and ignored, and
   — `id`, `name`, `u`, `at`, `cols`, `dir`, `gap`, `align`, `seq`, `if`,
   [`cell`](#an-element-at-a-numbered-cell-cell), and the
   [floor tile](#racks-at-their-floor-tiles-layouttiles) keys `layout`,
-  `tile_start`, `tile_row` and `tile_col` — do not inherit.
+  `tile_start`, `tile_row`, `tile_col` and `grid` — do not inherit.
 - Attributes the viewer does not draw are still worth writing: they show in
   the inspector, and other tools read the same file. `nic_gbps=` on servers
   and `uplinks=` / `uplink_gbps=` on racks are the hardware binnacle's
@@ -424,6 +424,18 @@ Rack R156 stands two tiles along from R154, with tile R155 an empty gap
 between them, and row T two lines down, with row S an empty line between.
 `examples/tiles.dc` is a small hall drawn this way, cabled.
 
+**The tile can also be one value, `grid=`:** `grid=R154` is read exactly as
+`tile_row=R tile_col=154`. The viewer splits it: the letters at the front are
+the row of tiles, the number after them the tile along the row. `grid=r154`,
+`grid=AA12`, `grid=R-154` and `grid=R_154` all read (a `-` or `_` between the
+two is allowed). If a line has `grid=` and `tile_row=` or `tile_col=` as
+well, the two written out win: where they name a different tile than
+`grid=`, it is reported, and the rack stands where they say.
+
+```
+      rack AI_HC_42_R154_73 u=48 grid=R154
+```
+
 - **The view is from the front, as everywhere else:** one row of tiles is a
   line of rack faces, and the next row of tiles the next line down the page.
   An empty tile is a gap one rack wide, and an empty row of tiles a gap as
@@ -459,14 +471,15 @@ between them, and row T two lines down, with row S an empty line between.
   row).
 - Each problem is one warning on its line: a value that is not a row of
   tiles or a tile number, or is out of range (more than ten letters, a
-  number over 10000), `tile_row=` or `tile_col=` on a line that is not a
-  rack, `tile_start=` that is not a corner or is on a room without
+  number over 10000), a `grid=` that is not letters and then a number, or
+  that disagrees with `tile_row=` or `tile_col=` on its line, `tile_row=`,
+  `tile_col=` or `grid=` on a line that is not a rack, `tile_start=` that is not a corner or is on a room without
   `layout=tiles`, and `layout=` with any value but `tiles`, or on a line
   that is not a `room`.
 - **A tile beats a [named cell](#an-element-at-a-numbered-cell-cell):** in a
   tile room, `cell=` places nothing and is not reported.
 - **A tile stays on its rack's own line.** A [`#~detail`](#the-details-part)
-  line may not set `tile_row=`, `tile_col=`, `layout=` or `tile_start=`: they
+  line may not set `tile_row=`, `tile_col=`, `grid=`, `layout=` or `tile_start=`: they
   say where, as `u=` and `at=` do. `dccompact` keeps them on their lines, and
   says a tile is why two rack lines did not merge.
 - **A file without `layout=tiles` draws exactly as before**, tile values or

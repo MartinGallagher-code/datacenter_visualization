@@ -59,7 +59,7 @@ const DIRECTIVES = new Set(['net', 'link', 'title', 'model']);
 export const STANDARD_KEYS = new Set([
   'id', 'name', 'u', 'w', 'at', 'cols', 'dir', 'gap', 'align', 'size', 'seq', 'if', 'cables', 'label', 'model',
   'gbps', 'pps', 'buffer', 'ports', 'breakout', 'latency', 'stream', 'cpugbps', 'rxcost', 'busy', 'cores', 'addr',
-  'nic_gbps', 'uplinks', 'uplink_gbps', 'color', 'role', 'layout', 'tile_start', 'tile_row', 'tile_col', 'cell',
+  'nic_gbps', 'uplinks', 'uplink_gbps', 'color', 'role', 'layout', 'tile_start', 'tile_row', 'tile_col', 'grid', 'cell',
 ]);
 export const STANDARD_TAGS = new Set(['switch']);
 // Placeholders every line has, which a kind of the same name never reaches.

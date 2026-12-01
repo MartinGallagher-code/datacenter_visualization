@@ -12,6 +12,27 @@ command-line tools**. A file that loads today loads on every later 1.x. The
 JavaScript modules are internal: they are read, forked and patched freely, but
 their shapes are not a promise.
 
+## 1.67.0 — 2026-12-01
+
+A rack's floor tile as one value, `grid=` (DV-020).
+
+- **`grid=R154` is `tile_row=R tile_col=154`.** The viewer splits it: the
+  letters at the front are the row of tiles, the number after them the tile
+  along the row. Repeated letters (`grid=AA12`), any case, and a `-` or `_`
+  between the two (`grid=R-154`) all read. Everything else about floor tiles
+  is the same: it places a rack in a `layout=tiles` room, one rack per tile,
+  and a rack that cannot be placed is drawn beside the grid and reported.
+- **With `tile_row=` or `tile_col=` on the same line**, those win; where
+  they name a different tile than `grid=`, it is reported once.
+- A `grid=` that is not letters and then a number, or is out of range, is
+  reported on its line; on a line that is not a rack in a tile room it is
+  reported as the tile values are, and outside a tile room it is a note in
+  the inspector. It does not inherit, a `#~detail` line may not set it,
+  `dccompact` keeps it on its line, and the editor completes it and the
+  Syntax panel shows it.
+- Opened from the same main as 1.66.0 (DV-019); whichever of the two merges
+  second is rebased onto the other.
+
 ## 1.65.0 — 2026-12-01
 
 A click on an element shows its line in Edit layout (DV-018).
