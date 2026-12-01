@@ -437,6 +437,18 @@ function checkAlign(attrs, what, model, line) {
   }
 }
 
+// spread=yes makes an element as wide as its parent and spaces its children
+// across it; spread=no turns that off. It inherits, so a value it does not
+// know would otherwise switch off a whole part of the floor without a word.
+const SPREADS = new Set(['yes', 'no']);
+function checkSpread(attrs, what, model, line) {
+  const spread = attrs.spread;
+  if (spread !== undefined && !SPREADS.has(String(spread).toLowerCase())) {
+    warnOnce(model, `spread\u0000${line}\u0000${spread}`,
+      `line ${line}: ${what}: spread=${spread} is not yes or no -- read as no, here and beneath`);
+  }
+}
+
 // How cables meet an element: at its sides, into lanes beside it (the
 // default), or along its length, as a bus.
 const CABLES = new Set(['sides', 'bus']);
@@ -927,6 +939,7 @@ function materialize(syn, parent, model) {
     const wrote = `"${syn.idSpec ?? syn.kind}"`;
     checkDir(attrs, wrote, model, syn.line);
     checkAlign(attrs, wrote, model, syn.line);
+    checkSpread(attrs, wrote, model, syn.line);
     checkCables(attrs, wrote, model, syn.line);
     checkNumbers(attrs, wrote, model, syn.line);
     checkNumbers(attrs, wrote, model, syn.line, ELEMENT_REALS, false);
@@ -1030,7 +1043,7 @@ function materialize(syn, parent, model) {
 // options, which make the cables.
 export const DETAIL_REFUSED = new Set([
   'id', 'u', 'w', 'at', 'size', 'cols', 'dir', 'gap', 'align', 'seq', 'if', 'cables', 'model',
-  'layout', 'tile_start', 'tile_row', 'tile_col', 'cell',
+  'layout', 'tile_start', 'tile_row', 'tile_col', 'cell', 'spread',
 ]);
 export const CABLE_DETAIL_REFUSED = LINK_OPTS;
 

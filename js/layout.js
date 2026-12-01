@@ -34,7 +34,13 @@ export const labelOf = (kind) => pick(LABEL, kind);
  * @returns          {w, h} of the root box
  */
 export function layout(root, isVisible = () => true) {
+  spreadSeen = false;
   measure(root, isVisible);
+  // spread=yes is a second pass, from the top down: what an element may widen
+  // to is its parent's width, which measuring from the bottom up does not
+  // know yet. A file that never says spread=yes never takes it, and lays out
+  // exactly as it did before there was one.
+  if (spreadSeen) spreadDown(root);
   place(root, 0, 0);
   return { w: root.box.w, h: root.box.h };
 }
@@ -49,7 +55,10 @@ function visibleChildren(el, isVisible) {
 function measure(el, isVisible) {
   const kids = visibleChildren(el, isVisible);
   el.shown = kids;
+  if (el.flow) el.flow = null;
   if (el.tileView) el.tileView = null;
+  // Only a line that writes spread= can start it: it inherits from there.
+  if (!spreadSeen && el.attrs.spread !== undefined && spreads(el)) spreadSeen = true;
 
   if (kids.length && el.tiles) {
     measureTiles(el, kids, isVisible);
@@ -124,6 +133,7 @@ function measure(el, isVisible) {
         child.rel = { x: grid.xs[grid.col[i]], y: label + pad + extra + (tallest - child.box.h) };
       }
       el.box = { x: 0, y: 0, w: Math.max(grid.right + pad, 90, widthOf(el) * U_PX), h: label + pad * 2 + tallest + extra };
+      el.flow = { kids, grid, pad, share: 0, w: el.box.w };
       return;
     }
     for (const child of kids) {
@@ -131,6 +141,7 @@ function measure(el, isVisible) {
       x += child.box.w + gap;
     }
     el.box = { x: 0, y: 0, w: Math.max(x - gap + pad, 90, widthOf(el) * U_PX), h: label + pad * 2 + tallest + extra };
+    el.flow = { lines: [kids], gap, pad, share: 0, w: el.box.w };
     return;
   }
 
@@ -176,10 +187,119 @@ function measure(el, isVisible) {
   }
   // u= is a floor, not a ceiling: what the children need always fits.
   el.box = { x: 0, y: 0, w, h: Math.max(y + lineHeight + pad, heightOf(el) * U_PX) };
+  el.flow = { lines, gap, pad, share, w };
 }
 
 // How much of the spare width goes to the left of each line, per align=.
 const ALIGN_SHARE = { left: 0, center: 0.5, centre: 0.5, right: 1 };
+
+// ---------------------------------------------------------------- spread=yes
+
+// Whether any element measured in this layout said spread=yes, so the second
+// pass is taken only for a file that asks for it.
+let spreadSeen = false;
+
+/**
+ * spread=yes inherits, so an element spreads when it or anything above it
+ * says so, and spread=no on a line turns it off there and beneath. Any other
+ * value was reported by the parser and reads as no.
+ */
+export const spreads = (el) => {
+  const v = el.attrsEff && el.attrsEff.spread;
+  return v !== undefined && String(v).toLowerCase() === 'yes';
+};
+
+/**
+ * What may be drawn wider than it measured: an open container with something
+ * shown in it. A rack keeps its width and its U slots, a device (nothing in
+ * it) its size, w= included, a closed container its compact size, and a
+ * layout=tiles room its tiles.
+ */
+const canWiden = (el) => el.kind !== 'rack' && !el.tiles && !el.collapsed
+  && Array.isArray(el.shown) && el.shown.length > 0;
+
+/**
+ * From the root down, after every box has been measured: an element with
+ * spread that is alone on its line of its parent's children is made as wide
+ * as the room inside its parent, and each line of children of an element
+ * with spread is spaced across its whole width -- the first at its left edge,
+ * the last at its right, the same gap between each pair. Only x and widths
+ * move: no line, height or order changes, so the parent's own size and
+ * everything above it stay as measured. Racks place what is in them by U
+ * slot, and a tile room by tile, so neither is entered.
+ */
+function spreadDown(el) {
+  if (el.kind === 'rack' || el.tiles) return;
+  const flow = el.flow;
+  if (flow) {
+    if (flow.grid) spreadCells(el, flow);
+    else spreadLines(el, flow);
+  }
+  for (const child of el.shown || []) spreadDown(child);
+}
+
+/** Widens `child` to `inner` from `pad` when it spreads and can, and says whether it did. */
+function widen(child, pad, inner) {
+  if (!spreads(child) || !canWiden(child) || child.box.w >= inner) return false;
+  child.rel.x = pad;
+  child.box.w = inner;
+  return true;
+}
+
+/**
+ * The lines of a wrapping grid or of a row of racks, laid across the width
+ * the element has now. A line that is not spread is placed as measure placed
+ * it -- from the left, or by align= -- against that width, so an element
+ * widened by its parent keeps its own align=.
+ */
+function spreadLines(el, { lines, gap, pad, share, w }) {
+  const own = spreads(el);
+  if (!own && el.box.w === w && !lines.some((line) => line.length === 1 && spreads(line[0]))) return;
+  const inner = el.box.w - pad * 2;
+  for (const line of lines) {
+    if (line.length === 1 && widen(line[0], pad, inner)) continue;
+    let total = 0;
+    for (const child of line) total += child.box.w;
+    if (own && line.length > 1) {
+      const between = (inner - total) / (line.length - 1);
+      let x = pad;
+      for (const child of line) {
+        child.rel.x = x;
+        x += child.box.w + between;
+      }
+      continue;
+    }
+    let x = pad + Math.max(0, inner - total - gap * (line.length - 1)) * share;
+    for (const child of line) {
+      child.rel.x = x;
+      x += child.box.w + gap;
+    }
+  }
+}
+
+/**
+ * A grid where a child names its cell keeps its columns lined up: with
+ * spread, the spare width goes equally between the columns, so the last one
+ * ends at the right edge; in a grid of one column each child is alone on its
+ * line, and widens. Without spread the grid moves as one block, by align=.
+ */
+function spreadCells(el, { kids, grid, pad, share, w }) {
+  const own = spreads(el);
+  const cols = grid.xs.length;
+  if (!own && el.box.w === w && !(cols === 1 && kids.some(spreads))) return;
+  const inner = el.box.w - pad * 2;
+  const spare = Math.max(0, el.box.w - pad - grid.right);
+  if (cols === 1) {
+    for (const child of kids) if (!widen(child, pad, inner)) child.rel.x = grid.xs[0] + spare * share;
+    return;
+  }
+  const step = own ? spare / (cols - 1) : 0;
+  const slack = own ? 0 : spare * share;
+  for (let i = 0; i < kids.length; i++) {
+    const c = grid.col[i];
+    kids[i].rel.x = grid.xs[c] + c * step + slack;
+  }
+}
 
 // ---------------------------------------------------------------- named cells
 
@@ -202,6 +322,7 @@ function measureCells(el, kids, cols, pad, label, gap) {
   const slack = (w - pad - grid.right) * share;
   if (slack) for (const child of kids) child.rel.x += slack;
   el.box = { x: 0, y: 0, w, h: Math.max(grid.bottom + pad, heightOf(el) * U_PX) };
+  el.flow = { kids, grid, pad, share, w };
 }
 
 /**

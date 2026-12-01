@@ -33,7 +33,7 @@ import {
   valueWithUnit, NO_VALUE, recomputeDomain, readNumber, clearOverlayCache,
   readingText, offScale, tailIsOdd, NORMAL_BEYOND_2SD, receivedFlow,
 } from '../js/results.js';
-import { layout, RACK_W, U_PX } from '../js/layout.js';
+import { layout, padOf, RACK_W, U_PX } from '../js/layout.js';
 import { routesBetween } from '../js/paths.js';
 import {
   Renderer, capacityWidth, changeColor, labelFigure, LOAD_COLORS, linkSummary, loadColor, sharesLineage, spliceSummary,
@@ -2043,6 +2043,177 @@ const segsOf = (cache, net) => {
       if (m.all.some((el) => el.cellGrid || el.cell)) grids.push(file);
     }
     eq(grids, [], 'no other example or fixture has a cell, so each draws exactly as it did');
+  }
+}
+
+// ------------------------------------------------------------ spread (DV-019)
+// spread=yes makes an element as wide as the room inside its parent, where it
+// is alone on its line of its parent's children, and spaces each line of its
+// own children across its whole width: the first at its left edge, the last
+// at its right, equal gaps between. It inherits; spread=no turns it off for
+// an element and everything beneath it. Only widths and x move.
+{
+  const parse = (lines) => parseLayout(lines.join('\n'));
+  const laid = (lines) => {
+    const m = parse(lines);
+    layout(m.root);
+    return m;
+  };
+  const boxOf = (m, key) => m.byKey.get(key).box;
+  const near = (a, b) => Math.abs(a - b) < 1e-9;
+  const right = (b) => b.x + b.w;
+  // Every gap between neighbours in a line, left to right.
+  const gapsOf = (m, keys) => keys.slice(1).map((k, i) => boxOf(m, k).x - right(boxOf(m, keys[i])));
+  const allBoxes = (m) => m.all.map((el) => el.box && [el.box.x, el.box.y, el.box.w, el.box.h]);
+  const yh = (m) => m.all.map((el) => el.box && [el.box.y, el.box.h]);
+
+  // A room of three rows of six, three and two racks.
+  const hall = (room = '', b = '', c = '') => ['dc D', `  room R${room}`, '    row A', '      rack [1..6] u=8',
+    `    row B${b}`, '      rack [1..3] u=8', `    row C${c}`, '      rack [1..2] u=8'];
+  const plain = laid(hall());
+  const spread = laid(hall(' spread=yes'));
+  eq(spread.warnings, [], 'spread=yes parses clean');
+  const inside = boxOf(spread, 'D/R').w - 2 * padOf('room');
+  for (const row of ['A', 'B', 'C']) {
+    const box = boxOf(spread, `D/R/${row}`);
+    eq([box.x, box.w], [boxOf(spread, 'D/R').x + padOf('room'), inside], `row ${row} is as wide as the room's inside`);
+  }
+  eq(boxOf(spread, 'D/R').w, boxOf(plain, 'D/R').w, 'the room itself is no wider: its widest row already filled it');
+  {
+    const b = boxOf(spread, 'D/R/B');
+    const [r1, r3] = [boxOf(spread, 'D/R/B/1'), boxOf(spread, 'D/R/B/3')];
+    eq([r1.x, right(r3)], [b.x + padOf('row'), right(b) - padOf('row')], 'row B: its first rack at the left edge, its last at the right');
+    const gaps = gapsOf(spread, ['D/R/B/1', 'D/R/B/2', 'D/R/B/3']);
+    ok(gaps.every((g) => near(g, gaps[0])) && gaps[0] > gapsOf(plain, ['D/R/B/1', 'D/R/B/2'])[0], `and the same gap between each pair, wider than before  (${gaps})`);
+    eq(gapsOf(spread, ['D/R/A/1', 'D/R/A/2']), gapsOf(plain, ['D/R/A/1', 'D/R/A/2']), 'row A, the widest, keeps its gaps');
+  }
+  eq(yh(spread), yh(plain), 'no height and no y moves');
+  ok(spread.all.filter((el) => el.kind === 'rack').every((el) => el.box.w === RACK_W), 'every rack keeps its width');
+  ok(spread.all.filter((el) => el.kind === 'rack').every((el, i) => near(el.box.y, plain.all.filter((p) => p.kind === 'rack')[i].box.y)),
+     'and stands where it stood, top to bottom');
+
+  // spread=no turns it off for one row and everything in it; spread=yes on
+  // one row alone spreads that row and nothing beside it.
+  {
+    const off = laid(hall(' spread=yes', '', ' spread=no'));
+    eq(boxOf(off, 'D/R/C').w, boxOf(plain, 'D/R/C').w, 'spread=no on row C keeps it its own width');
+    eq(['D/R/C/1', 'D/R/C/2'].map((k) => boxOf(off, k).x), ['D/R/C/1', 'D/R/C/2'].map((k) => boxOf(plain, k).x), 'and its racks where they were');
+    eq(boxOf(off, 'D/R/B').w, inside, 'while row B still spreads');
+    const one = laid(hall('', ' spread=yes'));
+    eq([boxOf(one, 'D/R/B').w, boxOf(one, 'D/R/C').w], [inside, boxOf(plain, 'D/R/C').w], 'spread=yes on row B alone: B spreads, C does not');
+    const nest = (k) => laid(['dc D', '  room R spread=yes', `    cage K cols=1${k}`, '      cage L cols=1', '        node a w=60',
+      '        cage M spread=yes', '          node b', '          node c', '      node wide w=100']);
+    const [on, again] = [nest(''), nest(' spread=no')];
+    const pad = padOf('cage');
+    eq(boxOf(on, 'D/R/K/L').w, boxOf(on, 'D/R/K').w - 2 * pad, 'with spread on, cage L fills cage K');
+    eq(boxOf(again, 'D/R/K/L').w, 60 * U_PX + 2 * pad, 'beneath spread=no on K, cage L stays as wide as what is in it');
+    eq(boxOf(again, 'D/R/K/L/M').w, 60 * U_PX, 'and spread=yes further down turns it on again: M fills L');
+    ok(boxOf(again, 'D/R/K/L/M').w > boxOf(laid(['dc D', '  cage M', '    node b', '    node c']), 'D/M').w,
+       'M is wider than it measures on its own');
+  }
+
+  // A file with no spread=yes lays out exactly as before, and spread=no
+  // alone changes nothing.
+  eq(allBoxes(laid(hall('', '', ' spread=no'))), allBoxes(plain), 'spread=no with no spread=yes above changes nothing');
+
+  // A row stacked with cols=1: the network layer over the racks widens to
+  // their width, and its spines run edge to edge.
+  {
+    const row = (attrs) => laid(['dc D', `  row A cols=1${attrs}`, '    network net dir=x', '      spine [1..3]',
+      '    servers srv dir=x', '      rack [1..8] u=8']);
+    const m = row(' spread=yes');
+    const [net, srv] = [boxOf(m, 'D/A/net'), boxOf(m, 'D/A/srv')];
+    eq([net.x, net.w], [srv.x, srv.w], 'the network layer is as wide as the racks below it');
+    const spines = ['D/A/net/1', 'D/A/net/2', 'D/A/net/3'];
+    eq([boxOf(m, spines[0]).x, right(boxOf(m, spines[2]))], [net.x + padOf('network'), right(net) - padOf('network')], 'its spines run from edge to edge');
+    const gaps = gapsOf(m, spines);
+    ok(near(gaps[0], gaps[1]), `with equal gaps  (${gaps})`);
+    const centred = row(' align=center spread=yes');
+    eq(boxOf(centred, 'D/A/net').w, srv.w, 'align=center does not stop a spreading layer widening');
+  }
+
+  // What keeps its size: a device, w= included; a collapsed container; a
+  // rack and its U slots; a layout=tiles room.
+  {
+    const m = laid(['dc D cols=1 spread=yes', '  node panel w=20', '  cage wide w=200', '    node a', '  cage shut', '    node b']);
+    eq(boxOf(m, 'D/panel').w, 20 * U_PX, 'a device keeps its w=');
+    const shut = parse(['dc D cols=1 spread=yes', '  cage wide w=200', '    node a', '  cage shut', '    node b']);
+    shut.byKey.get('D/shut').collapsed = true;
+    layout(shut.root);
+    eq(boxOf(shut, 'D/shut').w, 190, 'a collapsed container keeps its compact size');
+    const rack = laid(['dc D cols=1 spread=yes', '  cage wide w=200', '    node a', '  rack R u=8', '    node n u=2', '    node m at=8']);
+    eq([boxOf(rack, 'D/R').w, boxOf(rack, 'D/R/n').w], [RACK_W, RACK_W - 2 * padOf('rack')], 'a rack alone on its line keeps its width, and its nodes theirs');
+    const tiles = (s) => laid(['dc D cols=1' + s, '  cage wide w=400', '    node a', '  room H layout=tiles', '    row A',
+      '      rack r1 u=8 tile_row=A tile_col=1', '      rack r2 u=8 tile_row=A tile_col=3']);
+    const [t0, t1] = [tiles(''), tiles(' spread=yes')];
+    eq(['D/H', 'D/H/A', 'D/H/A/r1', 'D/H/A/r2'].map((k) => boxOf(t1, k)), ['D/H', 'D/H/A', 'D/H/A/r1', 'D/H/A/r2'].map((k) => boxOf(t0, k)),
+       'a layout=tiles room and its racks are drawn as without spread');
+  }
+
+  // Named cells: the columns stay lined up, and the grid spans the width.
+  {
+    const m = laid(['dc D cols=1', '  cage wide w=300', '    node x', '  cage C cols=3 spread=yes', '    node a', '    node b w=30',
+      '    node c cell=5', '    node d']);
+    const c = boxOf(m, 'D/C');
+    eq(c.w, boxOf(m, 'D/wide').w, 'a cell grid that spreads is as wide as its parent\'s inside');
+    eq(boxOf(m, 'D/C/c').x, boxOf(m, 'D/C/b').x, 'c, at cell 5, still stands under b');
+    eq(boxOf(m, 'D/C/a').x, c.x + padOf('cage'), 'the first column at the left edge');
+    eq(right(boxOf(m, 'D/C/d')) <= right(c) - padOf('cage') + 1e-9, true, 'and nothing past the right edge');
+    eq(right(boxOf(m, 'D/C/d')), right(c) - padOf('cage'), 'd, alone in the last column, ends at the right edge');
+    const plainGrid = laid(['dc D cols=1', '  cage wide w=300', '    node x', '  cage C cols=3', '    node a', '    node b w=30',
+      '    node c cell=5', '    node d']);
+    const step = (mm) => [boxOf(mm, 'D/C/b').x - boxOf(mm, 'D/C/a').x, boxOf(mm, 'D/C/d').x - boxOf(mm, 'D/C/b').x];
+    const [s0, s1] = [step(plainGrid), step(m)];
+    ok(near(s1[0] - s0[0], s1[1] - s0[1]) && s1[0] > s0[0], `the spare width goes equally between the columns  (${s0} -> ${s1})`);
+  }
+
+  // A value it does not know is reported once and read as no.
+  {
+    const m = laid(hall(' spread=maybe'));
+    eq(m.warnings, ['line 2: "R": spread=maybe is not yes or no -- read as no, here and beneath'], 'spread=maybe is reported');
+    eq(allBoxes(m), allBoxes(plain), 'and read as no');
+    eq(laid(hall(' spread=YES')).warnings, [], 'case does not matter');
+    eq(allBoxes(laid(hall(' spread=Yes'))), allBoxes(spread), 'spread=Yes is spread=yes');
+  }
+
+  // Where, never what: a details line may not set it, and dccompact keeps it
+  // on the element's own line.
+  {
+    const m = parse(['dc D', '  room a', '#~detail D/a spread=yes serial=SN1']);
+    eq(m.warnings, ['line 3: #~detail D/a: spread= shapes the floor plan, so it belongs on the element’s own line, not in the details -- ignored'],
+       'a details line setting spread= is reported');
+    eq([m.byKey.get('D/a').attrs.spread, m.byKey.get('D/a').attrs.serial], [undefined, 'SN1'], 'and left out; the rest still applies');
+    const text = ['dc D', '  room R spread=yes', ...[1, 2, 3].map((n) => `    row r${n} serial=S${n}\n      rack [1..${n}] u=8`)].join('\n');
+    const short = compactLayout(text).text;
+    eq(sameDrawing(short, text), null, 'dccompact on a file with spread= draws the same');
+    ok(/^\s*room R\b.*\bspread=yes\b/m.test(short), 'and keeps spread=yes on the room line');
+    ok(STANDARD_KEYS.has('spread'), 'spread is a key dccompact keeps on the line');
+  }
+
+  // The editor offers it and its values, and the Syntax panel shows it.
+  {
+    const offer = (text) => (suggestionsFor(text, text.length) || { options: [] }).options.map((o) => o.text);
+    ok(offer('dc D\n  room H ').includes('spread='), 'the editor offers spread= on an element line');
+    eq(offer('dc D\n  room H spread='), ['spread=yes', 'spread=no'], 'with yes and no');
+    ok(referenceSnippets().some((s) => /\bspread=yes\b/.test(s)), 'and the Syntax panel shows it');
+  }
+
+  // Still one pass each way: the big example with spread=yes lays out in a
+  // time comparable to it without.
+  {
+    const text = readFileSync(join(root, 'examples/mega.dc'), 'utf8');
+    const time = (src) => {
+      const m = parseLayout(src);
+      layout(m.root);
+      const t0 = performance.now();
+      layout(m.root);
+      return [performance.now() - t0, m];
+    };
+    const [base] = time(text);
+    const [with_, m] = time(text.replace(/^(dc \S+)/m, '$1 spread=yes'));
+    ok(with_ < base * 3 + 50, `examples/mega.dc with spread=yes lays out in ${with_.toFixed(0)} ms (${base.toFixed(0)} ms without)`);
+    ok(m.all.filter((el) => el.kind === 'row').every((el, i, rows) => el.box.w === rows[0].box.w || el.parent !== rows[0].parent),
+       'and every row in a hall is as wide as the others');
   }
 }
 
