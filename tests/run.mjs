@@ -7320,14 +7320,20 @@ if (python.error) {
   const headings = [...changelog.matchAll(/^## (\d+\.\d+\.\d+)\b/gm)].map((m) => m[1]);
   const newer = (a, b) => { const x = a.split('.').map(Number); const y = b.split('.').map(Number); return x[0] - y[0] || x[1] - y[1] || x[2] - y[2]; };
   const since101 = headings.filter((v) => newer(v, '1.0.1') > 0 && newer(v, VERSION) <= 0);
+  // The last release here is ten versions back, not 1.0.1. Every section
+  // since 1.0.1 has outgrown the 120,000 characters the notes are kept
+  // under -- 1.65.0 was the first to cross -- and leaving the oldest out is
+  // the capped case further down, not this one.
+  const base = headings[Math.min(10, headings.length - 1)];
+  const sinceBase = headings.filter((v) => newer(v, base) > 0 && newer(v, VERSION) <= 0);
 
-  const all = notesFor(VERSION, 'v1.0.0', 'v1.0.1');
-  eq(all.code, 0, 'notes for this version, with 1.0.0 and 1.0.1 released');
-  ok(all.out.startsWith(`Everything since 1.0.1, the last release: ${since101.length} versions, ${since101[since101.length - 1]} to ${VERSION}.`),
-     `they say what they cover: ${since101.length} versions since 1.0.1`);
-  eq([...all.out.matchAll(/^## (\d+\.\d+\.\d+)/gm)].map((m) => m[1]), since101, 'every section since the last release, newest first, and no older one');
+  const all = notesFor(VERSION, 'v1.0.0', 'v1.0.1', `v${base}`);
+  eq(all.code, 0, `notes for this version, with 1.0.0, 1.0.1 and ${base} released`);
+  ok(all.out.startsWith(`Everything since ${base}, the last release: ${sinceBase.length} versions, ${sinceBase[sinceBase.length - 1]} to ${VERSION}.`),
+     `they say what they cover: ${sinceBase.length} versions since ${base}`);
+  eq([...all.out.matchAll(/^## (\d+\.\d+\.\d+)/gm)].map((m) => m[1]), sinceBase, 'every section since the last release, newest first, and no older one');
   ok(all.out.trimEnd().endsWith('No dependencies either way.') && all.out.includes(`pip install datacenter-layout-viewer==${VERSION}`), 'and how to install it');
-  eq(notesFor(VERSION, 'v1.0.1', `v${VERSION}`, 'v9.9.9').out, all.out, 'its own tag, made before the notes, and any later one are ignored');
+  eq(notesFor(VERSION, `v${base}`, 'v1.0.1', `v${VERSION}`, 'v9.9.9').out, all.out, 'its own tag, made before the notes, and any later one are ignored');
 
   const one = notesFor('1.0.1', 'v1.0.0');
   const own = changelog.split(/^## 1\.0\.1\b.*$/m)[1].split(/^## /m)[0].trim();

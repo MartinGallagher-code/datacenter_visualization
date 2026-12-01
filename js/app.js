@@ -1138,6 +1138,34 @@ const actions = {
     invalidate();
   },
 
+  // A click on an element, in the Structure tree or on the map, selects the
+  // line that defines it in Edit layout (DV-018), so what was clicked can be
+  // found and changed. Only an editor that is already open: a click never
+  // opens one. Its own line only, not the lines indented under it, and the
+  // editor takes the cursor so the selection shows -- which is why the next
+  // key typed replaces that line until Escape gives the keys back. A ranged
+  // line (`node u[01..20]`) stands for every element it makes, so each of
+  // them selects that one shared line.
+  showLine(node) {
+    if (!node || $('editor').hidden) return;
+    // Typed within the re-parse delay: the model, and so node.line, is still
+    // the text as it was before the edit. Parse it now and find the element
+    // again by its path -- the re-parse builds every element afresh and drops
+    // the selection the click just made, so that is made again too.
+    if (applyEditor.flush()) {
+      const again = state.model.byKey.get(node.key);
+      if (!again) return;
+      node = again;
+      state.selected = node;
+      refreshPanels();
+      invalidate();
+    }
+    // Lines counted in text the editor is not showing would select the wrong
+    // one. Better none.
+    if (!node.line || $('editor-text').value !== state.layoutText) return;
+    selectEditorLine(node.line);
+  },
+
   toggleCollapse(node) {
     if (!node.children.length) return;
     node.collapsed = !node.collapsed;
@@ -3194,7 +3222,12 @@ function syncEditor() {
   const editor = $('editor');
   if (editor.hidden) return;
   const text = $('editor-text');
-  if (text.value !== state.layoutText && document.activeElement !== text) {
+  // Never over what is being typed and not yet parsed. Having the cursor is
+  // not the same thing: a click on an element gives the editor the cursor
+  // (DV-018), and a layout dropped or built after that must still show here,
+  // or the next key typed would put the old one back.
+  if (text.value !== state.layoutText
+      && (document.activeElement !== text || !applyEditor.pending())) {
     text.value = state.layoutText;
   }
   $('editor-template').hidden = text.value.trim() !== '';
@@ -3825,6 +3858,7 @@ canvas.addEventListener('pointerup', (e) => {
   if (e.altKey) actions.toggleCollapse(hit);
   if (e.ctrlKey || e.metaKey || e.shiftKey) actions.togglePick(hit);
   else actions.select(hit);
+  actions.showLine(hit);      // a click on the map does what one in the tree does
 });
 
 canvas.addEventListener('dblclick', (e) => {
@@ -4046,10 +4080,28 @@ function frame() {
 
 function debounce(fn, ms) {
   let timer = null;
-  return (...args) => {
-    clearTimeout(timer);
-    timer = setTimeout(() => fn(...args), ms);
+  let waiting = null;          // the arguments of the call still to run
+  const run = () => {
+    const args = waiting;
+    waiting = null;
+    timer = null;
+    fn(...args);
   };
+  const call = (...args) => {
+    clearTimeout(timer);
+    waiting = args;
+    timer = setTimeout(run, ms);
+  };
+  // Run the call still waiting, now rather than when the delay is up. Says
+  // whether there was one.
+  call.flush = () => {
+    if (!waiting) return false;
+    clearTimeout(timer);
+    run();
+    return true;
+  };
+  call.pending = () => waiting !== null;
+  return call;
 }
 
 // The About box is the one place a version belongs in a viewer with no

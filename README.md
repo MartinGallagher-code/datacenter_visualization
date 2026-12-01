@@ -19,7 +19,7 @@ hostnames on request.
 
 No build step, no dependencies, no server-side anything. Static files only.
 
-Current version **1.64.0** — see [CHANGELOG.md](CHANGELOG.md). One number
+Current version **1.65.0** — see [CHANGELOG.md](CHANGELOG.md). One number
 covers the viewer, the file formats and the tools; the formats are the
 compatibility promise, so a file that loads today loads on every later 1.x
 ([how a release is cut](docs/releasing.md)).
@@ -70,6 +70,21 @@ in their ids, checked to draw the same
 file, which makes it the quickest way to learn what a line expands to. Drag
 the bar along its top edge to make it taller or shorter; double-click the bar
 to put it back.
+
+With the editor open, a click on an element — a row of the **Structure** tree
+or the element on the map, Ctrl/⌘/Shift-clicks included — also selects the
+line that defines it, such as `rack R03 u=42`, and scrolls the editor to it,
+so the line behind what you clicked is in front of you. Only the element's own
+line is selected, not the lines indented under it. An element made by a range
+shares its line with the rest of the range: clicking `u07` selects
+`node u[01..20]`, and each element under `rack R[01..04]` selects the same
+line as its twins in the other three racks, because that line makes all of
+them and changing it changes all of them. A layout built from data is ordinary
+text in the editor and works the same way. A closed editor stays closed: a
+click does not open it. The editor takes the cursor so the selected line
+shows, so **the next key typed replaces that line**, the viewer's own keys
+(`f`, `0`, `+`, `-`, `/`, Space) included. **Escape** gives the keys back to
+the floor plan, and **Ctrl+Z** (⌘Z) puts back a line replaced by mistake.
 
 The editor completes as you type (or on **Ctrl+Space**): kinds at the start of
 a line, then the keys that line takes, then values — enumerated ones like

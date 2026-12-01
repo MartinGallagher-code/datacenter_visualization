@@ -78,6 +78,9 @@ export function renderTree(state, host, actions) {
     row.addEventListener('click', (ev) => {
       if (ev.ctrlKey || ev.metaKey || ev.shiftKey) actions.togglePick(node);
       else actions.select(node);
+      // After the select, which rebuilds these rows: the line it selects in
+      // an open editor must not be undone by the re-render.
+      actions.showLine(node);
     });
     row.addEventListener('dblclick', () => actions.focus(node));
     host.append(row);
