@@ -1905,11 +1905,20 @@ const segsOf = (cache, net) => {
   // Hiding: a named cell stays empty, so nothing moves; a child that names
   // none closes up, as now. Collapsing a child keeps every child in its cell.
   {
+    const mid = owners(3);
+    const shown = rooms.map((k) => ({ ...boxOf(mid, k) }));
+    layout(mid.root, (el) => el.id !== '1');
+    eq(rooms.slice(1).map((k) => boxOf(mid, k)), shown.slice(1),
+       'room 1 at cell 3 hidden: cell 3 stays empty, and rooms 4 and 5 stay on the second line rather than closing up');
+    const far = owners(9);
+    const whole = { ...boxOf(far, 'DC') };
+    layout(far.root, (el) => el.id !== '1');
+    eq([boxOf(far, 'DC').w, boxOf(far, 'DC').h], [whole.w, whole.h], 'room 1 at cell 9 hidden: the grid keeps its third line, empty');
     const m = owners(6, ['    row A', '      rack r[1..2] u=42']);
     const before = rooms.map((k) => ({ ...boxOf(m, k) }));
     const size = { ...boxOf(m, 'DC') };
     layout(m.root, (el) => el.id !== '1');
-    eq(rooms.slice(1).map((k) => boxOf(m, k)), before.slice(1), 'room 1 hidden: the other rooms stay where they were');
+    eq(rooms.slice(1).map((k) => boxOf(m, k)), before.slice(1), 'room 1 at cell 6 hidden: the other rooms stay where they were');
     eq([boxOf(m, 'DC').w, boxOf(m, 'DC').h], [size.w, size.h], 'and cell 6 stays, empty: the grid keeps its size');
     layout(m.root, (el) => el.id !== '3');
     eq(cellsOf(m, ['DC/2', 'DC/4', 'DC/5', 'DC/1']), [[0, 0], [0, 1], [0, 2], [1, 2]],
