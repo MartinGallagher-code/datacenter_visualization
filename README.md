@@ -19,7 +19,7 @@ hostnames on request.
 
 No build step, no dependencies, no server-side anything. Static files only.
 
-Current version **1.63.0** — see [CHANGELOG.md](CHANGELOG.md). One number
+Current version **1.64.0** — see [CHANGELOG.md](CHANGELOG.md). One number
 covers the viewer, the file formats and the tools; the formats are the
 compatibility promise, so a file that loads today loads on every later 1.x
 ([how a release is cut](docs/releasing.md)).
@@ -252,8 +252,9 @@ made either. A condition that cannot be read is reported and ignored, and
 
 - `key=value` attributes are free-form and **inherit** downward (children see
   the parent's `region=us-east` unless they override it). Layout-only keys
-  — `id`, `name`, `u`, `at`, `cols`, `dir`, `gap`, `align`, `seq`, `if`, and
-  the [floor tile](#racks-at-their-floor-tiles-layouttiles) keys `layout`,
+  — `id`, `name`, `u`, `at`, `cols`, `dir`, `gap`, `align`, `seq`, `if`,
+  [`cell`](#an-element-at-a-numbered-cell-cell), and the
+  [floor tile](#racks-at-their-floor-tiles-layouttiles) keys `layout`,
   `tile_start`, `tile_row` and `tile_col` — do not inherit.
 - Attributes the viewer does not draw are still worth writing: they show in
   the inspector, and other tools read the same file. `nic_gbps=` on servers
@@ -292,10 +293,13 @@ made either. A condition that cannot be read is reported and ignored, and
   It is not inherited.
 - `cols=2` / `dir=x|y` / `gap=` shape generic containers — `gap=0` packs
   children with no gutter, and omitting it keeps the per-kind default.
+  Children are drawn in the order the file lists them, unless one names its
+  cell with [`cell=`](#an-element-at-a-numbered-cell-cell).
 - `align=center` (or `right`; `left` is the default) places each line of a
   container's children across the room it has — a narrow network layer
-  centred over the racks below it. An `align=` that is not one of those is
-  reported and laid out from the left.
+  centred over the racks below it. In a container where a child names its
+  cell, it moves the whole grid as one block, so the columns stay lined up.
+  An `align=` that is not one of those is reported and laid out from the left.
 - A **row** lays its racks out in one line, until it says otherwise:
   `cols=` or `dir=y` makes it a grid like any other container. That is how a
   row carries a network layer above its racks — `cols=1` stacks the two, and
@@ -310,9 +314,75 @@ made either. A condition that cannot be read is reported and ignored, and
         node u[01..40] role=server
   ```
 - The numbers are checked: `u`, `w`, `at`, `size` and `cols` must be whole and
-  between 1 and 1000 (`gap` from 0), and a net's `width` between 0.1 and 100. Anything else
+  between 1 and 1000 (`gap` from 0), `cell` whole and between 1 and 100000,
+  and a net's `width` between 0.1 and 100. Anything else
   is reported and ignored rather than quietly coerced — `u=1e9` used to read
   as 1 and `u=-5` drew a rack of negative height.
+
+### An element at a numbered cell: `cell=`
+
+A container draws its children in a grid, `cols=` to a line, in the order
+the file lists them. An element whose line says `cell=` stands at that cell
+of its parent's grid instead. Cells are numbered from 1 at the top left,
+left to right along the first line, then on along the next line down; every
+sibling that names no cell fills the free cells in file order, top left to
+bottom right, skipping the taken ones.
+
+```
+dc DC cols=3
+  room 1 cell=3
+  room 2
+  room 3
+  room 4
+  room 5
+```
+
+Room 1 takes cell 3, so the first line is rooms 2, 3 and 1, and the second
+rooms 4 and 5. With `cell=6` instead, the first line is rooms 2, 3 and 4,
+and the second room 5, an empty cell, and room 1 on the right: the four
+other rooms fill cells 1 to 4, and cell 5 is left empty.
+`examples/cells.dc` is that floor, cabled, with a rack placed the same way
+in a row.
+
+- **At any level.** A room in a `dc`, a row in a room, a rack in a row, a
+  node in a cage: the number always counts in the element's own parent's
+  grid. It is not inherited, so a room's cell places the room and nothing in
+  it.
+- **The parent's columns, whatever they are.** Where the parent says
+  `cols=`, that many to a line. Where it does not: one column in a room, one
+  line in a plain row or with `dir=x`, one column with `dir=y`, and about the
+  square root of how many children are shown anywhere else (five: three to
+  a line). That last one changes as children are added or filtered away, so
+  a numbered cell in such a container can move when its siblings do; give
+  the container `cols=` to pin it.
+- **A true grid.** As soon as any child of a container names a cell, the
+  container is drawn as a grid whose columns line up: each column as wide as
+  its widest child, each line as tall as its tallest. An empty cell is a gap
+  as big as its column and line, and a column or line with nothing in it at
+  all is as big as the biggest child. A container where no child names a
+  cell is drawn exactly as before.
+- **A cell past the last child grows the grid**: `cell=12` with `cols=3`
+  makes four lines, the cells between left empty. In one line (`dir=x`, a
+  plain row) it lengthens the line.
+- **One element per cell.** A second sibling naming a cell already taken is
+  reported, naming both and the cell; the first listed keeps it, and the
+  second fills the next free cell. A range line such as
+  `room R[1..5] cell=3` gives all five the same cell and is reported once;
+  `cell={i}` gives each its own.
+- **Hiding.** When the filter hides an element that names a cell, its cell
+  stays empty, so nothing else moves. Siblings that name no cell close up
+  when one of them is hidden, as they always have. A collapsed child keeps
+  its cell (its column may narrow).
+- **The most precise placement wins.** A named cell beats file order, and a
+  [floor tile](#racks-at-their-floor-tiles-layouttiles) beats a named cell:
+  in a `layout=tiles` room the tiles place every rack and rows are drawn
+  around them, so a cell there is not used, and not reported. Inside a rack,
+  U slots place everything (`at=`), so a cell there is reported and ignored,
+  as is one on the top line of the file, which has no parent.
+- **It stays on the element's own line.** A [`#~detail`](#the-details-part)
+  line may not set it, and `dccompact` keeps it on the line.
+- **Older viewers** read `cell=3` as an ordinary attribute, show it in the
+  inspector, and draw in file order.
 
 ### Racks at their floor tiles: `layout=tiles`
 
@@ -378,6 +448,8 @@ between them, and row T two lines down, with row S an empty line between.
   rack, `tile_start=` that is not a corner or is on a room without
   `layout=tiles`, and `layout=` with any value but `tiles`, or on a line
   that is not a `room`.
+- **A tile beats a [named cell](#an-element-at-a-numbered-cell-cell):** in a
+  tile room, `cell=` places nothing and is not reported.
 - **A tile stays on its rack's own line.** A [`#~detail`](#the-details-part)
   line may not set `tile_row=`, `tile_col=`, `layout=` or `tile_start=`: they
   say where, as `u=` and `at=` do. `dccompact` keeps them on their lines, and
@@ -527,7 +599,7 @@ part itself, [from a file that has them on its lines](#dccompact--the-same-floor
   written: a `{placeholder}` in one is not filled in.
 - **A details line says what an element is, never where.** `id=`, `u=`,
   `w=`, `at=`, `size=`, `cols=`, `dir=`, `gap=`, `align=`, `seq=`, `if=`,
-  `cables=`, `model=` and the [floor tile](#racks-at-their-floor-tiles-layouttiles)
+  `cables=`, `model=`, [`cell=`](#an-element-at-a-numbered-cell-cell) and the [floor tile](#racks-at-their-floor-tiles-layouttiles)
   keys `layout=`, `tile_start=`, `tile_row=` and `tile_col=` belong on the
   element's own line; one given in a details line is reported and left out. A cable's details cannot give its
   rule's options either (`gbps=`, `count=`, `scope=`, …).
@@ -3404,6 +3476,7 @@ examples/mega.dc          scale test (~256k elements on one page)
 examples/hostnames.dc     flat hostname naming (wr12r06u15 style)
 examples/splice.dc        four servers spliced into each cable to the ToR
 examples/tiles.dc         a hall drawn by its floor tiles (layout=tiles), gaps and all
+examples/cells.dc         rooms and a rack placed at numbered cells of their parent's grid (cell=)
 examples/dual-plane.dc    dual-homed servers, spliced to TOR a and TOR b,
                           spines per pod and two planes of superspines, with
                           every net's capacity

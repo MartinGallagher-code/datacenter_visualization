@@ -33,6 +33,7 @@ const ELEMENT_KEYS = [
   ['w=', 'width in U, as u= is height: a device’s width, a container’s least'],
   ['at=', 'pin to a U-slot: at=42'],
   ['cols=', 'grid columns for a container'],
+  ['cell=', 'the cell it takes in its parent’s grid, from 1 at the top left: cell=3; the others fill the rest in order'],
   ['dir=', 'layout direction: x or y'],
   ['gap=', 'space between children; 0 packs them'],
   ['align=', 'center, left or right: where each line of children sits'],
@@ -414,6 +415,7 @@ const REFERENCE = [
   ]],
   ['Layout', 'Shape a container; none of these inherit.', [
     ['cols=1', 'one column: children stacked', true],
+    ['room 1 cell=6', 'at cell 6 of its parent’s grid, counted from 1 at the top left; the others fill the free cells in order'],
     ['dir=x', 'one line, left to right', true],
     ['align=center', 'centre each line (or right)', true],
     ['gap=0', 'no gutter between children', true],

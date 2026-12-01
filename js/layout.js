@@ -115,6 +115,17 @@ function measure(el, isVisible) {
     let tallest = 0;
     for (const child of kids) tallest = Math.max(tallest, child.box.h);
     const extra = Math.max(0, heightOf(el) * U_PX - (label + pad * 2 + tallest));
+    if (el.cellGrid) {
+      // A rack that names its cell stands there along the line, the others
+      // in the free cells, and an empty cell is a gap as wide as the widest.
+      const grid = cellGrid(el, kids, Infinity, pad, label, gap);
+      for (let i = 0; i < kids.length; i++) {
+        const child = kids[i];
+        child.rel = { x: grid.xs[grid.col[i]], y: label + pad + extra + (tallest - child.box.h) };
+      }
+      el.box = { x: 0, y: 0, w: Math.max(grid.right + pad, 90, widthOf(el) * U_PX), h: label + pad * 2 + tallest + extra };
+      return;
+    }
     for (const child of kids) {
       child.rel = { x, y: label + pad + extra + (tallest - child.box.h) };
       x += child.box.w + gap;
@@ -125,6 +136,10 @@ function measure(el, isVisible) {
 
   // Generic container: wrapping grid.
   const cols = gridColumns(el, kids.length);
+  if (el.cellGrid) {
+    measureCells(el, kids, cols, pad, label, gap);
+    return;
+  }
   let x = pad;
   let y = label + pad;
   let lineHeight = 0;
@@ -166,6 +181,102 @@ function measure(el, isVisible) {
 // How much of the spare width goes to the left of each line, per align=.
 const ALIGN_SHARE = { left: 0, center: 0.5, centre: 0.5, right: 1 };
 
+// ---------------------------------------------------------------- named cells
+
+/**
+ * A container one of whose children names its cell (cell=, read by the
+ * parser) is drawn as a true grid: each column as wide as its widest child
+ * and each line as tall as its tallest, so the columns line up and an empty
+ * cell is a gap as big as its column and line. A container where no child
+ * names a cell never comes here, and draws as it always has.
+ */
+function measureCells(el, kids, cols, pad, label, gap) {
+  const grid = cellGrid(el, kids, cols, pad, label, gap);
+  for (let i = 0; i < kids.length; i++) {
+    kids[i].rel = { x: grid.xs[grid.col[i]], y: grid.ys[grid.line[i]] };
+  }
+  const w = Math.max(grid.right + pad, 120, widthOf(el) * U_PX);
+  // align= moves the grid across the room the container has as one block:
+  // moving each line on its own would undo the columns lining up.
+  const share = ALIGN_SHARE[el.attrsEff.align] || 0;
+  const slack = (w - pad - grid.right) * share;
+  if (slack) for (const child of kids) child.rel.x += slack;
+  el.box = { x: 0, y: 0, w, h: Math.max(grid.bottom + pad, heightOf(el) * U_PX) };
+}
+
+/**
+ * Where each shown child of `el` stands, cell by cell. Cells count from 1 at
+ * the top left, `perLine` to a line (Infinity for one line), left to right
+ * and then down. A child that names a cell stands in it; the others take the
+ * free cells in file order, top left to bottom right. A cell named by a
+ * child that is hidden (the filter) stays empty, so nothing else moves when
+ * it goes, while children that name no cell close up as they always have.
+ * A cell past the last child makes the grid bigger, the cells between left
+ * empty.
+ *
+ * Returns each child's column and line (by its index in `kids`), the left
+ * edge of every column and the top of every line, and the right and bottom
+ * edges of the grid. Linear in the children: a set of the named cells and
+ * one walk along the free ones, never a sort.
+ */
+function cellGrid(el, kids, perLine, pad, label, gap) {
+  const named = new Set();
+  let last = 0;
+  for (const child of el.children) {
+    if (child.cell) {
+      named.add(child.cell);
+      if (child.cell > last) last = child.cell;
+    }
+  }
+  const col = new Array(kids.length);
+  const line = new Array(kids.length);
+  let next = 1;
+  for (let i = 0; i < kids.length; i++) {
+    let cell = kids[i].cell;
+    if (!cell) {
+      while (named.has(next)) next++;
+      cell = next++;
+      if (cell > last) last = cell;
+    }
+    if (perLine === Infinity) {
+      col[i] = cell - 1;
+      line[i] = 0;
+    } else {
+      col[i] = (cell - 1) % perLine;
+      line[i] = Math.floor((cell - 1) / perLine);
+    }
+  }
+  const cols = perLine === Infinity ? last : Math.min(perLine, last);
+  const lines = perLine === Infinity ? 1 : Math.ceil(last / perLine);
+  const colW = new Array(cols).fill(0);
+  const lineH = new Array(lines).fill(0);
+  let widest = 0;
+  let tallest = 0;
+  for (let i = 0; i < kids.length; i++) {
+    const { w, h } = kids[i].box;
+    if (w > colW[col[i]]) colW[col[i]] = w;
+    if (h > lineH[line[i]]) lineH[line[i]] = h;
+    if (w > widest) widest = w;
+    if (h > tallest) tallest = h;
+  }
+  // A column with nothing in it is as wide as the widest child, and a line
+  // with nothing in it as tall as the tallest: an empty cell is never a
+  // sliver, and reads as the room one more child would take.
+  const xs = new Array(cols);
+  let x = pad;
+  for (let c = 0; c < cols; c++) {
+    xs[c] = x;
+    x += (colW[c] || widest) + gap;
+  }
+  const ys = new Array(lines);
+  let y = label + pad;
+  for (let l = 0; l < lines; l++) {
+    ys[l] = y;
+    y += (lineH[l] || tallest) + gap;
+  }
+  return { col, line, xs, ys, right: x - gap, bottom: y - gap };
+}
+
 /**
  * The height u= asks of an element outside a rack, in U, or 0 for none.
  * A rack's u= is how many slots it has and a rack child's is how many it
@@ -194,7 +305,9 @@ function gridColumns(el, count) {
   const declared = intAttr(el.attrsEff.cols, 0, NUMBERS.cols);
   if (declared > 0) return declared;
   if (el.attrsEff.dir === 'y') return 1;
-  if (el.attrsEff.dir === 'x') return count;
+  // One line, however many: a named cell past the last child lengthens it
+  // rather than starting a second.
+  if (el.attrsEff.dir === 'x') return Infinity;
   // Rows stack vertically inside a room; everything else tends toward a square.
   if (el.kind === 'room') return 1;
   return Math.max(1, Math.ceil(Math.sqrt(count)));

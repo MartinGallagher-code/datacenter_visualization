@@ -1399,6 +1399,90 @@ await test('racks stand at their floor tiles', async () => {
   eq(named(await selectedAt(rackSpot('AI_HC_42_R154_73'))), 'AI_HC_42_R154_73', 'and every rack is back on its tile');
 }, { url: '?layout=examples/tiles.dc' });
 
+// Rooms and a rack placed at numbered cells (DV-017): each element stands
+// at the cell its cell= names in its parent's grid, the others in the free
+// cells in file order. Where the page puts each is worked out here with the
+// viewer's own modules and the page's own fit, then clicked: the page must
+// pick the element there, an empty cell must hold none, and closing an
+// element must leave it in its cell.
+await test('elements stand at their numbered cells', async () => {
+  const { parseLayout } = await import(join(root, 'js/parse.js'));
+  const { layout } = await import(join(root, 'js/layout.js'));
+  const model = parseLayout(readFileSync(join(root, 'examples/cells.dc'), 'utf8'));
+  layout(model.root);
+  ok(await page.evaluate(() => document.querySelector('#notices').hidden), 'the cells example loads with no warning');
+  const status = await page.evaluate(() => document.querySelector('#statusinfo').textContent);
+  ok(new RegExp(`${model.all.length} elements`).test(status) && new RegExp(`${model.links.length} links`).test(status),
+     `every element and cable is there  (${status.slice(0, 60)})`);
+  await key('0');
+  await page.waitForTimeout(300);
+  const view = await page.evaluate(() => {
+    const c = document.querySelector('#view');
+    const r = c.getBoundingClientRect();
+    return { left: r.left, top: r.top, w: c.clientWidth, h: c.clientHeight };
+  });
+  // Renderer.fit: the whole plan, a 24px margin, centred.
+  const { w, h } = model.root.box;
+  const scale = Math.min((view.w - 48) / w, (view.h - 48) / h);
+  const camX = w / 2 - view.w / 2 / scale;
+  const camY = h / 2 - view.h / 2 / scale;
+  const toScreen = (x, y) => ({ x: view.left + (x - camX) * scale, y: view.top + (y - camY) * scale });
+  const boxOf = (key) => model.byKey.get(key).box;
+  // A rack's own frame, halfway up; a room's label band, at its left.
+  const rackSpot = (key) => { const b = boxOf(key); return toScreen(b.x + b.w / 2, b.y + b.h / 2); };
+  const bandSpot = (key) => { const b = boxOf(key); return toScreen(b.x + 6, b.y + 6); };
+  const selectedAt = async (p) => {
+    await page.mouse.click(p.x, p.y);
+    await page.waitForTimeout(250);
+    return page.evaluate(() => document.querySelector('#inspector').innerText);
+  };
+  const named = (text) => (/^(\S+(?: \d)?)/.exec(text.trim()) || [])[1];
+
+  // Room 1 is at cell 6: the right of the second line, under room 4.
+  const room1 = boxOf('DC/1');
+  ok(room1.x === boxOf('DC/4').x && room1.y > boxOf('DC/4').y, 'room 1 stands under room 4, at cell 6');
+  const r1 = await selectedAt(bandSpot('DC/1'));
+  eq(named(r1), 'Room 1', 'clicked where cell 6 is, the page picks room 1');
+  ok(/cell\s+6\b/.test(r1), `and the inspector shows its cell  (${r1.slice(0, 160).replace(/\n/g, ' | ')})`);
+  eq(named(await selectedAt(rackSpot('DC/1/S/SP1'))), 'SP1', 'and the spine rack inside it where it now stands');
+  eq(named(await selectedAt(rackSpot('DC/2/A/R4'))), 'R4', 'rack R4 at cell 5 of its row');
+  // Cell 5 of the dc holds nothing: between room 5 and room 1 is the dc.
+  const r5 = boxOf('DC/5');
+  const gap = await selectedAt(toScreen((r5.x + r5.w + room1.x) / 2, room1.y + room1.h / 2));
+  ok(/^Cells\b/.test(gap.trim()), `an empty cell is a gap in the dc  (${gap.trim().split('\n')[0]})`);
+  // So is the fourth place along room 2's row, where no rack is.
+  const r3 = boxOf('DC/2/A/R3');
+  const rowGap = await selectedAt(toScreen(r3.x + r3.w + (boxOf('DC/2/A/R4').x - r3.x - r3.w) / 2, r3.y + r3.h / 2));
+  eq(named(rowGap), 'A', 'and the empty fourth place in room 2’s row is the row');
+
+  // Cables reach the spines where room 1 stands: hovering beside a spine
+  // finds an uplink to it.
+  const spine = boxOf('DC/1/S/SP1/spine');
+  const near = toScreen(spine.x + spine.w / 2, spine.y + spine.h / 2);
+  const tip = await page.evaluate(({ x0, y0, reach }) => {
+    const c = document.querySelector('#view');
+    for (let dy = -reach; dy <= reach; dy += 1) {
+      for (let dx = -reach; dx <= reach; dx += 1) {
+        c.dispatchEvent(new PointerEvent('pointermove', { clientX: x0 + dx, clientY: y0 + dy, bubbles: true }));
+        const el = document.querySelector('#tooltip');
+        if (!el.hidden && /^Data: /.test(el.textContent) && /SP1\/spine/.test(el.textContent)) return el.textContent;
+      }
+    }
+    return null;
+  }, { x0: near.x, y0: near.y, reach: Math.ceil(scale * 40) });
+  ok(!!tip, `an uplink to the spine in room 1 is drawn to where it stands  (${(tip || 'none found').split('\n')[0]})`);
+
+  // Closing room 1 leaves it in its cell, and opening it puts its racks back.
+  const spRack = rackSpot('DC/1/S/SP1');
+  await page.mouse.dblclick(bandSpot('DC/1').x, bandSpot('DC/1').y);
+  await page.waitForTimeout(300);
+  eq(named(await selectedAt(bandSpot('DC/1'))), 'Room 1', 'closed, room 1 is still at cell 6');
+  eq(named(await selectedAt(bandSpot('DC/3'))), 'Room 3', 'and room 3 has not moved');
+  await page.mouse.dblclick(bandSpot('DC/1').x, bandSpot('DC/1').y);
+  await page.waitForTimeout(300);
+  eq(named(await selectedAt(spRack)), 'SP1', 'opened again, its spine rack is back where it was');
+}, { url: '?layout=examples/cells.dc' });
+
 // Cables drawn from a card, with no gbps= (DV-011): each its own value on the
 // card's palette, and by z-score when the card says so -- against the other
 // cables, on the shared z scale or the card's own -- rebuilt the moment any

@@ -55,11 +55,13 @@ const DEFAULT_CAP = 2000000;
 // would say nothing about its servers.
 // A rack's tile_row= and tile_col= are where that rack stands, and a room's
 // layout= and tile_start= how that room is drawn: none of them says anything
-// about what is inside.
+// about what is inside. Nor does cell=, the cell an element takes in its
+// parent's grid: inherited, a room's cell=3 would put every row and rack in
+// it at cell 3 of their own grids.
 const NON_INHERITED = new Set([
   'id', 'name', 'at', 'u', 'w', 'cols', 'dir', 'gap', 'label', 'size', 'seq', 'align', 'cables', 'if', 'gbps', 'pps',
   'buffer', 'ports', 'breakout', 'latency', 'stream', 'cpugbps', 'rxcost', 'busy', 'cores', 'addr',
-  'layout', 'tile_start', 'tile_row', 'tile_col',
+  'layout', 'tile_start', 'tile_row', 'tile_col', 'cell',
 ]);
 
 const DEFAULT_NET_COLORS = ['#4fa3ff', '#ff9f43', '#4dd4ac', '#c986ff', '#ff6b8b', '#f5d442'];
@@ -221,9 +223,11 @@ function buildSyntaxTree(text, warnings) {
  */
 // The numeric attributes, each with the range it means anything over. A rack
 // of 1000U is already absurd; the ceiling is there to catch a typo, not to
-// ration anyone.
+// ration anyone. A cell is counted along every line of its parent's grid, so
+// a container of a few thousand children has cells in the thousands.
 export const NUMBERS = {
   u: [1, 1000], at: [1, 1000], size: [1, 1000], cols: [1, 1000], gap: [0, 1000], w: [1, 1000],
+  cell: [1, 100000],
 };
 // A net's line width is the one number that may be fractional.
 const NET_NUMBERS = { width: [0.1, 100], gbps: GBPS_RANGE };
@@ -582,6 +586,51 @@ function placeOnTile(el, attrs, what, model, line) {
   el.tile = { row, col };
 }
 
+/**
+ * Gives an element the cell its line names in its parent's grid, or says why
+ * it cannot have it. Cells count from 1 at the top left, along the first line
+ * and then down; layout.js fills the cells nobody names with the other
+ * children, in file order. The first element listed on a cell keeps it, and a
+ * second one fills the next free cell as if it named none -- once a line,
+ * however many parents the line is made under. A rack places what is in it by
+ * U slot, and the top of the floor plan has no parent's grid, so a cell means
+ * nothing there and is reported. In a layout=tiles room the tiles place every
+ * rack and rows are drawn around them: a cell there is not used, and nothing
+ * about it is reported, two on one cell included, because a merged inventory
+ * may well carry both on every rack. (What a tile room draws beside its grid
+ * is laid out as anywhere else, so a cell inside that still counts.)
+ */
+function claimCell(el, attrs, what, model, line) {
+  if (attrs.cell === undefined) return;
+  // checkNumbers has said what is wrong with a value that is not a cell.
+  const n = intAttr(attrs.cell, 0, NUMBERS.cell);
+  if (!n) return;
+  const parent = el.parent;
+  if (!parent || parent.kind === 'rack') {
+    warnOnce(model, `cnot\u0000${line}`, `line ${line}: ${what}: cell= places an element in its parent's grid, and `
+      + (parent ? `this is inside rack "${parent.id}", which places what is in it by U slot (at=)`
+        : 'this is the top of the floor plan, which has no parent') + ' -- ignored');
+    return;
+  }
+  const taken = parent.cellTaken || (parent.cellTaken = new Map());
+  const first = taken.get(n);
+  if (first) {
+    let room = parent;
+    while (room && room.kind !== 'room') room = room.parent;
+    if (room && room.tiles) return;
+    const same = first.line === line
+      ? ' (this line makes several elements and gives every one the same cell: cell={i} numbers them 1, 2, 3 ...)'
+      : '';
+    warnOnce(model, `ctaken\u0000${line}\u0000${n}`, `line ${line}: ${el.kind} "${el.id}" names cell ${n} `
+      + `in ${parent.kind} "${parent.id}", and ${first.kind} "${first.id}"${first.line ? ` (line ${first.line})` : ''} `
+      + `already does -- one element per cell, so "${el.id}" fills the next free cell${same}`);
+    return;
+  }
+  taken.set(n, el);
+  el.cell = n;
+  parent.cellGrid = true;
+}
+
 const quoteTokens = (list) => list.map((t) => `"${t}"`).join(', ');
 
 /** The path a new element takes: its parent's and its id, or that with #2, #3, ... when it is taken. */
@@ -915,6 +964,7 @@ function materialize(syn, parent, model) {
     if (detail) model.details.elements.set(el, detail);
     readTileRoom(el, attrs, wrote, model, syn.line);
     placeOnTile(el, attrs, wrote, model, syn.line);
+    claimCell(el, attrs, wrote, model, syn.line);
 
     // U-slot bookkeeping. Auto-placed children take the lowest run of free slots
     // that fits, so an explicitly placed `tor at=42` does not shove the rest of
@@ -954,6 +1004,8 @@ function materialize(syn, parent, model) {
 
     el.line = syn.line;
     for (const child of syn.children) materialize(child, el, model);
+    // Which of its children took which cell matters only while they are made.
+    if (el.cellTaken) el.cellTaken = undefined;
 
     if (el.kind === 'rack') {
       // A u= that cannot be used falls back to 0, meaning "no declared
@@ -973,11 +1025,12 @@ function materialize(syn, parent, model) {
 // What a details line may not set. On an element: what places it, sizes it,
 // numbers it or decides whether it is made at all -- its details say what it
 // is, never where, so the floor plan is the same with or without them. A
-// rack's tile and its room's layout= and tile_start= are where, too. On a
-// cable: its link rule's options, which make the cables.
+// rack's tile, its room's layout= and tile_start=, and the cell= an element
+// takes in its parent's grid are where, too. On a cable: its link rule's
+// options, which make the cables.
 export const DETAIL_REFUSED = new Set([
   'id', 'u', 'w', 'at', 'size', 'cols', 'dir', 'gap', 'align', 'seq', 'if', 'cables', 'model',
-  'layout', 'tile_start', 'tile_row', 'tile_col',
+  'layout', 'tile_start', 'tile_row', 'tile_col', 'cell',
 ]);
 export const CABLE_DETAIL_REFUSED = LINK_OPTS;
 

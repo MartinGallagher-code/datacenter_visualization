@@ -12,6 +12,50 @@ command-line tools**. A file that loads today loads on every later 1.x. The
 JavaScript modules are internal: they are read, forked and patched freely, but
 their shapes are not a promise.
 
+## 1.64.0 — 2026-12-01
+
+An element placed at a numbered cell of its parent's grid (DV-017).
+
+- **`cell=` on an element's line** stands it at that cell of its parent's
+  grid, counted from 1 at the top left, left to right along the first line
+  and then on down. Its siblings that name no cell fill the free cells in
+  file order, skipping the taken ones. In a `dc` with `cols=3` holding rooms
+  1 to 5, `room 1 cell=3` gives rooms 2, 3, 1 on the first line and 4, 5 on
+  the second; `cell=6` gives rooms 2, 3, 4, then room 5, an empty cell and
+  room 1.
+- **At any level**, always in the element's own parent's grid, and never
+  inherited: a room's cell places the room and nothing in it.
+- **A parent with no `cols=`** counts in the columns it has: one in a room,
+  one line in a plain row or with `dir=x`, one column with `dir=y`, and
+  about the square root of how many children are shown anywhere else.
+- **A container where any child names a cell is drawn as a true grid**:
+  each column as wide as its widest child, each line as tall as its
+  tallest, so the columns line up and an empty cell is a gap as big as its
+  column. A column or line with nothing in it is as big as the biggest
+  child. `align=` moves such a grid as one block. A container where no child
+  names a cell draws exactly as before: every example lays out to the same
+  boxes as in 1.63.0.
+- **A cell past the last child grows the grid**, the cells between left
+  empty; in one line, it lengthens the line.
+- **A hidden element's cell stays empty**, so nothing moves when the filter
+  hides it; siblings that name no cell close up as before. A collapsed child
+  keeps its cell.
+- **The most precise placement wins.** A floor tile beats a cell: in a
+  `layout=tiles` room the tiles place every rack, and a cell there is
+  neither used nor reported. In a rack, U slots place everything, so a cell
+  there is reported and ignored, as is one on the top line of the file.
+- **Warnings, one a line:** a value that is not a whole number or is
+  outside 1 to 100000, and two siblings naming one cell (the first listed
+  keeps it, the second fills the next free cell). A range line giving every
+  element the same cell is reported once, suggesting `cell={i}`.
+- **It says where, so it stays on the line:** a `#~detail` line may not set
+  it, and `dccompact` keeps it on the element's own line.
+- The editor completes `cell=` and the Syntax panel's Layout section shows
+  it. `examples/cells.dc` is the example above, cabled, with a rack placed
+  the same way in a row.
+- Files stay compatible: an older viewer reads `cell=` as an ordinary
+  attribute and draws in file order.
+
 ## 1.63.0 — 2026-11-30
 
 Racks drawn at their floor tiles (DV-016), numbered after 1.61.0 (DV-014)
