@@ -1,0 +1,61 @@
+# Rooms and racks placed at numbered cells of their parent's grid.
+#
+# The dc line says cols=3, so its rooms stand three to a line. The cells of
+# that grid are numbered from 1 at the top left: 1, 2, 3 along the first
+# line, then 4, 5, 6 along the next. An element whose line says cell= stands
+# in that cell, and the others fill the free cells in the order they are
+# listed, top left to bottom right, skipping the taken ones.
+#
+# Room 1 holds the spines and says cell=6, so it stands on the right of the
+# second line. Rooms 2, 3 and 4 fill the first line, room 5 starts the
+# second, and cell 5 is left empty.
+#
+# Any element can name its cell, at any level, counted in its own parent's
+# grid. In room 2, rack R4 says cell=5, so it stands fifth along its row,
+# with an empty place where the fourth rack would be.
+#
+# Once any child of a container names a cell, that container is drawn as a
+# true grid: each column as wide as its widest child, so the columns line up
+# and an empty cell is as big as its column. cell= is not inherited: room
+# 1's cell places room 1 and nothing inside it.
+
+dc DC name="Cells" cols=3
+
+  room 1 name="Room 1" cell=6 +network
+    row S
+      rack SP[1..2] u=42
+        node spine at=40 u=2 role=spine +switch
+
+  room 2 name="Room 2"
+    row A
+      rack R[1..3] u=42
+        node tor at=42 role=tor +switch
+        node s[01..04] role=server name={room}{rack}{id}
+      rack R4 u=42 cell=5
+        node tor at=42 role=tor +switch
+        node s[01..04] role=server name={room}{rack}{id}
+
+  room 3 name="Room 3"
+    row A
+      rack R[1..3] u=42
+        node tor at=42 role=tor +switch
+        node s[01..04] role=server name={room}{rack}{id}
+
+  room 4 name="Room 4"
+    row A
+      rack R[1..3] u=42
+        node tor at=42 role=tor +switch
+        node s[01..04] role=server name={room}{rack}{id}
+
+  room 5 name="Room 5"
+    row A
+      rack R[1..3] u=42
+        node tor at=42 role=tor +switch
+        node s[01..04] role=server name={room}{rack}{id}
+
+net data label="Data" color=#4fa3ff
+
+# Every server reaches the switch in its own rack, and every rack switch
+# uplinks to both spines, wherever their rooms stand.
+link data role=server role=tor scope=rack
+link data role=tor role=spine

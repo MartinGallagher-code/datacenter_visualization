@@ -1737,6 +1737,315 @@ const segsOf = (cache, net) => {
   }
 }
 
+// ------------------------------------------------------- named cells (DV-017)
+// cell= stands an element at a numbered cell of its parent's grid: from 1 at
+// the top left, along the first line, then on down. Its siblings that name
+// no cell fill the free cells in file order, skipping the taken ones, and a
+// container where any child names a cell is drawn as a true grid: each
+// column as wide as its widest child, each line as tall as its tallest.
+{
+  const parse = (lines) => parseLayout(lines.join('\n'));
+  const boxOf = (m, key) => m.byKey.get(key).box;
+  // Where each element stands, as [line, column], read from the boxes alone:
+  // the lines by their tops and the columns by their left edges, across all
+  // of them, so a column only counts as one when it really lines up.
+  const cellsOf = (m, keys) => {
+    const boxes = keys.map((k) => boxOf(m, k));
+    const tops = [...new Set(boxes.map((b) => b.y))].sort((a, b) => a - b);
+    const lefts = [...new Set(boxes.map((b) => b.x))].sort((a, b) => a - b);
+    return boxes.map((b) => [tops.indexOf(b.y), lefts.indexOf(b.x)]);
+  };
+  const rooms = ['DC/1', 'DC/2', 'DC/3', 'DC/4', 'DC/5'];
+  const owners = (cell, inside = []) => {
+    const m = parse(['dc DC cols=3', `  room 1 cell=${cell}`, ...inside, '  room 2', ...inside, '  room 3', ...inside,
+      '  room 4', ...inside, '  room 5', ...inside]);
+    layout(m.root);
+    return m;
+  };
+
+  // The owner's example: a dc of five rooms, three to a line.
+  const at3 = owners(3);
+  eq(at3.warnings, [], 'cell= parses clean');
+  eq(at3.byKey.get('DC/1').cell, 3, 'and is the cell the element takes');
+  eq(cellsOf(at3, rooms), [[0, 2], [0, 0], [0, 1], [1, 0], [1, 1]],
+     'cell=3 on room 1: rooms 2, 3, 1 on the first line, rooms 4, 5 on the second');
+  const at6 = owners(6);
+  eq(cellsOf(at6, rooms), [[1, 2], [0, 0], [0, 1], [0, 2], [1, 0]],
+     'cell=6 on room 1: rooms 2, 3, 4 on the first line; room 5, an empty cell, room 1 on the second');
+  const pitch = boxOf(at6, 'DC/3').x - boxOf(at6, 'DC/2').x;
+  eq(boxOf(at6, 'DC/1').x - boxOf(at6, 'DC/5').x, 2 * pitch, 'cell 5 is a gap one room wide');
+  eq([boxOf(at6, 'DC/1').x, boxOf(at6, 'DC/5').x], [boxOf(at6, 'DC/4').x, boxOf(at6, 'DC/2').x],
+     'and the columns line up: room 1 under room 4, room 5 under room 2');
+  eq(boxOf(at6, 'DC').w, boxOf(owners(3), 'DC').w, 'the grid is three columns either way');
+
+  // Every level: a row in a room, a rack in a row, a node in a cage with no
+  // cols= (five children: three columns). Each counts in its own parent's
+  // grid, and what is inside it moves with it, nothing more.
+  {
+    const text = (cell) => ['dc D',
+      '  room H cols=2', `    row A${cell}`, '      rack a[1..2] u=42', '        node n', '    row B', '      rack b1 u=42', '    row C', '      rack c1 u=42',
+      '  room J', '    row R cols=3', `      rack r1 u=42${cell}`, '        node n', '      rack r[2..4] u=42',
+      '  cage K', `    node a${cell}`, '    node [b,c,d,e]'];
+    const plain = parse(text(''));
+    const m = parse(text(' cell=4'));
+    eq(m.warnings, [], 'cells at every level parse clean');
+    layout(plain.root);
+    layout(m.root);
+    eq(cellsOf(m, ['D/H/B', 'D/H/C', 'D/H/A']), [[0, 0], [0, 1], [1, 1]], 'a row at cell 4 of a room with cols=2: rows B and C on the first line, A on the right of the second');
+    eq(cellsOf(m, ['D/J/R/r2', 'D/J/R/r3', 'D/J/R/r4', 'D/J/R/r1']), [[0, 0], [0, 1], [0, 2], [1, 0]], 'a rack at cell 4 of a row with cols=3: the start of its second line');
+    eq(cellsOf(m, ['D/K/b', 'D/K/c', 'D/K/d', 'D/K/a', 'D/K/e']), [[0, 0], [0, 1], [0, 2], [1, 0], [1, 1]],
+       'a node at cell 4 of a cage of five with no cols= (three columns): the start of the second line, e after it');
+    const inside = (model, at, keys) => keys.map((k) => {
+      const b = boxOf(model, k);
+      const p = boxOf(model, at);
+      return [b.x - p.x, b.y - p.y, b.w, b.h];
+    });
+    const rowA = ['D/H/A/a1', 'D/H/A/a2', 'D/H/A/a1/n', 'D/H/A/a2/n'];
+    eq(inside(m, 'D/H/A', rowA), inside(plain, 'D/H/A', rowA), 'the racks in row A stand where they did in it');
+    eq(inside(m, 'D/J/R/r1', ['D/J/R/r1/n']), inside(plain, 'D/J/R/r1', ['D/J/R/r1/n']), 'and the node in rack r1 where it did in that');
+  }
+
+  // Not inherited: a room's cell places the room, and nothing in it.
+  {
+    const m = parse(['dc D cols=2', '  room R cell=2 cols=3', '    row A', '      rack a u=42', '    row B', '      rack b u=42', '  room S']);
+    eq([m.byKey.get('D/R').cell, m.byKey.get('D/R/A').cell, m.byKey.get('D/R/A').attrsEff.cell, m.byKey.get('D/R/A/a').attrsEff.cell],
+       [2, undefined, undefined, undefined], 'cell= on a room is not seen by its rows or racks');
+    layout(m.root);
+    eq(cellsOf(m, ['D/S', 'D/R']), [[0, 0], [0, 1]], 'room S fills cell 1, room R stands at cell 2');
+    eq(cellsOf(m, ['D/R/A', 'D/R/B']), [[0, 0], [0, 1]], 'and its rows fill its own grid in file order');
+    eq(m.byKey.get('D/R').cellGrid, undefined, 'a container none of whose children names a cell is no cell grid');
+  }
+
+  // A parent with no cols= counts the cell in the columns it has: one in a
+  // room, one line with dir=x and in a plain row, one column with dir=y.
+  {
+    const m = parse(['dc D',
+      '  room H', '    row A cell=3', '      rack a u=42', '    row B', '      rack b u=42', '    row C', '      rack c u=42',
+      '  cage X dir=x', '    node a cell=5', '    node [b,c]',
+      '  cage Y dir=y', '    node a cell=2', '    node [b,c]',
+      '  row P', '    rack p1 u=20 cell=4', '    rack p[2..3] u=42']);
+    eq(m.warnings, [], 'cells in parents with no cols= parse clean');
+    layout(m.root);
+    eq(cellsOf(m, ['D/H/B', 'D/H/C', 'D/H/A']), [[0, 0], [1, 0], [2, 0]], 'in a room, cell 3 is the third row down');
+    eq(cellsOf(m, ['D/X/b', 'D/X/c', 'D/X/a']), [[0, 0], [0, 1], [0, 2]], 'with dir=x, all on one line');
+    const xPitch = boxOf(m, 'D/X/c').x - boxOf(m, 'D/X/b').x;
+    eq(boxOf(m, 'D/X/a').x - boxOf(m, 'D/X/c').x, 3 * xPitch, 'and a cell past the last child lengthens the line: cells 3 and 4 are gaps');
+    eq(cellsOf(m, ['D/Y/b', 'D/Y/a', 'D/Y/c']), [[0, 0], [1, 0], [2, 0]], 'with dir=y, one column: cell 2 is the second down');
+    const [p1, p2, p3] = ['D/P/p1', 'D/P/p2', 'D/P/p3'].map((k) => boxOf(m, k));
+    ok(p2.x < p3.x && p3.x < p1.x, 'in a plain row, the racks in order along one line: p2, p3, then p1 at cell 4');
+    eq(p1.x - p3.x, 2 * (p3.x - p2.x), 'with cell 3 a gap one rack wide');
+    eq([p1.y + p1.h, p3.y + p3.h], [p2.y + p2.h, p2.y + p2.h], 'still standing on one floor, the short rack too');
+  }
+
+  // A true grid: columns as wide as their widest child, lines as tall as
+  // their tallest, and an empty line or column as big as the biggest child.
+  {
+    const m = parse(['dc D', '  cage C cols=3',
+      '    node a w=40', '    node b w=10', '    node c w=20 u=6', '    node d w=10', '    node e w=30 cell=12']);
+    eq(m.warnings, [], 'children of different sizes parse clean');
+    layout(m.root);
+    const [a, b, c, d, e] = ['a', 'b', 'c', 'd', 'e'].map((k) => boxOf(m, `D/C/${k}`));
+    const gap = 18;
+    eq([d.x, e.x], [a.x, c.x], 'the columns line up: d under a, e under c');
+    eq([b.x - a.x, c.x - b.x], [40 * U_PX + gap, 10 * U_PX + gap], 'each column as wide as its widest child');
+    eq([d.y - a.y, e.y - d.y], [6 * U_PX + gap, (12 + gap) + (6 * U_PX + gap)],
+       'each line as tall as its tallest (d’s as tall as d); cell 12 grows the grid to four lines, the empty third as tall as the tallest child');
+    const cage = boxOf(m, 'D/C');
+    eq(cage.x + cage.w - (e.x + 30 * U_PX), 13, 'the last column is as wide as e, the widest in it');
+    const empty = parse(['dc D', '  cage C cols=4', '    node a w=40', '    node b w=10 cell=4']);
+    layout(empty.root);
+    eq(boxOf(empty, 'D/C/b').x - boxOf(empty, 'D/C/a').x, 3 * (40 * U_PX + gap), 'an empty column is as wide as the widest child');
+  }
+
+  // Mistakes are reported once a line, naming what was written.
+  {
+    const m = parse(['dc D cols=3',
+      '  room a cell=2', '  room b cell=2',
+      '  cage C', '    node n[1..3] cell=1',
+      '  room z0 cell=0', '  room z1 cell=-1', '  room z2 cell=7.5', '  room z3 cell=abc', '  room z4 cell=100001',
+      '  rack r u=42', '    node s at=5 cell=2']);
+    eq(m.warnings, [
+      'line 3: room "b" names cell 2 in dc "D", and room "a" (line 2) already does -- one element per cell, so "b" fills the next free cell',
+      'line 5: node "n2" names cell 1 in cage "C", and node "n1" (line 5) already does -- one element per cell, so "n2" fills the next free cell'
+        + ' (this line makes several elements and gives every one the same cell: cell={i} numbers them 1, 2, 3 ...)',
+      'line 6: "z0": cell=0 is outside 1..100000 -- ignored',
+      'line 7: "z1": cell=-1 is outside 1..100000 -- ignored',
+      'line 8: "z2": cell=7.5 is not a whole number -- using 7',
+      'line 9: "z3": cell=abc is not a number -- ignored',
+      'line 10: "z4": cell=100001 is outside 1..100000 -- ignored',
+      'line 12: "s": cell= places an element in its parent\'s grid, and this is inside rack "r", which places what is in it by U slot (at=) -- ignored',
+    ], 'two on one cell, a range giving all the same cell, values that are no cell, and a cell inside a rack');
+    eq(['D/a', 'D/b', 'D/z2', 'D/C/n1', 'D/C/n2', 'D/r/s'].map((k) => m.byKey.get(k).cell), [2, undefined, 7, 1, undefined, undefined],
+       'the first listed keeps the cell, the second has none; 7.5 is cell 7; a node in a rack has none');
+    eq(m.byKey.get('D/r/s').uAt, 5, 'the node stands at its U slot');
+    layout(m.root);
+    eq(cellsOf(m, ['D/C/n1', 'D/C/n2', 'D/C/n3']), [[0, 0], [0, 1], [1, 0]], 'n1 keeps cell 1; n2 and n3 fill cells 2 and 3, two to a line');
+    const ranged = parse(['dc D', '  row [1..4] cols=2', '    rack r[1..3] u=42 cell=1']);
+    eq(ranged.warnings.length, 1, 'a range line under four rows that gives every rack cell 1 is one warning, not eight');
+    eq(parse(['dc D cell=2', '  room a']).warnings,
+       ['line 1: "D": cell= places an element in its parent\'s grid, and this is the top of the floor plan, which has no parent -- ignored'],
+       'a cell on the top of the plan is reported');
+    eq(parse(['dc D cols=2', '  room [1..3] cell={i}']).warnings, [], 'cell={i} gives each element of a range its own cell');
+  }
+
+  // The most precise placement wins: a rack on its floor tile stands there
+  // whatever its cell says, and so does the row around it, with no word.
+  {
+    const hall = (cell) => parse(['dc D', '  room H layout=tiles', `    row A${cell}`,
+      `      rack a1 u=42 tile_row=A tile_col=2${cell}`, `      rack a2 u=42 tile_row=A tile_col=1${cell}`,
+      `    rack x u=42 tile_row=B tile_col=1${cell}`]);
+    const plainHall = hall('');
+    const celled = hall(' cell=1');
+    eq(celled.warnings, [], 'a cell in a tile room is not reported, not even two on one cell: a merged inventory may carry both');
+    layout(plainHall.root);
+    layout(celled.root);
+    eq(celled.all.map((el) => el.box), plainHall.all.map((el) => el.box), 'and changes no box: the tiles place every rack');
+  }
+
+  // Hiding: a named cell stays empty, so nothing moves; a child that names
+  // none closes up, as now. Collapsing a child keeps every child in its cell.
+  {
+    const mid = owners(3);
+    const shown = rooms.map((k) => ({ ...boxOf(mid, k) }));
+    layout(mid.root, (el) => el.id !== '1');
+    eq(rooms.slice(1).map((k) => boxOf(mid, k)), shown.slice(1),
+       'room 1 at cell 3 hidden: cell 3 stays empty, and rooms 4 and 5 stay on the second line rather than closing up');
+    const far = owners(9);
+    const whole = { ...boxOf(far, 'DC') };
+    layout(far.root, (el) => el.id !== '1');
+    eq([boxOf(far, 'DC').w, boxOf(far, 'DC').h], [whole.w, whole.h], 'room 1 at cell 9 hidden: the grid keeps its third line, empty');
+    const m = owners(6, ['    row A', '      rack r[1..2] u=42']);
+    const before = rooms.map((k) => ({ ...boxOf(m, k) }));
+    const size = { ...boxOf(m, 'DC') };
+    layout(m.root, (el) => el.id !== '1');
+    eq(rooms.slice(1).map((k) => boxOf(m, k)), before.slice(1), 'room 1 at cell 6 hidden: the other rooms stay where they were');
+    eq([boxOf(m, 'DC').w, boxOf(m, 'DC').h], [size.w, size.h], 'and cell 6 stays, empty: the grid keeps its size');
+    layout(m.root, (el) => el.id !== '3');
+    eq(cellsOf(m, ['DC/2', 'DC/4', 'DC/5', 'DC/1']), [[0, 0], [0, 1], [0, 2], [1, 2]],
+       'room 3 hidden: rooms 4 and 5 close up into its place, room 1 stays at cell 6');
+    layout(m.root);
+    const cells = cellsOf(m, rooms);
+    m.byKey.get('DC/2').collapsed = true;
+    layout(m.root);
+    eq(cellsOf(m, rooms), cells, 'room 2 collapsed: every room keeps its cell');
+    m.byKey.get('DC/2').collapsed = false;
+    layout(m.root);
+    eq(rooms.map((k) => boxOf(m, k)), before, 'and opened again, everything is back where it was');
+  }
+
+  // align= moves the grid as one block, so its columns stay lined up.
+  {
+    const offsets = (how) => {
+      const m = parse(['dc D', `  cage C cols=3 w=200${how ? ` align=${how}` : ''}`, '    node a', '    node b w=30', '    node c cell=5']);
+      layout(m.root);
+      const c0 = boxOf(m, 'D/C');
+      return ['a', 'b', 'c'].map((k) => boxOf(m, `D/C/${k}`).x - c0.x);
+    };
+    const left = offsets('');
+    const center = offsets('center');
+    const right = offsets('right');
+    eq(left[2], left[1], 'c, at cell 5, stands under b');
+    const shift = center[0] - left[0];
+    ok(shift > 0 && center.every((x, i) => x - left[i] === shift), `align=center moves every child of the grid by the same amount  (${center} from ${left})`);
+    ok(right.every((x, i) => x - left[i] === 2 * shift), `and align=right by twice that  (${right})`);
+  }
+
+  // Where a cell is, never what: a details line may not set one, and
+  // dccompact keeps it on the element's own line.
+  {
+    const m = parse(['dc D cols=2', '  room a', '  room b', '#~detail D/a cell=2 serial=SN1']);
+    eq(m.warnings, ['line 4: #~detail D/a: cell= shapes the floor plan, so it belongs on the element’s own line, not in the details -- ignored'],
+       'a details line setting cell= is reported');
+    eq([m.byKey.get('D/a').cell, m.byKey.get('D/a').attrs.serial], [undefined, 'SN1'], 'and left out; the rest of the details still apply');
+    const text = ['dc D cols=3', '  room r1 cell=6 serial=A1', ...[2, 3, 4, 5].map((n) => `  room r${n} serial=A${n}`)].join('\n');
+    const short = compactLayout(text).text;
+    eq(sameDrawing(short, text), null, 'dccompact on a file with cells draws the same');
+    ok(/^\s*room r1\b.*\bcell=6\b/m.test(short), `and keeps cell=6 on room r1's own line  (${short.split('\n').find((l) => /\br1\b/.test(l))})`);
+    ok(short.split('\n').filter((l) => /^\s*#~detail/.test(l)).every((l) => !/\bcell=/.test(l)), 'and moves no cell= into the details part');
+    ok(STANDARD_KEYS.has('cell'), 'cell is a key dccompact keeps on the line');
+  }
+
+  // Still one pass: a container of 5,000 children, every tenth naming a
+  // cell, lays out in a time comparable to the same one with none.
+  {
+    const n = 5000;
+    const make = (cells) => {
+      const lines = ['dc D', '  cage C cols=50'];
+      for (let i = 1; i <= n; i++) lines.push(`    node n${i}${cells && i % 10 === 0 ? ` cell=${n - i + 1}` : ''}`);
+      return parse(lines);
+    };
+    const celled = make(true);
+    const flat = make(false);
+    eq([celled.warnings, celled.all.filter((el) => el.cell).length], [[], n / 10], '500 of 5,000 children name a cell');
+    const time = (model) => {
+      const runs = [];
+      for (let i = 0; i < 7; i++) {
+        const t0 = performance.now();
+        layout(model.root);
+        runs.push(performance.now() - t0);
+      }
+      return runs.sort((x, y) => x - y)[3];
+    };
+    const celledMs = time(celled);
+    const flatMs = time(flat);
+    console.log(`  named cells: 5,000 children, 500 of them named, lay out in ${celledMs.toFixed(1)} ms; with none named ${flatMs.toFixed(1)} ms`);
+    ok(celledMs < flatMs * 4 + 20, `a container with named cells lays out in a time comparable to one without  (${celledMs.toFixed(1)} ms against ${flatMs.toFixed(1)} ms)`);
+    eq(boxOf(celled, 'D/C/n5000').x, boxOf(celled, 'D/C/n1').x - (boxOf(celled, 'D/C/n2').x - boxOf(celled, 'D/C/n1').x),
+       'n5000 at cell 1, n1 in the next free cell');
+    const far = parse(['dc D', '  cage C cols=1', '    node a', '    node b cell=100000']);
+    const t0 = performance.now();
+    layout(far.root);
+    const farMs = performance.now() - t0;
+    ok(farMs < 500 && boxOf(far, 'D/C/b').y - boxOf(far, 'D/C/a').y === 99999 * (12 + 18),
+       `the furthest cell there is draws, as far down as it says  (${farMs.toFixed(1)} ms)`);
+  }
+
+  // The editor offers the key.
+  {
+    const offer = (text) => (suggestionsFor(text, text.length) || { options: [] }).options.map((o) => o.text);
+    ok(offer('dc D cols=3\n  room H ').includes('cell='), 'the editor offers cell= on an element line');
+    ok(referenceSnippets().some((s) => /\bcell=\d/.test(s)), 'and the Syntax panel shows it');
+  }
+
+  // The example loads clean, draws the owner's example, and its cables
+  // reach the racks where they now stand.
+  {
+    const text = readFileSync(join(root, 'examples/cells.dc'), 'utf8');
+    const ex = parseLayout(text);
+    eq(ex.warnings, [], 'examples/cells.dc loads with no warnings');
+    layout(ex.root);
+    eq(cellsOf(ex, rooms), [[1, 2], [0, 0], [0, 1], [0, 2], [1, 0]], 'room 1 at cell 6: rooms 2, 3, 4, then room 5 and a gap');
+    const [r3, r4] = ['DC/2/A/R3', 'DC/2/A/R4'].map((k) => boxOf(ex, k));
+    const rackPitch = r3.x - boxOf(ex, 'DC/2/A/R2').x;
+    eq(r4.x - r3.x, 2 * rackPitch, 'rack R4 at cell 5 of its row: a gap where the fourth rack would be');
+    eq(sameDrawing(compactLayout(text).text, text), null, 'the shorter file dccompact writes for it draws the same');
+    const cache = routeOf(ex);
+    const touches = (net, el) => {
+      const b = el.box;
+      return segsOf(cache, net).some((sg) => [[sg.x0, sg.y0], [sg.x1, sg.y1]].some(([x, y]) =>
+        (Math.abs(x - b.x) < 1e-6 || Math.abs(x - (b.x + b.w)) < 1e-6) && y >= b.y && y <= b.y + b.h));
+    };
+    const spines = ex.all.filter((el) => el.attrs.role === 'spine');
+    const tors = ex.all.filter((el) => el.attrs.role === 'tor');
+    eq([spines.length, spines.filter((el) => touches('data', el)).length], [2, 2], 'both spines, in room 1 at cell 6, have their cables at their sides');
+    eq([tors.length, tors.filter((el) => touches('data', el)).length], [13, 13], 'and so does every ToR, R4 at its cell too');
+  }
+
+  // A file with no cell values takes none of this: no container in any
+  // example is a cell grid but the one that asks to be.
+  {
+    const dcFiles = (dir) => readdirSync(join(root, dir), { recursive: true }).filter((f) => String(f).endsWith('.dc'))
+      .map((f) => join(dir, String(f)));
+    const grids = [];
+    for (const file of [...dcFiles('examples'), ...dcFiles('tests/fixtures')]) {
+      if (file.endsWith('cells.dc')) continue;
+      const m = parseLayout(readFileSync(join(root, file), 'utf8'));
+      if (m.all.some((el) => el.cellGrid || el.cell)) grids.push(file);
+    }
+    eq(grids, [], 'no other example or fixture has a cell, so each draws exactly as it did');
+  }
+}
+
 // -------------------------------------------------------- routes between picks
 // Pick two or more elements and the viewer draws only what connects them:
 // each network that joins them on its own, by its shortest routes and every
