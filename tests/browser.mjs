@@ -3313,6 +3313,285 @@ await test('Compact on a plan built from the data', async () => {
   eq((await cardNames()).length, 3, 'and the data still loaded on them');
 });
 
+// DV-018: with Edit layout open, a click on an element -- a row of the
+// Structure tree or the element on the map, picks included -- selects the
+// line that defines it, its own line only, gives the editor the cursor and
+// scrolls the editor to it. A closed editor stays closed. The rack line sits
+// sixty lines down, where an editor that did not scroll would hide it, and
+// its range makes four racks of twenty ranged nodes, which all share it.
+const LINED = [
+  'dc D',
+  '  room H',
+  ...Array.from({ length: 60 }, (_, i) => `    # filler ${i + 1}: enough lines that the editor has to scroll`),
+  '    row A',
+  '      rack R[01..04] u=42',
+  '        node tor at=42 role=tor +switch',
+  '        node u[01..20] role=server',
+  '    row B',
+  '      rack S1 u=42',
+  '        node n1 role=server',
+].join('\n');
+
+await test('a click selects its element’s own line in the editor', async () => {
+  const { layout } = await import(join(root, 'js/layout.js'));
+  let lines = LINED.split('\n');
+  const RACK = '      rack R[01..04] u=42';
+  const NODES = '        node u[01..20] role=server';
+  const lineOf = (text) => lines.indexOf(text) + 1;
+  const editorOpen = () => page.evaluate(() => !document.querySelector('#editor').hidden);
+  const inspected = () => page.evaluate(() => document.querySelector('#inspector h3')?.textContent || '');
+  const picks = () => page.evaluate(() => [...document.querySelectorAll('#inspector .pick')].map((p) => p.textContent));
+  const treeRow = (name, nth = 0) => page.locator('#tree .tree-row', {
+    has: page.locator('.tree-name', { hasText: new RegExp(`^${name}$`) }),
+  }).nth(nth);
+  // What the editor has selected: the text, the line it starts on, whether
+  // it is whole lines, whether the editor has the cursor, and where it is
+  // scrolled to.
+  const selection = () => page.evaluate(() => {
+    const t = document.querySelector('#editor-text');
+    const { value: v, selectionStart: s, selectionEnd: e } = t;
+    return {
+      text: v.slice(s, e),
+      line: v.slice(0, s).split('\n').length,
+      whole: (s === 0 || v[s - 1] === '\n') && (e === v.length || v[e] === '\n'),
+      focused: document.activeElement === t,
+      scrollTop: t.scrollTop,
+      clientHeight: t.clientHeight,
+      lineHeight: parseFloat(getComputedStyle(t).lineHeight),
+    };
+  });
+  const inView = (s) => (s.line - 1) * s.lineHeight >= s.scrollTop && s.line * s.lineHeight <= s.scrollTop + s.clientHeight;
+  // The line a click selected, checked the same way every time.
+  const selects = async (want, what) => {
+    const s = await selection();
+    eq(s.text, want, `${what} selects its line`);
+    ok(s.whole && s.line === lineOf(want), `the whole of line ${lineOf(want)} and no more  (line ${s.line})`);
+    ok(s.focused, `${what}: the editor has the cursor`);
+    ok(inView(s), `${what}: the line is in view  (line ${s.line}, scrollTop ${s.scrollTop}, ${s.clientHeight}px tall)`);
+    return s;
+  };
+  // Where the page draws an element, after the page's own fit: worked out
+  // with the viewer's own modules, as the tile and cell tests do.
+  const model = parseLayout(LINED);
+  layout(model.root);
+  const mapSpots = async () => {
+    await key('0');
+    await page.waitForTimeout(300);
+    const view = await page.evaluate(() => {
+      const c = document.querySelector('#view');
+      const r = c.getBoundingClientRect();
+      return { left: r.left, top: r.top, w: c.clientWidth, h: c.clientHeight };
+    });
+    const { w, h } = model.root.box;
+    const scale = Math.min((view.w - 48) / w, (view.h - 48) / h);
+    const camX = w / 2 - view.w / 2 / scale;
+    const camY = h / 2 - view.h / 2 / scale;
+    // The middle of an element's box: for a rack, its frame halfway up,
+    // clear of the nodes at its bottom and the switch at its top.
+    return (path) => {
+      const b = model.byKey.get(path).box;
+      return { x: view.left + (b.x + b.w / 2 - camX) * scale, y: view.top + (b.y + b.h / 2 - camY) * scale };
+    };
+  };
+  const clickAt = async (p, mods = []) => {
+    for (const m of mods) await page.keyboard.down(m);
+    await page.mouse.click(p.x, p.y);
+    for (const m of mods) await page.keyboard.up(m);
+    await page.waitForTimeout(250);
+  };
+  const clickRow = async (name, nth = 0, modifiers = []) => {
+    await treeRow(name, nth).click({ modifiers });
+    await page.waitForTimeout(200);
+  };
+
+  await openLayout(LINED);
+
+  // Closed: a click selects as it always has, leaves the editor shut and
+  // leaves its text, its selection and its scroll alone.
+  ok(!(await editorOpen()), 'the editor starts closed');
+  const untouched = await selection();
+  await clickRow('R02');
+  eq(await inspected(), 'R02', 'editor closed: a tree click selects the rack');
+  ok(!(await editorOpen()), 'and does not open the editor');
+  eq(await selection(), untouched, 'and leaves the editor as it was');
+  let spot = await mapSpots();
+  await clickAt(spot('D/H/A/R03'));
+  eq(await inspected(), 'R03', 'editor closed: a map click selects the rack');
+  ok(!(await editorOpen()), 'and does not open the editor either');
+  eq(await selection(), untouched, 'or touch it');
+
+  // Open: a tree click at every level selects that element's own line.
+  await page.click('#btn-edit');
+  await page.waitForTimeout(300);
+  // Wherever the editor was scrolled to, start at the top.
+  await page.evaluate(() => { document.querySelector('#editor-text').scrollTop = 0; });
+  const opened = await selection();
+  ok(!inView({ ...opened, line: lineOf(RACK) }), `the rack's line starts out of view  (scrollTop ${opened.scrollTop})`);
+  await clickRow('R02');
+  const rack = await selects(RACK, 'a rack in the tree');
+  ok(rack.scrollTop > opened.scrollTop, `the editor scrolled to it  (${opened.scrollTop} → ${rack.scrollTop})`);
+  eq(await inspected(), 'R02', 'and the rack is selected, as before');
+  await clickRow('D');
+  await selects('dc D', 'the dc');
+  eq(await inspected(), 'D', 'and the dc is selected');
+  await clickRow('H');
+  await selects('  room H', 'the room');
+  await clickRow('A');
+  await selects('    row A', 'the row');
+  await clickRow('tor', 1);
+  await selects('        node tor at=42 role=tor +switch', 'a node');
+  // A ranged node: u07 in the third rack is made by the one line that makes
+  // all eighty of them.
+  await clickRow('u07', 2);
+  await selects(NODES, 'u07, made by a range,');
+  eq(await inspected(), 'u07', 'and u07 is selected');
+  await clickRow('n1');
+  await selects('        node n1 role=server', 'a node in the other row');
+
+  // The map does the same. The editor now takes room from the canvas, so
+  // the spots are worked out again.
+  spot = await mapSpots();
+  await clickAt(spot('D/H/A/R03'));
+  await selects(RACK, 'a rack on the map');
+  eq(await inspected(), 'R03', 'and the rack is selected');
+  await clickAt(spot('D/H/A/R04/u07'));
+  await selects(NODES, 'a ranged node on the map');
+  eq(await inspected(), 'u07', 'and the node is selected');
+
+  // Picks: Ctrl- and Shift-clicks pick as before, in the tree and on the
+  // map, and select the clicked element's line too.
+  await clickRow('R01', 0, ['Control']);
+  eq(await picks(), ['1 R01'], 'Ctrl-click in the tree picks the rack');
+  await selects(RACK, 'Ctrl-click in the tree');
+  await clickAt(spot('D/H/A/R04/u07'), ['Shift']);
+  eq(await picks(), ['1 R01', '2 u07'], 'Shift-click on the map adds the node');
+  await selects(NODES, 'Shift-click on the map');
+  await clickRow('n1', 0, ['Shift']);
+  eq(await picks(), ['1 R01', '2 u07', '3 n1'], 'Shift-click in the tree adds another');
+  await selects('        node n1 role=server', 'Shift-click in the tree');
+  await clickAt(spot('D/H/A/R01'), ['Control']);
+  eq(await picks(), ['1 u07', '2 n1'], 'Ctrl-click on the map takes a pick back out');
+  await selects(RACK, 'Ctrl-click on the map');
+  await page.click('#inspector .picks-head button');
+  await page.waitForTimeout(200);
+  eq(await picks(), [], 'Clear forgets the picks');
+
+  // A line added above the rack: once the re-parse has run, the rack's line
+  // is the one after it.
+  await page.evaluate(() => {
+    const t = document.querySelector('#editor-text');
+    t.value = t.value.replace('    row A\n', '    # one more line\n    row A\n');
+    t.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await page.waitForTimeout(500);
+  lines.splice(lineOf('    row A') - 1, 0, '    # one more line');
+  await clickRow('R02');
+  const moved = await selects(RACK, 'after a line is added above it, the rack');
+  eq(moved.line, lineOf('    # one more line') + 2, 'on its new line');
+
+  // Typed, and clicked before the re-parse has run: the click parses what
+  // was typed first, so it never selects a line counted in the old text.
+  const quick = await page.evaluate(() => {
+    const t = document.querySelector('#editor-text');
+    t.value = t.value.replace('    row A\n', '    # and one more\n    row A\n');
+    t.dispatchEvent(new Event('input', { bubbles: true }));
+    const row = [...document.querySelectorAll('#tree .tree-row')]
+      .find((r) => r.querySelector('.tree-name').textContent === 'R02');
+    row.click();
+    const { value: v, selectionStart: s, selectionEnd: e } = t;
+    return { text: v.slice(s, e), line: v.slice(0, s).split('\n').length };
+  });
+  lines.splice(lineOf('    row A') - 1, 0, '    # and one more');
+  eq(quick, { text: RACK, line: lineOf(RACK) }, 'a click within the re-parse delay selects the rack on its line in the new text');
+  eq(await inspected(), 'R02', 'and the rack stays selected after that re-parse');
+  await page.waitForTimeout(400);
+  await selects(RACK, 'once the delay is up, the rack');
+
+  // Double-click in the tree still focuses: the view fits the element.
+  await key('0');
+  await page.waitForTimeout(300);
+  const zoomed = await zoom();
+  await treeRow('u07').dblclick();
+  await page.waitForTimeout(300);
+  ok(Number(await zoom()) > Number(zoomed) * 2, `a double-click in the tree still fits the view to it  (zoom ${zoomed} → ${await zoom()})`);
+  await selects(NODES, 'a double-click in the tree');
+
+  // Alt-click on the map still closes an element, and selects its line.
+  spot = await mapSpots();
+  const caretOpen = (name) => page.evaluate((n) => {
+    const row = [...document.querySelectorAll('#tree .tree-row')].find((r) => r.querySelector('.tree-name').textContent === n);
+    return row.querySelector('.caret').classList.contains('open');
+  }, name);
+  ok(await caretOpen('R03'), 'R03 starts open');
+  await clickAt(spot('D/H/A/R03'), ['Alt']);
+  ok(!(await caretOpen('R03')), 'Alt-click on the map still closes the rack');
+  await selects(RACK, 'Alt-click on the map');
+  // Closed, the rack draws smaller, so its caret opens it again.
+  await treeRow('R03').locator('.caret').click();
+  await page.waitForTimeout(250);
+  ok(await caretOpen('R03'), 'and its caret opens it again');
+
+  // The next key replaces the selected line, as the owner chose; Ctrl+Z puts
+  // it back, and after Escape the viewer's keys are the floor plan's again.
+  const elements = () => page.evaluate(() => document.querySelector('#filter-count').textContent);
+  const all = await elements();
+  const before = await page.evaluate(() => document.querySelector('#editor-text').value);
+  await clickAt(spot('D/H/A/R02'));
+  await selects(RACK, 'a rack on the map, again');
+  await page.keyboard.press('f');
+  await page.waitForTimeout(500);
+  const typed = await page.evaluate(() => document.querySelector('#editor-text').value);
+  eq(typed.split('\n')[lineOf(RACK) - 1], 'f', 'the next key typed replaces the rack line');
+  ok(await elements() !== all, `and the racks are gone from the floor plan  (${all} → ${await elements()})`);
+  await page.keyboard.press('Control+z');
+  await page.waitForTimeout(500);
+  eq(await page.evaluate(() => document.querySelector('#editor-text').value), before, 'Ctrl+Z puts the line back');
+  eq(await elements(), all, 'and the racks with it');
+  for (let i = 0; i < 3 && (await selection()).focused; i++) await page.keyboard.press('Escape');
+  ok(!(await selection()).focused, 'Escape takes the cursor out of the editor');
+  await page.keyboard.press('f');
+  await page.waitForTimeout(300);
+  eq(await page.evaluate(() => document.querySelector('#editor-text').value), before, 'and then f is the floor plan’s again');
+
+  // A layout loaded while the editor has the cursor still shows in it: the
+  // cursor a click gave the editor must not keep the old text there.
+  await clickRow('R02');
+  ok((await selection()).focused, 'a click gave the editor the cursor');
+  await drop('other.dc', TINY);
+  await page.waitForTimeout(700);
+  eq(await page.evaluate(() => document.querySelector('#editor-text').value), TINY, 'a layout dropped then shows in the editor');
+  lines = TINY.split('\n');
+  await clickRow('r2');
+  await selects('    rack r[1..2] u=10', 'and a click on it selects its own line');
+});
+
+// DV-018, on a plan built from the data: it is ordinary generated text in
+// the editor, so a click on a host selects the host's own line there too.
+await test('a click selects its host’s line in a plan built from the data', async () => {
+  await drop('live/room.tsv', WIDE);
+  await page.waitForTimeout(700);
+  await buildPlan();
+  await page.click('#btn-edit');
+  await page.waitForTimeout(300);
+  const lines = (await page.evaluate(() => document.querySelector('#editor-text').value)).split('\n');
+  const picked = async (name) => {
+    await page.locator('#tree .tree-row', {
+      has: page.locator('.tree-name', { hasText: new RegExp(`^${name}$`) }),
+    }).click();
+    await page.waitForTimeout(200);
+    return page.evaluate(() => {
+      const t = document.querySelector('#editor-text');
+      const { value: v, selectionStart: s, selectionEnd: e } = t;
+      return { text: v.slice(s, e), line: v.slice(0, s).split('\n').length, focused: document.activeElement === t };
+    });
+  };
+  const host = '        node u01 name=wr01r02u01 +generated';
+  eq(await picked('wr01r02u01'), { text: host, line: lines.indexOf(host) + 1, focused: true },
+     'a host in the tree selects its own line of the built plan');
+  const rack = '      rack r01 u=8';
+  eq(await picked('r01'), { text: rack, line: lines.indexOf(rack) + 1, focused: true }, 'and a rack its own');
+});
+
 // module tests can prove the two source files agree; only this can prove the
 // number reaches the screen.
 await test('the About box shows the version', async () => {

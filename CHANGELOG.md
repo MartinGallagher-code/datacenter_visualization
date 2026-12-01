@@ -12,6 +12,36 @@ command-line tools**. A file that loads today loads on every later 1.x. The
 JavaScript modules are internal: they are read, forked and patched freely, but
 their shapes are not a promise.
 
+## 1.65.0 — 2026-12-01
+
+A click on an element shows its line in Edit layout (DV-018).
+
+- **With Edit layout open, a click on an element** — a row of the Structure
+  tree or the element on the map, Ctrl/⌘/Shift-clicks included — selects the
+  line that defines it, gives the editor the cursor and scrolls the editor to
+  it. It still selects the element on the map and in the Inspector, and
+  picks, double-click (fit) and Alt-click (close) work as before.
+- **Its own line only**, not the lines indented under it. An element made by
+  a range shares its line: any of `u01` to `u20` selects `node u[01..20]`,
+  and changing that line changes all of them. A plan built from the data is
+  ordinary text in the editor and works the same way.
+- **A closed editor stays closed**: a click does not open it.
+- **The next key typed replaces the selected line**, the viewer's own keys
+  (`f`, `0`, `+`, `-`, `/`, Space) included, since the editor has the cursor.
+  Escape gives the keys back to the floor plan; Ctrl+Z puts the line back.
+- **A click within the editor's re-parse delay** parses what was typed first,
+  so the line it selects is counted in the text on screen, and the element
+  stays selected.
+- **A layout dropped or built while the editor has the cursor now shows in
+  the editor.** It used to keep the old text there whenever it had the
+  cursor, and the next key typed would bring that old layout back; it now
+  keeps its text only while an edit is waiting to be parsed.
+- **Tests:** the release-notes check in `tests/run.mjs` now counts from a
+  release ten versions back rather than from 1.0.1. Every section since
+  1.0.1 no longer fits under the 120,000 characters the notes are kept to,
+  so the oldest are left out, as the capped check beside it expects; this
+  section was the first to cross.
+
 ## 1.64.0 — 2026-12-01
 
 An element placed at a numbered cell of its parent's grid (DV-017).
