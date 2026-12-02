@@ -61,7 +61,7 @@ const DEFAULT_CAP = 2000000;
 const NON_INHERITED = new Set([
   'id', 'name', 'at', 'u', 'w', 'cols', 'dir', 'gap', 'label', 'size', 'seq', 'align', 'cables', 'if', 'gbps', 'pps',
   'buffer', 'ports', 'breakout', 'latency', 'stream', 'cpugbps', 'rxcost', 'busy', 'cores', 'addr',
-  'layout', 'tile_start', 'tile_row', 'tile_col', 'cell',
+  'layout', 'tile_start', 'tile_row', 'tile_col', 'grid', 'cell',
 ]);
 
 const DEFAULT_NET_COLORS = ['#4fa3ff', '#ff9f43', '#4dd4ac', '#c986ff', '#ff6b8b', '#f5d442'];
@@ -501,6 +501,19 @@ export function tileColNumber(raw) {
 }
 
 /**
+ * A floor tile written as one value: grid=R154 is tile_row=R tile_col=154.
+ * The letters at the front are the row of tiles and the number after them
+ * the tile along it; a - or _ between the two is read too, as exports often
+ * write one. Returns the two parts as tile_row= and tile_col= would hold
+ * them, for tileRowNumber and tileColNumber to read, or null when the value
+ * is not letters and then a number.
+ */
+export function tileGrid(raw) {
+  const m = /^\s*([A-Za-z]+)[-_]?(\d+)\s*$/.exec(String(raw ?? ''));
+  return m ? { row: m[1], col: m[2] } : null;
+}
+
+/**
  * Reads layout= and tile_start= on a room line, and makes the room a tile
  * room where it asks to be one. layout=tiles is for a room: anywhere else,
  * or any other value, is reported and changes nothing.
@@ -548,8 +561,9 @@ function readTileRoom(el, attrs, what, model, line) {
  * values is reported, since they place racks and nothing else.
  */
 function placeOnTile(el, attrs, what, model, line) {
-  const hasRow = attrs.tile_row !== undefined;
-  const hasCol = attrs.tile_col !== undefined;
+  let hasRow = attrs.tile_row !== undefined;
+  let hasCol = attrs.tile_col !== undefined;
+  const hasGrid = attrs.grid !== undefined;
   let room = null;
   for (let p = el; p; p = p.parent) if (p.kind === 'room') { room = p; break; }
   if (!room || !room.tiles) return;
@@ -559,26 +573,64 @@ function placeOnTile(el, attrs, what, model, line) {
       warnOnce(model, `tnot\u0000${line}`, `line ${line}: ${what}: tile_row= and tile_col= stand a rack at its tile, `
         + `and this is a ${el.kind} -- ignored; they go on each rack's own line`);
     }
+    if (hasGrid) {
+      warnOnce(model, `gnot\u0000${line}`, `line ${line}: ${what}: grid= stands a rack at its tile, `
+        + `and this is a ${el.kind} -- ignored; it goes on each rack's own line`);
+    }
     return;
   }
   const beside = '-- drawn beside the grid';
+  // grid= is the two values in one: its letters are tile_row= and its number
+  // tile_col=. Either of those written out as well wins over its part of
+  // grid=, and a disagreement between them is reported.
+  let rowRaw = attrs.tile_row;
+  let colRaw = attrs.tile_col;
+  let rowSaid = `tile_row=${attrs.tile_row}`;
+  let colSaid = `tile_col=${attrs.tile_col}`;
+  if (hasGrid) {
+    const g = tileGrid(attrs.grid);
+    if (!g) {
+      warnOnce(model, `grid\u0000${line}\u0000${attrs.grid}`, `line ${line}: rack ${what}: grid=${attrs.grid} is not `
+        + 'a floor tile -- write its row letters and then its tile number, such as grid=R154'
+        + (hasRow && hasCol ? `; tile_row= and tile_col= are used` : ` ${beside}`));
+      if (!hasRow || !hasCol) return;
+    } else {
+      const differs = [];
+      if (hasRow && tileRowNumber(attrs.tile_row) !== tileRowNumber(g.row)) differs.push(`tile_row=${attrs.tile_row}`);
+      if (hasCol && tileColNumber(attrs.tile_col) !== tileColNumber(g.col)) differs.push(`tile_col=${attrs.tile_col}`);
+      if (differs.length) {
+        warnOnce(model, `gdiff\u0000${line}`, `line ${line}: rack ${what}: grid=${attrs.grid} and `
+          + `${differs.join(' and ')} name different tiles -- ${differs.length === 2 ? 'tile_row= and tile_col= are' : `${differs[0].split('=')[0]}= is`} used`);
+      }
+      if (!hasRow) {
+        rowRaw = g.row;
+        rowSaid = `grid=${attrs.grid}: its row ${g.row}`;
+        hasRow = true;
+      }
+      if (!hasCol) {
+        colRaw = g.col;
+        colSaid = `grid=${attrs.grid}: its tile ${g.col}`;
+        hasCol = true;
+      }
+    }
+  }
   if (!hasRow || !hasCol) {
     const has = hasRow ? `has tile_row=${attrs.tile_row} and no tile_col=`
       : hasCol ? `has tile_col=${attrs.tile_col} and no tile_row=` : 'has no tile_row= or tile_col=';
     warnOnce(model, `tnone\u0000${line}`, `line ${line}: rack ${what} in ${where} ${has} ${beside}`);
     return;
   }
-  const row = tileRowNumber(attrs.tile_row);
-  const col = tileColNumber(attrs.tile_col);
+  const row = tileRowNumber(rowRaw);
+  const col = tileColNumber(colRaw);
   let bad = false;
   if (row === null || row === 'range') {
-    warnOnce(model, `trow\u0000${line}\u0000${attrs.tile_row}`, `line ${line}: rack ${what}: tile_row=${attrs.tile_row} `
+    warnOnce(model, `trow\u0000${line}\u0000${rowRaw}`, `line ${line}: rack ${what}: ${rowSaid} `
       + (row === null ? 'is not a row of tiles -- write one letter, or one letter repeated (A to Z, then AA to ZZ, AAA ...)'
         : `is more than ${TILE_ROW_LETTERS} letters`) + ` ${beside}`);
     bad = true;
   }
   if (col === null || col === 'range') {
-    warnOnce(model, `tcol\u0000${line}\u0000${attrs.tile_col}`, `line ${line}: rack ${what}: tile_col=${attrs.tile_col} `
+    warnOnce(model, `tcol\u0000${line}\u0000${colRaw}`, `line ${line}: rack ${what}: ${colSaid} `
       + (col === null ? 'is not a tile number -- write a whole number from 1' : `is outside 1..${TILE_COL_MAX}`)
       + ` ${beside}`);
     bad = true;
@@ -1043,7 +1095,7 @@ function materialize(syn, parent, model) {
 // options, which make the cables.
 export const DETAIL_REFUSED = new Set([
   'id', 'u', 'w', 'at', 'size', 'cols', 'dir', 'gap', 'align', 'seq', 'if', 'cables', 'model',
-  'layout', 'tile_start', 'tile_row', 'tile_col', 'cell', 'spread',
+  'layout', 'tile_start', 'tile_row', 'tile_col', 'grid', 'cell', 'spread',
 ]);
 export const CABLE_DETAIL_REFUSED = LINK_OPTS;
 

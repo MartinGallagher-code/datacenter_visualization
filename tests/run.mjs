@@ -25,7 +25,7 @@ import { compileSelector, tokenKey } from '../js/select.js';
 import { FORMS, wiredFloor, wiredLayout, wiredLines } from './wired.mjs';
 import {
   parseLayout, isColor, looksLikeLayout, LINK_OPTS, NUMBERS, portsUsed, readBreakout, readBytes, readDuration, readPorts,
-  TILE_COL_MAX, TILE_ROW_LETTERS, TILE_STARTS, tileColNumber, tileRowLetters, tileRowNumber,
+  TILE_COL_MAX, TILE_ROW_LETTERS, TILE_STARTS, tileColNumber, tileGrid, tileRowLetters, tileRowNumber,
 } from '../js/parse.js';
 import {
   parseResults, bindOverlay, overlayValue, AGGREGATIONS, extent,
@@ -1735,6 +1735,104 @@ const segsOf = (cache, net) => {
     eq([tors.length, tors.filter((el) => touches('uplink', el)).length], [21, 21], 'every ToR’s uplinks start at its side, where its rack stands');
     eq(servers.filter((el) => touches('data', el)).length, 84, 'and every server’s cable at its own');
   }
+}
+
+// ------------------------------------------------- a tile as one value (DV-020)
+// grid=R154 is tile_row=R tile_col=154: the letters at the front are the row
+// of tiles, the number after them the tile along it. Everything else about
+// floor tiles is the same.
+{
+  const tileRoom = (lines, room = 'room H layout=tiles') => {
+    const m = parseLayout(['dc D', `  ${room}`, ...lines.map((l) => `    ${l}`)].join('\n'));
+    layout(m.root);
+    return m;
+  };
+  const boxes = (m) => m.all.map((el) => el.box && [el.box.x, el.box.y, el.box.w, el.box.h]);
+  const tileOf = (m, key = 'D/H/r') => m.byKey.get(key).tile;
+
+  eq(['R154', 'r154', 'AA12', 'zz3', 'R-154', 'R_154', ' R154 '].map(tileGrid),
+     [['R', '154'], ['r', '154'], ['AA', '12'], ['zz', '3'], ['R', '154'], ['R', '154'], ['R', '154']].map(([row, col]) => ({ row, col })),
+     'grid= splits into its row letters and its tile number');
+  eq(['154', 'R', 'R15A', 'R--154', 'R 154', '', undefined].map(tileGrid), [null, null, null, null, null, null, null],
+     'and anything that is not letters then a number does not split');
+
+  // The same hall, written both ways, draws the same.
+  const twoWays = (rows) => rows.map(([id, row, col]) => [`rack ${id} u=42 tile_row=${row} tile_col=${col}`, `rack ${id} u=42 grid=${row}${col}`]);
+  const racks = twoWays([['c2', 'C', 2], ['a3', 'A', 3], ['a1', 'A', 1], ['aa7', 'AA', 7], ['zz9', 'zz', 9]]);
+  const split = tileRoom(['row A', ...racks.map(([s]) => `  ${s}`)]);
+  const grid = tileRoom(['row A', ...racks.map(([, g]) => `  ${g}`)]);
+  eq(grid.warnings, [], 'a tile room written with grid= parses clean');
+  eq(boxes(grid), boxes(split), 'and draws exactly as the same room written with tile_row= and tile_col=');
+  eq(['R-154', 'R_154', 'r154'].map((g) => tileOf(tileRoom([`rack r u=42 grid=${g}`]))), [1, 2, 3].map(() => ({ row: 18, col: 154 })),
+     'grid=R-154, grid=R_154 and grid=r154 are all tile R154');
+
+  // What it cannot read is reported once, and the rack drawn beside the grid.
+  const bad = (g) => {
+    const m = tileRoom([`rack r u=42 grid=${g}`]);
+    return [m.warnings, tileOf(m)];
+  };
+  const notTile = (g) => `line 3: rack "r": grid=${g} is not a floor tile -- write its row letters and then its tile number, such as grid=R154 -- drawn beside the grid`;
+  for (const g of ['154', 'R', 'R15A']) eq(bad(g), [[notTile(g)], undefined], `grid=${g} is reported, and the rack has no tile`);
+  eq(bad('AB12'), [['line 3: rack "r": grid=AB12: its row AB is not a row of tiles -- write one letter, or one letter repeated (A to Z, then AA to ZZ, AAA ...) -- drawn beside the grid'], undefined],
+     'grid=AB12: AB is not a row of tiles');
+  eq(bad('R0'), [['line 3: rack "r": grid=R0: its tile 0 is outside 1..10000 -- drawn beside the grid'], undefined], 'grid=R0 is out of range');
+  eq(bad(`R${TILE_COL_MAX + 1}`)[1], undefined, 'and so is a tile past the highest');
+  eq(bad(`${'A'.repeat(TILE_ROW_LETTERS + 1)}1`)[0], [`line 3: rack "r": grid=${'A'.repeat(TILE_ROW_LETTERS + 1)}1: its row ${'A'.repeat(TILE_ROW_LETTERS + 1)} is more than ${TILE_ROW_LETTERS} letters -- drawn beside the grid`],
+     'and a row of more letters than a row may have');
+  eq(tileRoom(['rack r u=42 grid=R154', 'rack r2 u=42 grid=R15A']).byKey.get('D/H').tileView.items.map((el) => el.id), ['r', 'r2'],
+     'a rack it cannot place is drawn beside the grid, after the ones on tiles');
+
+  // Both spellings on one line: silent when they agree; when they disagree,
+  // reported, and the two written out are used.
+  eq(tileRoom(['rack r u=42 grid=R154 tile_row=R tile_col=154']).warnings, [], 'grid= agreeing with tile_row= and tile_col= says nothing');
+  eq(tileRoom(['rack r u=42 grid=r154 tile_row=R tile_col=0154']).warnings, [], 'agreeing in another case or with a leading zero too');
+  const differs = tileRoom(['rack r u=42 grid=R154 tile_col=155']);
+  eq([differs.warnings, tileOf(differs)], [['line 3: rack "r": grid=R154 and tile_col=155 name different tiles -- tile_col= is used'], { row: 18, col: 155 }],
+     'grid=R154 with tile_col=155: reported, and the rack stands at R155');
+  const both = tileRoom(['rack r u=42 grid=R154 tile_row=T tile_col=150']);
+  eq([both.warnings, tileOf(both)], [['line 3: rack "r": grid=R154 and tile_row=T and tile_col=150 name different tiles -- tile_row= and tile_col= are used'], { row: 20, col: 150 }],
+     'and both disagreeing: tile_row= and tile_col= are used');
+  const half = tileRoom(['rack r u=42 grid=R154 tile_row=T']);
+  eq([half.warnings.length, tileOf(half)], [1, { row: 20, col: 154 }], 'tile_row= with grid=: the row from tile_row=, the tile from grid=');
+  const badGrid = tileRoom(['rack r u=42 grid=R15A tile_row=R tile_col=7']);
+  eq([badGrid.warnings, tileOf(badGrid)], [['line 3: rack "r": grid=R15A is not a floor tile -- write its row letters and then its tile number, such as grid=R154; tile_row= and tile_col= are used'], { row: 18, col: 7 }],
+     'an unreadable grid= beside tile_row= and tile_col=: reported, and they are used');
+
+  // One rack per tile, across the two spellings.
+  const twice = tileRoom(['rack r u=42 tile_row=R tile_col=154', 'rack s u=42 grid=R154']);
+  eq(twice.warnings, ['line 4: rack "s" is on tile R154 in room "H" (layout=tiles), and rack "r" (line 3) already is -- one rack per tile, so "s" is drawn beside the grid'],
+     'a rack by grid= on a tile already taken is reported');
+
+  // Racks only, and only in a tile room.
+  eq(tileRoom(['row R grid=R1', '  rack r u=42 grid=R1']).warnings,
+     ['line 3: "R": grid= stands a rack at its tile, and this is a row -- ignored; it goes on each rack\'s own line'], 'grid= on a row is reported');
+  const outside = parseLayout(['dc D', '  room H', '    rack r u=42 grid=R154', '    rack s u=42'].join('\n'));
+  const plain = parseLayout(['dc D', '  room H', '    rack r u=42', '    rack s u=42'].join('\n'));
+  layout(outside.root);
+  layout(plain.root);
+  eq([outside.warnings, outside.byKey.get('D/H/r').tile, boxes(outside)], [[], undefined, boxes(plain)],
+     'outside a tile room, grid= places nothing and says nothing');
+  eq(outside.byKey.get('D/H/r').attrs.grid, 'R154', 'and is kept as a note for the inspector');
+
+  // It is the rack's own: not inherited, not from a details line, kept on
+  // its line by dccompact.
+  const inherit = parseLayout(['dc D', '  room H layout=tiles', '    row R grid=R1', '      rack r u=42'].join('\n'));
+  eq(inherit.byKey.get('D/H/R/r').attrsEff.grid, undefined, 'grid= is not inherited');
+  const detail = tileRoom(['rack r u=42 grid=R1', 'rack s u=42 grid=R2', '#~detail D/H/s grid=R9 serial=SN2']);
+  eq(detail.warnings, ['line 5: #~detail D/H/s: grid= shapes the floor plan, so it belongs on the element’s own line, not in the details -- ignored'],
+     'a details line setting grid= is reported');
+  eq([tileOf(detail, 'D/H/s'), detail.byKey.get('D/H/s').attrs.serial], [{ row: 18, col: 2 }, 'SN2'], 'and the rack stands where its own line says');
+  const hallText = ['dc D', '  room H layout=tiles', '    row A',
+    ...[1, 2, 3, 4].map((n) => `      rack a${n} u=42 serial=SN${n} grid=A${n * 2}`)].join('\n');
+  const short = compactLayout(hallText).text;
+  eq(sameDrawing(short, hallText), null, 'dccompact on a hall written with grid= draws the same');
+  ok(short.split('\n').filter((l) => /^\s*#~detail/.test(l)).every((l) => !/\bgrid=/.test(l)), 'and moves no grid= into the details part');
+  ok(STANDARD_KEYS.has('grid'), 'grid is a key dccompact keeps on the line');
+
+  // The editor offers it on a rack line, and the Syntax panel shows it.
+  const offer = (text) => (suggestionsFor(text, text.length) || { options: [] }).options.map((o) => o.text);
+  ok(offer('dc D\n  room H layout=tiles\n    rack r ').includes('grid='), 'the editor offers grid= on a rack line');
+  ok(referenceSnippets().some((s) => /\bgrid=R154\b/.test(s)), 'and the Syntax panel shows it');
 }
 
 // ------------------------------------------------------- named cells (DV-017)

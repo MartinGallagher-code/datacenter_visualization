@@ -59,6 +59,7 @@ const ELEMENT_KEYS = [
   ['tile_start=', 'where tile A1 is in a layout=tiles room: top-left (the default), top-right, bottom-left or bottom-right'],
   ['tile_row=', 'the row of floor tiles a rack stands on, in letters: A to Z, then AA, BB … ZZ, then AAA'],
   ['tile_col=', 'the tile a rack stands on along its row, a whole number: tile_col=154'],
+  ['grid=', 'the floor tile a rack stands on, as one value: grid=R154 is tile_row=R tile_col=154'],
 ];
 
 const NET_KEYS = [
@@ -432,6 +433,7 @@ const REFERENCE = [
   ['Floor tiles', 'A room with layout=tiles stands each rack at its floor tile; empty tiles and empty rows of tiles are gaps. None of these inherit.', [
     ['room HC42 layout=tiles', 'racks by floor tile: the room is as big as its outermost racks'],
     ['rack AI_HC_42_R154_73 u=48 tile_row=R tile_col=154', 'on tile R154: row R down the side, tile 154 along the top'],
+    ['rack AI_HC_42_R154_73 u=48 grid=R154', 'the same tile as one value: its row letters, then its tile number'],
     ['room HC42 layout=tiles tile_start=bottom-right', 'tile A1 in the bottom right corner (top-left unless it says)'],
     ['tile_start=top-right', 'or top-left, bottom-left, bottom-right', true],
     ['tile_row=AA', 'after Z: AA, BB … ZZ, then AAA', true],
