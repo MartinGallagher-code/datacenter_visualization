@@ -3740,6 +3740,109 @@ await test('a hall written with grid= stands its racks at their tiles', async ()
   eq((/^(\S+)/.exec((await selectedAt(rackSpot('AI_HC_42_P150_56'))).trim()) || [])[1], 'AI_HC_42_P150_56', 'and the rack on P150 at its tile');
 });
 
+// The plan view (DV-021): the Plan view button, P and ?view=plan draw a
+// layout=tiles room from above, each rack the square of its tile. Where the
+// page puts each rack is worked out with the viewer's own modules, then
+// clicked; a double-click on a rack goes back to the front, fitted to it.
+const planGeometry = async (asPlan) => {
+  const { parseLayout: parse } = await import(join(root, 'js/parse.js'));
+  const { layout } = await import(join(root, 'js/layout.js'));
+  const model = parse(readFileSync(join(root, 'examples/tiles.dc'), 'utf8'));
+  layout(model.root, undefined, { plan: asPlan });
+  const view = await page.evaluate(() => {
+    const c = document.querySelector('#view');
+    const r = c.getBoundingClientRect();
+    return { left: r.left, top: r.top, w: c.clientWidth, h: c.clientHeight };
+  });
+  const fitOn = (b) => {
+    const scale = Math.min((view.w - 48) / b.w, (view.h - 48) / b.h);
+    const camX = b.x + b.w / 2 - view.w / 2 / scale;
+    const camY = b.y + b.h / 2 - view.h / 2 / scale;
+    return (x, y) => ({ x: view.left + (x - camX) * scale, y: view.top + (y - camY) * scale });
+  };
+  const boxOf = (id) => model.all.find((el) => el.id === id).box;
+  return { model, view, fitOn, boxOf, toScreen: fitOn(model.root.box) };
+};
+const planButton = () => page.evaluate(() => {
+  const b = document.querySelector('#btn-plan');
+  return { text: b.textContent, disabled: b.disabled, pressed: b.getAttribute('aria-pressed') };
+});
+const inspected = async (p) => {
+  await page.mouse.click(p.x, p.y);
+  await page.waitForTimeout(250);
+  const text = await page.evaluate(() => document.querySelector('#inspector').innerText);
+  return (/^(\S+)/.exec(text.trim()) || [])[1];
+};
+const drawnCount = () => page.evaluate(() => Number((/(\d+) drawn/.exec(document.querySelector('#statusinfo').textContent) || [])[1]));
+
+await test('a tile room from above: the plan view', async () => {
+  eq(await planButton(), { text: 'Plan view', disabled: false, pressed: 'false' }, 'a layout with a tile room offers the plan view');
+  await key('0');
+  await page.waitForTimeout(300);
+  const frontDrawn = await drawnCount();
+  await page.locator('#btn-plan').click();
+  await page.waitForTimeout(300);
+  eq(await planButton(), { text: 'Front view', disabled: false, pressed: 'true' }, 'pressed, it offers the front view back');
+  await key('0');
+  await page.waitForTimeout(300);
+  const g = await planGeometry(true);
+  const spot = (id) => { const b = g.boxOf(id); return g.toScreen(b.x + b.w / 2, b.y + b.h / 2); };
+  eq(await inspected(spot('AI_HC_42_R154_73')), 'AI_HC_42_R154_73', 'the rack on R154 is picked on its square');
+  eq(await inspected(spot('AI_HC_42_T150_75')), 'AI_HC_42_T150_75', 'and the rack on T150 on its');
+  const r154 = g.boxOf('AI_HC_42_R154_73');
+  const pitch = g.boxOf('AI_HC_42_P151_57').x - g.boxOf('AI_HC_42_P150_56').x;
+  eq(pitch, g.boxOf('AI_HC_42_Q150_62').y - g.boxOf('AI_HC_42_P150_56').y, 'the tiles are square: as far across as down');
+  eq(await inspected(g.toScreen(r154.x + pitch + r154.w / 2, r154.y + r154.h / 2)), 'R', 'the empty tile R155 holds no rack: the row is what is there');
+  const planDrawn = await drawnCount();
+  ok(planDrawn < frontDrawn / 2, `the devices in the racks are not drawn from above  (${planDrawn} drawn, from the front ${frontDrawn})`);
+
+  // P switches back, keeping the selected rack where it is on the screen.
+  const before = spot('AI_HC_42_R154_73');
+  await inspected(before);
+  await key('p');
+  await page.waitForTimeout(300);
+  eq((await planButton()).text, 'Plan view', 'P goes back to the front view');
+  ok((await inspected(before) || '').startsWith('AI_HC_42_R154_73'), 'and rack R154, selected, is still under the pointer');
+  await key('p');
+  await page.waitForTimeout(300);
+  eq((await planButton()).text, 'Front view', 'and P turns it from above again');
+  ok((await inspected(before) || '') === 'AI_HC_42_R154_73', 'with R154 still where it was on the screen');
+
+  // A double-click on a rack from above shows it from the front, fitted.
+  await key('0');
+  await page.waitForTimeout(300);
+  const t = spot('AI_HC_42_T150_75');
+  await page.mouse.dblclick(t.x, t.y);
+  await page.waitForTimeout(400);
+  eq((await planButton()).text, 'Plan view', 'a double-click on a rack goes to the front view');
+  const front = await planGeometry(false);
+  const tb = front.boxOf('AI_HC_42_T150_75');
+  const onRack = front.fitOn(tb);
+  const inRack = await inspected(onRack(tb.x + tb.w / 2, tb.y + 3));
+  eq(inRack, 'AI_HC_42_T150_75', 'fitted to that rack: its band fills the top of the canvas');
+  const tor = front.model.all.find((el) => el.id === 'tor' && el.parent.id === 'AI_HC_42_T150_75').box;
+  eq(await inspected(onRack(tor.x + tor.w / 2, tor.y + tor.h / 2)), 'tor', 'with its ToR drawn in its slot');
+}, { url: '?layout=examples/tiles.dc' });
+
+await test('?view=plan opens from above; no tile room, no plan view', async () => {
+  eq(await planButton(), { text: 'Front view', disabled: false, pressed: 'true' }, '?view=plan opens the plan view');
+  await key('0');
+  await page.waitForTimeout(300);
+  const g = await planGeometry(true);
+  const b = g.boxOf('AI_HC_42_Q157_68');
+  eq(await inspected(g.toScreen(b.x + b.w / 2, b.y + b.h / 2)), 'AI_HC_42_Q157_68', 'with the racks on their squares');
+  await page.goto(`${base}?layout=examples/small.dc`, { waitUntil: 'networkidle' });
+  eq(await planButton(), { text: 'Plan view', disabled: true, pressed: 'false' }, 'a layout with no tile room has the button off');
+  ok(/has none/.test(await page.evaluate(() => document.querySelector('#btn-plan').title)), 'saying why');
+  await key('p');
+  await page.waitForTimeout(200);
+  eq((await planButton()).text, 'Plan view', 'and P does nothing there');
+  await page.goto(`${base}?layout=examples/tiles.dc&view=sideways`, { waitUntil: 'networkidle' });
+  const report = await page.evaluate(() => document.querySelector('#notices').innerText);
+  ok(/\?view=sideways: not a view/.test(report), `a ?view= that is not a view is reported  (${report.slice(0, 120).replace(/\n/g, ' | ')})`);
+  eq((await planButton()).text, 'Plan view', 'and the front view is drawn');
+}, { url: '?layout=examples/tiles.dc&view=plan' });
+
 // ------------------------------------------------------------------ done
 
 await finish();

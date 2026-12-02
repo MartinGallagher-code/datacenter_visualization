@@ -19,7 +19,7 @@ hostnames on request.
 
 No build step, no dependencies, no server-side anything. Static files only.
 
-Current version **1.67.0** — see [CHANGELOG.md](CHANGELOG.md). One number
+Current version **1.68.0** — see [CHANGELOG.md](CHANGELOG.md). One number
 covers the viewer, the file formats and the tools; the formats are the
 compatibility promise, so a file that loads today loads on every later 1.x
 ([how a release is cut](docs/releasing.md)).
@@ -57,7 +57,9 @@ http://localhost:8000/?layout=examples/small.dc&results=examples/small-results.t
 ```
 
 Try the scale test: `?layout=examples/mega.dc` is a ~256,000-element
-campus with ~560,000 cables, described in 45 lines.
+campus with ~560,000 cables, described in 45 lines. A hall laid out by its
+floor tiles opens seen from above with `&view=plan`:
+`?layout=examples/tiles.dc&view=plan` (see [the plan view](#from-above-the-plan-view)).
 
 Or write a layout from nothing: **Edit layout** opens an editor under the
 canvas that re-parses on every keystroke, so the floor plan, a per-kind tally
@@ -83,7 +85,7 @@ them and changing it changes all of them. A layout built from data is ordinary
 text in the editor and works the same way. A closed editor stays closed: a
 click does not open it. The editor takes the cursor so the selected line
 shows, so **the next key typed replaces that line**, the viewer's own keys
-(`f`, `0`, `+`, `-`, `/`, Space) included. **Escape** gives the keys back to
+(`f`, `0`, `+`, `-`, `p`, `/`, Space) included. **Escape** gives the keys back to
 the floor plan, and **Ctrl+Z** (⌘Z) puts back a line replaced by mistake.
 
 The editor completes as you type (or on **Ctrl+Space**): kinds at the start of
@@ -487,7 +489,8 @@ well, the two written out win: where they name a different tile than
       rack AI_HC_42_R154_73 u=48 grid=R154
 ```
 
-- **The view is from the front, as everywhere else:** one row of tiles is a
+- **The view is from the front, as everywhere else** (until you turn to
+  [the plan view](#from-above-the-plan-view)): one row of tiles is a
   line of rack faces, and the next row of tiles the next line down the page.
   An empty tile is a gap one rack wide, and an empty row of tiles a gap as
   tall as a line of racks, so the drawing is true to the floor.
@@ -536,6 +539,40 @@ well, the two written out win: where they name a different tile than
 - **A file without `layout=tiles` draws exactly as before**, tile values or
   not — they are notes in the inspector until the room asks for them — and
   an older viewer ignores the keys and draws the racks in file order.
+
+#### From above: the plan view
+
+Drawn from the front, a line of tiles is a line of rack faces, each as tall
+as its 42 U, so a hall comes out several times deeper on the page than it is
+on the floor. **Plan view**, in the top bar (or the **P** key, or
+`?view=plan` in the address), draws every `layout=tiles` room from above
+instead, as a floor plan:
+
+- **The tiles are square and touch**, and each rack is the square of the
+  tile it stands on, so the hall is as deep on the page as it is wide on the
+  floor. Empty tiles are gaps a tile big, an empty row of tiles is an aisle a
+  tile deep, the floor's tiles are outlined under the racks, and the row
+  letters and tile numbers run from the `tile_start=` corner as before.
+- **A rack is one block**, as a closed rack is: its name, and the readings
+  of everything in it painted across it. Cables, flows, findings and
+  taken-out marks land on its square; selecting a server in the Structure
+  tree outlines its rack.
+- **Rows keep their frames** around their racks, the band with a row's name
+  just above its racks: in the aisle, where there is one, and under the
+  racks of the line above where there is none (pick the row, or read the
+  letters down the side). A closed row covers its racks' tiles, and what has
+  no tile is drawn beside the grid, its racks as squares too.
+- **The elevations are a switch away.** The same button, which reads
+  **Front view** while the plan is shown, or **P** again, goes back to the
+  front view and keeps the same place on the screen: the selection, if it is
+  in view, otherwise whatever was under the middle of the canvas. A
+  **double-click on a rack** in the plan goes to the front view fitted to
+  that rack, its devices in their slots; a double-click on anything else
+  opens or closes it, as ever.
+- Only tile rooms change: any other room, in the same file or not, is drawn
+  from the front either way, and a layout with no `layout=tiles` room has
+  the button turned off. A `?view=` that is neither `plan` nor `front` is
+  reported, and the front view is drawn.
 
 ### Networks
 
@@ -3400,6 +3437,9 @@ quietly left stale.
   thousands of elements smooth). `f` fits selection, `0` fits all. Labels grow
   with the zoom — each is sized from its element's on-screen height — so
   zooming in to read something makes it bigger, up to a ceiling.
+- **Plan view** (`p`) — draws the `layout=tiles` rooms from above, each rack
+  the square of its floor tile, and back again: see
+  [the plan view](#from-above-the-plan-view).
 - **Reloading cannot empty it by accident.** A reload loses everything
   loaded, built, edited or set, so once you have done anything since the
   page opened, Ctrl+R (⌘R, F5) does nothing and a note says so, and the

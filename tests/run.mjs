@@ -33,7 +33,7 @@ import {
   valueWithUnit, NO_VALUE, recomputeDomain, readNumber, clearOverlayCache,
   readingText, offScale, tailIsOdd, NORMAL_BEYOND_2SD, receivedFlow,
 } from '../js/results.js';
-import { layout, padOf, RACK_W, U_PX } from '../js/layout.js';
+import { drawnAs, layout, padOf, RACK_W, U_PX } from '../js/layout.js';
 import { routesBetween } from '../js/paths.js';
 import {
   Renderer, capacityWidth, changeColor, labelFigure, LOAD_COLORS, linkSummary, loadColor, sharesLineage, spliceSummary,
@@ -1263,11 +1263,7 @@ layout(small.root, () => true);
 // path the canvas uses, with a canvas that is never drawn on.
 const viewOf = (model) => ({
   model, version: 1, isolateLinks: false, selected: null,
-  drawnEndpoint(node) {
-    let top = node;
-    for (let p = node.parent; p; p = p.parent) if (p.collapsed) top = p;
-    return top;
-  },
+  drawnEndpoint: (node) => drawnAs(node),
 });
 const routeOf = (model, only = null) => {
   const r = new Renderer({ getContext: () => null }, viewOf(model));
@@ -1833,6 +1829,173 @@ const segsOf = (cache, net) => {
   const offer = (text) => (suggestionsFor(text, text.length) || { options: [] }).options.map((o) => o.text);
   ok(offer('dc D\n  room H layout=tiles\n    rack r ').includes('grid='), 'the editor offers grid= on a rack line');
   ok(referenceSnippets().some((s) => /\bgrid=R154\b/.test(s)), 'and the Syntax panel shows it');
+}
+
+// ------------------------------------------------------- the plan view (DV-021)
+// layout(root, isVisible, { plan: true }) draws every layout=tiles room from
+// above: the tiles square, each rack the square of its tile with nothing laid
+// out in it, rows still boxed around their racks. Everything else, and the
+// whole of the front view, is laid out as it always was.
+{
+  const tileRoom = (lines, room = 'room H layout=tiles') => parseLayout(['dc D', `  ${room}`, ...lines.map((l) => `    ${l}`)].join('\n'));
+  const boxOf = (m, key) => ({ ...m.byKey.get(key).box });
+  const allBoxes = (m) => JSON.stringify(m.all.map((el) => [el.key, el.box]));
+  const plan = (m) => layout(m.root, undefined, { plan: true });
+
+  const m = tileRoom([
+    'rack c2 u=42 tile_row=C tile_col=2',
+    'rack a3 u=42 tile_row=A tile_col=3',
+    'rack a1 u=42 tile_row=A tile_col=1',
+    '  node tor at=42 role=tor',
+  ]);
+  layout(m.root);
+  const front = allBoxes(m);
+  const frontRoom = boxOf(m, 'D/H');
+  const tor = m.byKey.get('D/H/a1/tor');
+  eq(drawnAs(tor).key, 'D/H/a1/tor', 'from the front, a device in a rack is drawn as itself');
+
+  plan(m);
+  const hall = m.byKey.get('D/H');
+  const { grid } = hall.tileView;
+  const [a1, a3, c2] = ['D/H/a1', 'D/H/a3', 'D/H/c2'].map((k) => boxOf(m, k));
+  eq([grid.plan, grid.colPitch, grid.rowPitch], [true, RACK_W + 2, RACK_W + 2], 'from above the tiles are square');
+  eq([a1, a3, c2].map((b) => [b.w, b.h]), [[RACK_W, RACK_W], [RACK_W, RACK_W], [RACK_W, RACK_W]], 'and each rack is the square of its tile');
+  eq(['D/H/a1', 'D/H/a3', 'D/H/c2'].map((k) => [m.byKey.get(k).footprint, m.byKey.get(k).shown.length]), [[true, 0], [true, 0], [true, 0]],
+     'with nothing laid out in it: a rack from above is one block');
+  eq([a3.x - a1.x, a3.y - a1.y, c2.x - a1.x, c2.y - a1.y], [2 * grid.colPitch, 0, grid.colPitch, 2 * grid.rowPitch],
+     'every rack on its tile: A2 is a gap, and row B an empty line one tile deep');
+  eq(drawnAs(tor).key, 'D/H/a1', 'a device in a rack seen from above is drawn as its rack');
+  const planRoom = boxOf(m, 'D/H');
+  ok(planRoom.h * 3 < frontRoom.h && Math.abs(planRoom.w - frontRoom.w) < frontRoom.w / 5,
+     `the room is about as wide as from the front and a fraction as tall  (${planRoom.w} x ${planRoom.h}, from the front ${frontRoom.w} x ${frontRoom.h})`);
+  ok(a1.x > planRoom.x && a1.y > planRoom.y && c2.y + c2.h < planRoom.y + planRoom.h && a3.x + a3.w < planRoom.x + planRoom.w,
+     'every rack is inside its room');
+
+  layout(m.root);
+  eq(allBoxes(m), front, 'turned back to the front, every element is where it was before');
+  eq(m.all.filter((el) => el.footprint).length, 0, 'and no rack is drawn as a block any more');
+
+  // tile_start= turns the plan the way it turns the front view.
+  const corner = (start, asPlan) => {
+    const c = tileRoom(['rack a1 u=42 tile_row=A tile_col=1', 'rack b2 u=42 tile_row=B tile_col=2'], `room H layout=tiles tile_start=${start}`);
+    if (asPlan) plan(c); else layout(c.root);
+    const p = boxOf(c, 'D/H/a1');
+    const q = boxOf(c, 'D/H/b2');
+    return { right: p.x > q.x, below: p.y > q.y };
+  };
+  eq(TILE_STARTS.map((st) => corner(st, true)), TILE_STARTS.map((st) => corner(st, false)), 'every tile_start= corner is the same corner from above');
+
+  // Rows keep their frames around their racks; a closed row still covers
+  // its racks' tiles and moves nothing else.
+  const rows = tileRoom([
+    'row P', '  rack p1 u=42 tile_row=P tile_col=1', '  rack p3 u=42 tile_row=P tile_col=3',
+    'row Q', '  rack q2 u=42 tile_row=R tile_col=2',
+  ]);
+  plan(rows);
+  const rb = (k) => boxOf(rows, `D/H/${k}`);
+  const [p1, p3] = [rb('P/p1'), rb('P/p3')];
+  const frame = { x: p1.x - 9, y: p1.y - 15 - 9, w: p3.x + RACK_W + 9 - (p1.x - 9), h: 15 + 9 + RACK_W + 9 };
+  eq(rb('P'), frame, 'a row is boxed around its racks, its band above them');
+  ok(rb('Q').y + 15 <= rb('Q/q2').y && rb('Q').y >= p1.y + RACK_W, 'and a row two lines down has its band in the aisle between');
+  const q2 = rb('Q/q2');
+  rows.byKey.get('D/H/P').collapsed = true;
+  plan(rows);
+  eq([rb('P'), rb('Q/q2')], [frame, q2], 'closed, a row covers the tiles its racks stand on, and nothing else moves');
+  rows.byKey.get('D/H/P').collapsed = false;
+
+  // The grid's numbers stand above the first line's band, not on it.
+  {
+    const draw = new Renderer({ getContext: () => null }, { ...viewOf(rows), activeOverlays: [], dimUnmatched: false });
+    const rects = [];
+    const printed = [];
+    const sink = new Proxy({}, {
+      get: (t, k) => (k in t ? t[k] : k === 'measureText' ? () => ({ width: 1 }) : () => {}),
+      set: (t, k, v) => { t[k] = v; return true; },
+    });
+    sink.rect = (...r) => rects.push(r);
+    sink.fillText = (text, x, y) => printed.push([text, y]);
+    draw.ctx = sink;
+    draw.camera.scale = 2;
+    draw.view = { x0: -1e6, y0: -1e6, x1: 1e6, y1: 1e6 };
+    draw.stats = { drawn: 0 };
+    plan(rows);
+    const room = rows.byKey.get('D/H');
+    draw.drawTiles(room, room.tileView);
+    const numbers = printed.filter(([text]) => /^\d+$/.test(text));
+    eq(numbers.map(([text]) => text), ['1', '2', '3'], 'the tile numbers run along the top');
+    ok(numbers.every(([, y]) => y < rb('P').y), 'above the band of the first line’s row');
+    eq(rects.length, room.tileView.grid.rows * room.tileView.grid.cols, 'and every tile of the floor is outlined, empty or not');
+    rects.length = 0;
+    layout(rows.root);
+    draw.drawTiles(room, room.tileView);
+    eq(rects.length, 0, 'from the front the floor is not drawn');
+
+    // A rack from above is drawn as one block: what is in it is not drawn.
+    const calls = [];
+    const own = draw.drawElement.bind(draw);
+    draw.drawElement = (el, frameOnly) => { calls.push(el.id); return own(el, frameOnly); };
+    layout(m.root);
+    draw.state = { ...viewOf(m), activeOverlays: [], dimUnmatched: false };
+    draw.drawElement(m.root);
+    ok(calls.includes('tor'), 'from the front the ToR in rack a1 is drawn');
+    calls.length = 0;
+    const painted = [];
+    const ownPaint = draw.paintSlices.bind(draw);
+    draw.paintSlices = (el, ...rest) => { painted.push([el.id, rest[rest.length - 1]]); return ownPaint(el, ...rest); };
+    plan(m);
+    draw.drawElement(m.root);
+    ok(calls.includes('a1') && !calls.includes('tor'), 'from above only its rack is');
+    ok(['a1', 'a3', 'c2'].every((id) => painted.some(([p, leaf]) => p === id && leaf === true)),
+       'each rack painted whole with its readings, as a closed rack is');
+  }
+
+  // What has no tile is still drawn beside the grid, its racks as squares.
+  {
+    const none = tileRoom(['row A', '  rack [1..2] u=42', 'rack r u=42 tile_row=A tile_col=1', 'rack loose u=42']);
+    plan(none);
+    const nb = (k) => boxOf(none, `D/H/${k}`);
+    ok(nb('A').x > nb('r').x + RACK_W && nb('loose').x > nb('r').x + RACK_W, 'beside the grid');
+    eq([nb('A/1'), nb('A/2'), nb('loose')].map((b) => [b.w, b.h]), [[RACK_W, RACK_W], [RACK_W, RACK_W], [RACK_W, RACK_W]],
+       'and a rack there is a square too, in a row or not');
+    eq(nb('A/1').y, nb('A/2').y, 'a row of them still one line');
+  }
+
+  // A layout with no tile room lays out the same either way, and so does a
+  // room beside a tile room.
+  {
+    const small = parseLayout(readFileSync(join(root, 'examples/small.dc'), 'utf8'));
+    layout(small.root);
+    const before = allBoxes(small);
+    plan(small);
+    eq(allBoxes(small), before, 'examples/small.dc, which has no tile room, is the same from above');
+    const two = parseLayout(['dc D', '  room T layout=tiles', '    rack t u=42 tile_row=A tile_col=1', '  room F', '    row A', '      rack f u=42', '        node n'].join('\n'));
+    layout(two.root);
+    const f = boxOf(two, 'D/F/A/f');
+    plan(two);
+    eq([boxOf(two, 'D/F/A/f').w, boxOf(two, 'D/F/A/f').h], [f.w, f.h], 'a rack in a room without layout=tiles keeps its front');
+    eq(drawnAs(two.byKey.get('D/F/A/f/n')).key, 'D/F/A/f/n', 'and what is in it is drawn');
+  }
+
+  // The example hall from above: every rack a square on its tile, and every
+  // ToR's uplinks leave from its rack's square.
+  {
+    const ex = parseLayout(readFileSync(join(root, 'examples/tiles.dc'), 'utf8'));
+    plan(ex);
+    const racks = ex.all.filter((el) => el.kind === 'rack');
+    eq(racks.filter((r) => r.footprint && r.box.w === RACK_W && r.box.h === RACK_W).length, racks.length, 'examples/tiles.dc: every rack a square');
+    const ab = (name) => ex.all.find((el) => el.id === name).box;
+    const g = ex.byKey.get('B42/HC42').tileView.grid;
+    eq([ab('AI_HC_42_R154_73').x - ab('AI_HC_42_P150_56').x, ab('AI_HC_42_R154_73').y - ab('AI_HC_42_P150_56').y],
+       [4 * g.colPitch, 2 * g.rowPitch], 'R154 four tiles across from P150 and two rows down, as from the front');
+    const cache = routeOf(ex);
+    const touches = (net, el) => {
+      const b = el.box;
+      return segsOf(cache, net).some((sg) => [[sg.x0, sg.y0], [sg.x1, sg.y1]].some(([x, y]) =>
+        (Math.abs(x - b.x) < 1e-6 || Math.abs(x - (b.x + b.w)) < 1e-6) && y >= b.y && y <= b.y + b.h));
+    };
+    const torRacks = ex.all.filter((el) => el.attrs.role === 'tor').map((el) => el.parent);
+    eq([torRacks.length, torRacks.filter((r) => touches('uplink', r)).length], [21, 21], 'every rack’s uplinks leave from its square');
+  }
 }
 
 // ------------------------------------------------------- named cells (DV-017)

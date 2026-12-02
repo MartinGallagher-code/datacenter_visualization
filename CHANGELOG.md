@@ -12,6 +12,37 @@ command-line tools**. A file that loads today loads on every later 1.x. The
 JavaScript modules are internal: they are read, forked and patched freely, but
 their shapes are not a promise.
 
+## 1.68.0 — 2026-12-02
+
+A tile room drawn from above: the plan view (DV-021).
+
+- **Plan view**, a button in the top bar, the **P** key, or `?view=plan` in
+  the address: every `layout=tiles` room is drawn from above, as a floor
+  plan. The tiles are square and touch, each rack is the square of the tile
+  it stands on, and empty tiles and empty rows of tiles are gaps a tile big,
+  so a hall is as deep on the page as it is wide on the floor. The row
+  letters and tile numbers still run from the `tile_start=` corner, and the
+  floor's tiles are outlined under the racks.
+- **A rack from above is one block**, as a closed rack is: its name and the
+  readings of everything in it. Cables, flows, findings and taken-out marks
+  land on its square, and so do the selection and the picks.
+- **Rows keep their frames** around their racks, with their names in the
+  aisle above; a closed row still covers its racks' tiles, and what has no
+  tile is still drawn beside the grid, its racks as squares too.
+- **Elevations stay where they were.** The same button (it reads **Front
+  view** while the plan is shown) or P again goes back to the front view,
+  keeping the same place on the screen: the selection where it is in view,
+  otherwise what was under the middle of the canvas. A **double-click on a
+  rack** in the plan goes to the front view fitted to that rack, its devices
+  in their slots.
+- A layout with no `layout=tiles` room has the button turned off, saying
+  why, and every room without `layout=tiles` is drawn as before. No `.dc`
+  syntax changes, so every file loads as it did.
+- Fixed while there: an element selected or picked inside a closed
+  container was outlined where it last stood before the container closed,
+  over whatever is there now. It is outlined on the container, and `f`
+  fits the container; one hidden by the filter is not outlined at all.
+
 ## 1.67.0 — 2026-12-01
 
 A rack's floor tile as one value, `grid=` (DV-020).

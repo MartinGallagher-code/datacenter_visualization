@@ -4,7 +4,7 @@
 // Application wiring: state, file loading, input handling and the redraw loop.
 
 import { compileQuery, applyFilter } from './filter.js';
-import { layout } from './layout.js';
+import { centerOf, drawnAs, layout } from './layout.js';
 import { looksLikeLayout, parseLayout } from './parse.js';
 import { Renderer, countDescendants, setTheme } from './render.js';
 import {
@@ -79,6 +79,7 @@ const state = {
   zSpread: 3,
   activeOverlays: [],
   showValues: true,
+  plan: false,              // layout=tiles rooms drawn from above (DV-021)
   hideUnmatched: false,
   dimUnmatched: false,
   filterActive: false,
@@ -445,15 +446,11 @@ const state = {
     return !state.hideUnmatched || node.keep;
   },
 
-  // Where a link endpoint is actually painted: the outermost collapsed ancestor,
+  // Where a link endpoint is actually painted: the outermost collapsed ancestor
+  // -- or rack seen from above (DV-021), which is drawn as one block too --
   // or nothing at all when the element is filtered away.
   drawnEndpoint(node) {
-    let top = state.isVisible(node) ? node : null;
-    for (let p = node.parent; p; p = p.parent) {
-      if (!state.isVisible(p)) return null;
-      if (p.collapsed) top = p;
-    }
-    return top;
+    return drawnAs(node, state.isVisible);
   },
 
   // Both of these take a *test* name, which two files can share now that a
@@ -504,6 +501,70 @@ const renderer = new Renderer(canvas, state);
 
 let needsDraw = true;
 const invalidate = () => { needsDraw = true; };
+
+// ---------------------------------------------------------------- plan view
+
+// The plan view (DV-021) draws layout=tiles rooms from above. It has nothing
+// to draw in a layout without one, so its button says so instead.
+
+let tileRoomCache = { model: null, any: false };
+
+/** Whether the layout has a layout=tiles room, the only kind the plan view changes. */
+function hasTileRoom() {
+  if (tileRoomCache.model !== state.model) {
+    tileRoomCache = { model: state.model, any: state.model.all.some((el) => !!el.tiles) };
+  }
+  return tileRoomCache.any;
+}
+
+function syncPlanButton() {
+  const button = $('btn-plan');
+  if (!button) return;
+  const tiles = hasTileRoom();
+  button.disabled = !tiles;
+  button.textContent = state.plan ? 'Front view' : 'Plan view';
+  button.setAttribute('aria-pressed', String(state.plan));
+  button.title = !tiles
+    ? 'The plan view draws layout=tiles rooms from above, and this layout has none'
+    : state.plan
+      ? 'Draw the tile rooms from the front again, each rack with its devices in their slots (P)'
+      : 'Draw the layout=tiles rooms from above, as a floor plan: each rack the square of its tile (P)';
+}
+
+/**
+ * What should stay put on the screen when the view turns: the selection,
+ * where it is in view, else what is under the middle of the canvas -- a
+ * device's rack, since a device is not drawn from above. Remembered as a
+ * point on the screen and where that point falls in the element's block.
+ */
+function planAnchor() {
+  const w = canvas.clientWidth;
+  const h = canvas.clientHeight;
+  const sel = state.selected && renderer.standIn(state.selected);
+  if (sel && sel.box) {
+    const c = centerOf(sel);
+    const sx = (c.x - renderer.camera.x) * renderer.camera.scale;
+    const sy = (c.y - renderer.camera.y) * renderer.camera.scale;
+    if (sx >= 0 && sy >= 0 && sx <= w && sy <= h) return { el: state.selected, sx, sy, fx: 0.5, fy: 0.5 };
+  }
+  let hit = renderer.pick(w / 2, h / 2);
+  for (let p = hit; p; p = p.parent) if (p.kind === 'rack') { hit = p; break; }
+  if (!hit || !hit.box) return null;
+  const p = renderer.screenToWorld(w / 2, h / 2);
+  const b = hit.box;
+  return { el: hit, sx: w / 2, sy: h / 2, fx: (p.x - b.x) / b.w, fy: (p.y - b.y) / b.h };
+}
+
+/** Puts the anchor's point back where it was on the screen, at the same zoom. */
+function keepAnchor({ el, sx, sy, fx, fy }) {
+  const shown = renderer.standIn(el);
+  if (!shown || !shown.box) return;
+  const b = shown.box;
+  const clamp = (f) => Math.min(1, Math.max(0, f));
+  const scale = renderer.camera.scale;
+  renderer.camera.x = b.x + clamp(fx) * b.w - sx / scale;
+  renderer.camera.y = b.y + clamp(fy) * b.h - sy / scale;
+}
 
 // ------------------------------------------------------------------ pipeline
 
@@ -1068,9 +1129,10 @@ function refresh({ panels = true, keepCamera = true } = {}) {
     ? `${hits.toLocaleString()} / ${state.model.all.length.toLocaleString()}`
     : `${state.model.all.length.toLocaleString()} elements`;
 
-  if (state.model.root) layout(state.model.root, state.isVisible);
+  if (state.model.root) layout(state.model.root, state.isVisible, { plan: state.plan });
   state.version++;
   if (!keepCamera) renderer.fit();
+  syncPlanButton();
 
   if (panels) refreshPanels();
   invalidate();
@@ -1135,6 +1197,24 @@ const actions = {
     state.selected = node;
     renderer.fit(node);
     refreshPanels();
+    invalidate();
+  },
+
+  // The plan view (DV-021): every layout=tiles room drawn from above, or from
+  // the front again. With `focus`, that element is selected and fitted (a
+  // double-click on a rack seen from above shows it from the front). Without,
+  // the same place stays on the screen: the selection where it is in view,
+  // otherwise whatever is under the middle of the canvas, at the same zoom.
+  setPlan(on, { focus = null } = {}) {
+    on = !!on;
+    if (on && !hasTileRoom()) return;
+    if (on === state.plan && !focus) return;
+    const anchor = focus ? null : planAnchor();
+    state.plan = on;
+    if (focus) state.selected = focus;
+    refresh();
+    if (focus) renderer.fit(focus);
+    else if (anchor) keepAnchor(anchor);
     invalidate();
   },
 
@@ -2398,6 +2478,16 @@ const urlLabelOf = (url) => urlLabel(url, location.href);
 
 async function boot() {
   const params = new URLSearchParams(location.search);
+  // ?view=plan opens the layout=tiles rooms seen from above (DV-021). A value
+  // that is neither view is reported once the load has said what it has to.
+  const view = params.get('view');
+  const which = view === null ? 'front' : view.trim().toLowerCase();
+  if (which === 'plan') state.plan = true;
+  const reportView = () => {
+    if (which === 'plan' || which === 'front') return;
+    note('warn', `?view=${view}: not a view -- write ?view=plan, or ?view=front (the default); the front view is drawn`);
+    showWarnings();
+  };
   const layoutUrl = params.get('layout');
   const resultUrls = (params.get('results') || '').split(',').filter(Boolean);
   // ?results= on its own is a load now: a wide TSV brings the hosts *and* the
@@ -2406,6 +2496,7 @@ async function boot() {
   if (!layoutUrl && !resultUrls.length) {
     refresh({ keepCamera: false });
     syncEditor();
+    reportView();
     return;
   }
 
@@ -2424,6 +2515,7 @@ async function boot() {
       state.warnings.push(`could not load layout: ${err.message}`);
       showWarnings();
       refresh();
+      reportView();
       return;
     }
   }
@@ -2448,6 +2540,7 @@ async function boot() {
   // what makes a link to a folder of tables a dashboard somebody else can
   // open. It is the button, written into the URL -- never the default.
   if (params.get('build') && !layoutUrl && state.rawOverlays.size) actions.buildLayout();
+  reportView();
 }
 
 // ---------------------------------------------------------------- picking
@@ -3748,6 +3841,7 @@ $('filter').addEventListener('input', debounce(() => refresh(), 140));
 $('opt-hide').addEventListener('change', (e) => { state.hideUnmatched = e.target.checked; refresh(); });
 $('opt-values').addEventListener('change', (e) => { state.showValues = e.target.checked; invalidate(); });
 $('btn-fit').addEventListener('click', () => { renderer.fit(); invalidate(); });
+$('btn-plan').addEventListener('click', () => actions.setPlan(!state.plan));
 $('btn-load').addEventListener('click', () => pickFiles());
 $('notices-btn').addEventListener('click', () => actions.toggleNotices());
 // Restart empties the viewer as surely as a reload, so it asks first while
@@ -3835,7 +3929,7 @@ canvas.addEventListener('pointermove', (e) => {
   // A cable drawn over the floor is what the pointer is on, before whatever
   // box lies under it -- except inside a device, where it has to be right on
   // the cable.
-  const device = !!hit && (!hit.children.length || hit.collapsed);
+  const device = !!hit && (!hit.children.length || hit.collapsed || hit.footprint);
   const cable = renderer.pickCable(sx, sy, device);
   const over = cable ? null : hit;
   if (over !== renderer.hover || cableKey(cable) !== cableKey(renderer.hoverCable)) {
@@ -3864,7 +3958,11 @@ canvas.addEventListener('pointerup', (e) => {
 canvas.addEventListener('dblclick', (e) => {
   const rect = canvas.getBoundingClientRect();
   const hit = renderer.pick(e.clientX - rect.left, e.clientY - rect.top);
-  if (hit) actions.toggleCollapse(hit);
+  if (!hit) return;
+  // Seen from above, a rack has nothing to open: a double-click shows it
+  // from the front, its devices in their slots (DV-021).
+  if (hit.footprint) actions.setPlan(false, { focus: hit });
+  else actions.toggleCollapse(hit);
 });
 
 canvas.addEventListener('wheel', (e) => {
@@ -3911,6 +4009,7 @@ window.addEventListener('keydown', (e) => {
     invalidate();
   }
   else if (e.key === '/') { e.preventDefault(); $('filter').focus(); }
+  else if (e.key === 'p' || e.key === 'P') actions.setPlan(!state.plan);
   else if (e.key === ' ' && state.selected) { e.preventDefault(); actions.toggleCollapse(state.selected); }
 });
 
