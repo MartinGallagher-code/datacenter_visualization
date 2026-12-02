@@ -10,7 +10,7 @@
 // by the topology version so cable geometry is only recomputed when the shape
 // of the view actually changes.
 
-import { labelOf, RACK_W } from './layout.js';
+import { labelOf, padOf, RACK_W } from './layout.js';
 import { tileRowLetters } from './parse.js';
 import { colorFor, contrastInk, ramp } from './palette.js';
 import { formatValue, isStandardized, overlayValue, zRangeOf, zScore } from './results.js';
@@ -412,8 +412,44 @@ export class Renderer {
   drawTiles(room, tiles) {
     if (tiles.grid.plan) this.drawTileFloor(room, tiles.grid);
     this.drawTileAxes(room, tiles);
+    if (tiles.scale) this.drawScaleBar(room, tiles.scale);
     for (const level of tiles.levels) this.drawElement(level, true);
     for (const item of tiles.items) this.drawElement(item);
+  }
+
+  /**
+   * The scale bar under a tile room seen from above whose tile= gives the
+   * tile's real size (DV-022): a round length cut into segments, every other
+   * one filled, with 0 under its start, the length under its end, and the
+   * tile's size beside it. Only once it is long enough on screen to read.
+   */
+  drawScaleBar(room, bar) {
+    const scale = this.camera.scale;
+    if (bar.w * scale < 24) return;
+    const x = room.box.x + bar.x;
+    const y = room.box.y + bar.y;
+    const v = this.view;
+    if (x > v.x1 || x + bar.w < v.x0 || y > v.y1 || y + bar.h + bar.textH < v.y0) return;
+    const ctx = this.ctx;
+    const seg = bar.w / bar.segments;
+    ctx.fillStyle = THEME.inkDim;
+    for (let i = 0; i < bar.segments; i += 2) ctx.fillRect(x + i * seg, y, seg, bar.h);
+    ctx.strokeStyle = THEME.inkDim;
+    ctx.lineWidth = 1 / scale;
+    ctx.strokeRect(x, y, bar.w, bar.h);
+    const px = Math.min(TEXT_MAX, bar.textH * scale * 0.8);
+    if (px < 6) return;
+    ctx.font = `${px / scale}px ui-sans-serif, system-ui, -apple-system, Segoe UI, sans-serif`;
+    const textY = y + bar.h + bar.textH / 2;
+    ctx.textAlign = 'left';
+    ctx.fillText('0', x, textY);
+    ctx.textAlign = 'right';
+    ctx.fillText(bar.label, x + bar.w, textY);
+    // The tile's own size, to the right of the bar, in what room is left.
+    ctx.textAlign = 'left';
+    const from = x + bar.w + bar.textH / 2;
+    const text = this.fitText(bar.tile, room.box.x + room.box.w - padOf(room.kind) - from);
+    if (text) ctx.fillText(text, from, y + bar.h / 2);
   }
 
   /**

@@ -19,7 +19,7 @@ hostnames on request.
 
 No build step, no dependencies, no server-side anything. Static files only.
 
-Current version **1.68.0** — see [CHANGELOG.md](CHANGELOG.md). One number
+Current version **1.69.0** — see [CHANGELOG.md](CHANGELOG.md). One number
 covers the viewer, the file formats and the tools; the formats are the
 compatibility promise, so a file that loads today loads on every later 1.x
 ([how a release is cut](docs/releasing.md)).
@@ -517,7 +517,8 @@ well, the two written out win: where they name a different tile than
   leaves its tile empty. Cables, overlays and search work as anywhere else,
   and a cable joins a rack where it stands.
 - **One rack per tile.** A second rack on a tile already taken is reported,
-  naming both racks and the tile: the first listed keeps it.
+  naming both racks and the tile: the first listed keeps it. A rack with a
+  [`footprint=`](#how-big-tile-and-footprint) takes every tile it covers.
 - **What cannot stand on a tile is drawn beside the grid**, to its right,
   and reported: a rack with no tile values or one that cannot be read, the
   second rack on a tile, and anything else in the room that holds no rack
@@ -529,12 +530,13 @@ well, the two written out win: where they name a different tile than
   that disagrees with `tile_row=` or `tile_col=` on its line, `tile_row=`,
   `tile_col=` or `grid=` on a line that is not a rack, `tile_start=` that is not a corner or is on a room without
   `layout=tiles`, and `layout=` with any value but `tiles`, or on a line
-  that is not a `room`.
+  that is not a `room`. What [`tile=` and `footprint=`](#how-big-tile-and-footprint)
+  report is listed with them.
 - **A tile beats a [named cell](#an-element-at-a-numbered-cell-cell):** in a
   tile room, `cell=` places nothing and is not reported.
 - **A tile stays on its rack's own line.** A [`#~detail`](#the-details-part)
-  line may not set `tile_row=`, `tile_col=`, `grid=`, `layout=` or `tile_start=`: they
-  say where, as `u=` and `at=` do. `dccompact` keeps them on their lines, and
+  line may not set `tile_row=`, `tile_col=`, `grid=`, `footprint=`, `layout=`,
+  `tile_start=` or `tile=`: they say where and how big, as `u=` and `at=` do. `dccompact` keeps them on their lines, and
   says a tile is why two rack lines did not merge.
 - **A file without `layout=tiles` draws exactly as before**, tile values or
   not — they are notes in the inspector until the room asks for them — and
@@ -549,8 +551,9 @@ on the floor. **Plan view**, in the top bar (or the **P** key, or
 instead, as a floor plan:
 
 - **The tiles are square and touch**, and each rack is the square of the
-  tile it stands on, so the hall is as deep on the page as it is wide on the
-  floor. Empty tiles are gaps a tile big, an empty row of tiles is an aisle a
+  tile it stands on (or as much of the floor as its
+  [`footprint=`](#how-big-tile-and-footprint) says), so the hall is as deep
+  on the page as it is wide on the floor. Empty tiles are gaps a tile big, an empty row of tiles is an aisle a
   tile deep, the floor's tiles are outlined under the racks, and the row
   letters and tile numbers run from the `tile_start=` corner as before.
 - **A rack is one block**, as a closed rack is: its name, and the readings
@@ -573,6 +576,71 @@ instead, as a floor plan:
   from the front either way, and a layout with no `layout=tiles` room has
   the button turned off. A `?view=` that is neither `plan` nor `front` is
   reported, and the front view is drawn.
+
+#### How big: `tile=` and `footprint=`
+
+Every rack covers one tile unless it says otherwise, and the tiles have no
+size of their own: a 600 x 1200 mm rack, which really stands on two tiles,
+and an 800 mm network rack both come out as one 600 mm square. Two values
+put the real sizes in:
+
+```
+  room HC42 name="Hall HC" layout=tiles tile=600mm
+    row Q
+      rack AI_HC_42_Q157_68 u=48 grid=Q157 footprint=1x2
+      rack AI_HC_42_Q158_69 u=48 grid=Q158 footprint=800x1200mm
+```
+
+- **`tile=` on the room line is how big a floor tile is**, a number and its
+  unit: `tile=600mm`, `60cm`, `0.6m`, `24in` or `2ft`. From above, the room
+  is then drawn to scale, with a **scale bar** under it: a round length in
+  metres (in feet, for a tile written in inches or feet), about half as long
+  as the grid is wide, cut into segments, with the tile's size written
+  beside it. A room without `tile=` has no scale bar, and a real size in it
+  is counted against a 600 mm tile, the standard raised-floor tile.
+- **`footprint=` on a rack is how much floor it covers, across and then
+  deep**: across is along the tile numbers, deep along the row letters. In
+  tiles, `footprint=1x2` is one tile across and two deep. In real units,
+  `footprint=600x1200mm`, `60x120cm`, `0.6x1.2m`, `24x48in` or `2x4ft` (a
+  unit written on one side only counts for both) is rounded up to whole
+  tiles, letting off the last 5% of a tile: a 24-inch rack (609.6 mm)
+  stands on one 600 mm tile, and an 800 mm rack covers two. `x`, `×` and `*`
+  all read.
+- **The tile a rack names is the corner of its footprint**, and the
+  footprint runs on from it along the numbers and the letters — right and
+  down the page from the top-left corner, and whichever way `tile_start=`
+  turns them otherwise. In the example, Q157 covers Q157 and R157.
+- **From above, a rack is drawn as big as it is.** A footprint in tiles
+  covers its tiles exactly, as that many racks' squares side by side would;
+  one in real units is drawn at its real size from its own tile, so the
+  800 mm rack is a third wider than its 600 mm neighbours, and the rest of
+  the second tile it covers is floor. The grid reaches as far as the
+  farthest footprint, a closed row covers its racks' footprints, and a rack
+  drawn beside the grid (it has no tile) is drawn at its footprint there
+  too.
+- **One rack per tile counts every tile a footprint covers.** A rack whose
+  footprint reaches a tile that a rack listed before it already stands on or
+  covers is reported once, naming both racks and the first such tile, and is
+  drawn beside the grid; the first listed keeps all its tiles.
+- **The front view does not change.** A rack still stands on its own tile,
+  as wide as every rack, and the other tiles its footprint covers stay empty
+  there; the grid from the front is as big as the racks' own tiles, as
+  before. The one thing a footprint changes from the front is that a rack
+  whose footprint overlaps another's is drawn beside the grid, in both views.
+- A rack with no `footprint=` covers one tile, so a file that loaded before
+  draws exactly as it did. Each problem is one warning on its line, and the
+  value is ignored (the room has no scale bar; the rack covers one tile): a
+  `tile=` that is not a length with its unit or is outside 100 mm to 3 m;
+  a `footprint=` that is neither two whole numbers of tiles nor two
+  lengths, is outside 1 to 50 tiles a side or under 100 mm, or would run
+  past the last tile; `footprint=` on a line in a tile room that is not a
+  rack; `tile=` on a room line without `layout=tiles`; and a length in
+  `tile=` on a line inside a tile room (it goes on the room's line).
+  Anywhere else `tile=` is the note it always was — `tile=R154` on a rack
+  included — and `footprint=` outside a tile room is a note too.
+- Neither inherits, a `#~detail` line may not set either, `dccompact` keeps
+  both on their lines, and a [`model`](#device-models-a-datasheet-written-once) line may give a rack
+  model its `footprint=`.
 
 ### Networks
 
@@ -3594,7 +3662,8 @@ examples/small-results.tsv  two nightly runs of four tests
 examples/mega.dc          scale test (~256k elements on one page)
 examples/hostnames.dc     flat hostname naming (wr12r06u15 style)
 examples/splice.dc        four servers spliced into each cable to the ToR
-examples/tiles.dc         a hall drawn by its floor tiles (layout=tiles), gaps and all
+examples/tiles.dc         a hall drawn by its floor tiles (layout=tiles), gaps and all, its
+                          tiles 600 mm (tile=) and its spine racks two deep (footprint=)
 examples/cells.dc         rooms and a rack placed at numbered cells of their parent's grid (cell=)
 examples/dual-plane.dc    dual-homed servers, spliced to TOR a and TOR b,
                           spines per pod and two planes of superspines, with

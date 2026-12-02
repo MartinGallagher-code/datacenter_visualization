@@ -3843,6 +3843,113 @@ await test('?view=plan opens from above; no tile room, no plan view', async () =
   eq((await planButton()).text, 'Plan view', 'and the front view is drawn');
 }, { url: '?layout=examples/tiles.dc&view=plan' });
 
+// tile= and footprint= (DV-022): from above, a rack covers every tile of its
+// footprint, drawn as big as it is, and a room with tile= has a scale bar
+// under it. Where the page puts each rack and the bar is worked out with the
+// viewer's own modules and the page's own fit, then clicked, and the bar read
+// off the canvas.
+const FOOTPRINT_HALL = [
+  'dc D',
+  '  room H name="Hall" layout=tiles tile=24in',
+  '    row A',
+  '      rack wide u=42 grid=A1 footprint=800x1200mm',
+  '      rack one u=42 grid=A3',
+  '      rack deep u=42 grid=A4 footprint=1x2',
+  '    row C',
+  '      rack c1 u=42 grid=C1',
+  '      rack c4 u=42 grid=C4',
+].join('\n');
+const geometryOf = async (text, asPlan) => {
+  const { parseLayout: parse } = await import(join(root, 'js/parse.js'));
+  const { layout } = await import(join(root, 'js/layout.js'));
+  const model = parse(text);
+  layout(model.root, undefined, { plan: asPlan });
+  const view = await page.evaluate(() => {
+    const c = document.querySelector('#view');
+    const r = c.getBoundingClientRect();
+    return { left: r.left, top: r.top, w: c.clientWidth, h: c.clientHeight, ratio: c.width / c.clientWidth };
+  });
+  const b = model.root.box;
+  const scale = Math.min((view.w - 48) / b.w, (view.h - 48) / b.h);
+  const camX = b.x + b.w / 2 - view.w / 2 / scale;
+  const camY = b.y + b.h / 2 - view.h / 2 / scale;
+  const toScreen = (x, y) => ({ x: view.left + (x - camX) * scale, y: view.top + (y - camY) * scale });
+  const boxOf = (key) => model.byKey.get(key).box;
+  const centre = (key) => { const bx = boxOf(key); return toScreen(bx.x + bx.w / 2, bx.y + bx.h / 2); };
+  return { model, view, scale, toScreen, boxOf, centre };
+};
+// The colour of the canvas at a point on the screen.
+const pixelAt = (p) => page.evaluate(([x, y]) => {
+  const c = document.querySelector('#view');
+  const r = c.getBoundingClientRect();
+  const k = c.width / c.clientWidth;
+  return [...c.getContext('2d').getImageData(Math.round((x - r.left) * k), Math.round((y - r.top) * k), 1, 1).data].slice(0, 3);
+}, [p.x, p.y]);
+const unlike = (a, b) => Math.abs(a[0] - b[0]) + Math.abs(a[1] - b[1]) + Math.abs(a[2] - b[2]);
+
+await test('tile= and footprint=: racks bigger than a tile, and a scale bar', async () => {
+  // The example hall: its spine racks are a tile across and two deep.
+  eq(await planButton(), { text: 'Front view', disabled: false, pressed: 'true' }, 'the example hall opens from above');
+  ok(await page.evaluate(() => document.querySelector('#notices').hidden), 'with tile= and footprints, it loads with no warning');
+  await key('0');
+  await page.waitForTimeout(300);
+  const ex = await geometryOf(readFileSync(join(root, 'examples/tiles.dc'), 'utf8'), true);
+  const spine = ex.model.all.find((el) => el.id === 'AI_HC_42_Q157_68');
+  const r156 = ex.model.all.find((el) => el.id === 'AI_HC_42_R156_74').box;
+  const sb = spine.box;
+  ok(sb.h > 2 * r156.h && sb.y + sb.h > r156.y + r156.h / 2, 'worked out with the modules, spine Q157 reaches down into row R');
+  eq(await inspected(ex.toScreen(sb.x + sb.w / 2, r156.y + r156.h / 2)), 'AI_HC_42_Q157_68', 'clicked on tile R157, the page picks spine Q157, which covers it');
+  eq(await inspected(ex.toScreen(sb.x + sb.w / 2, sb.y + 10)), 'AI_HC_42_Q157_68', 'and on its own tile Q157');
+
+  // A hall in inches, with a rack 800 x 1200 mm across two tiles of two.
+  await openLayout(FOOTPRINT_HALL);
+  eq(await page.evaluate(() => document.querySelector('#editor-warnings').textContent), '', 'a hall in inches with footprints loads with no warning');
+  eq((await planButton()).text, 'Front view', 'still from above');
+  await key('0');
+  await page.waitForTimeout(300);
+  const g = await geometryOf(FOOTPRINT_HALL, true);
+  const tiles = g.model.byKey.get('D/H').tileView;
+  const room = g.boxOf('D/H');
+  const wide = g.boxOf('D/H/A/wide');
+  const one = g.boxOf('D/H/A/one');
+  const deep = g.boxOf('D/H/A/deep');
+  ok(wide.w > one.w * 1.25 && wide.w < one.w * 1.5 && deep.h > 2 * one.h && wide.h < deep.h && wide.h > deep.h - 3,
+     `800 x 1200 mm on 24-inch tiles is a third wider than a tile and all but two deep  (${wide.w.toFixed(1)} x ${wide.h.toFixed(1)}, one ${one.w} x ${one.h}, 1x2 ${deep.w} x ${deep.h})`);
+  eq(await inspected(g.centre('D/H/A/wide')), 'wide', 'the wide rack is picked on its middle');
+  eq(await inspected(g.toScreen(wide.x + wide.w - 3, wide.y + wide.h - 3)), 'wide', 'and on the second tile across and down, where it reaches');
+  const pitch = tiles.grid.colPitch;
+  ok(await inspected(g.toScreen(wide.x + 2 * pitch - 6, wide.y + pitch / 2)) !== 'wide', 'and not on the floor of that tile it does not reach');
+  eq(await inspected(g.toScreen(deep.x + deep.w / 2, deep.y + deep.h - 8)), 'deep', 'the 1x2 rack is picked on its second tile, B4');
+  eq(await inspected(g.centre('D/H/C/c4')), 'c4', 'and the rack on C4 below it on its own');
+
+  // The scale bar: 24-inch tiles, so in feet, under the grid's first tile.
+  const bar = tiles.scale;
+  eq([bar.label, bar.tile], ['2 ft', 'tile 24 in'], 'worked out with the modules, the hall has a 2 ft bar: a tile');
+  const at = (dx, dy) => g.toScreen(room.x + bar.x + dx, room.y + bar.y + dy);
+  const onBar = await pixelAt(at(bar.w / bar.segments / 2, bar.h / 2));
+  const above = await pixelAt(at(bar.w / bar.segments / 2, -bar.h * 1.5));
+  ok(unlike(onBar, above) > 60, `the page draws the bar's first segment there, against the room's floor  (${onBar} on it, ${above} above it)`);
+  const past = await pixelAt(at(bar.w + 40, -bar.h * 1.5));
+  ok(unlike(past, above) < 20, `and nothing over the room beside it  (${past})`);
+
+  // From the front: no bar, and every rack on its own tile, as wide as any.
+  await key('p');
+  await page.waitForTimeout(300);
+  await key('0');
+  await page.waitForTimeout(300);
+  const f = await geometryOf(FOOTPRINT_HALL, false);
+  const { RACK_W } = await import(join(root, 'js/layout.js'));
+  eq(f.model.byKey.get('D/H').tileView.scale, null, 'from the front there is no scale bar');
+  eq(['wide', 'one', 'deep'].map((k) => f.boxOf(`D/H/A/${k}`).w), [RACK_W, RACK_W, RACK_W], 'and every rack is as wide as any');
+  eq(await inspected(f.centre('D/H/A/wide')), 'wide', 'the wide rack is picked on its own tile from the front');
+
+  // An overlap is reported on its line, naming both racks and the tile.
+  await openLayout(`${FOOTPRINT_HALL}\n      rack late u=42 grid=B2`);
+  const report = await page.evaluate(() => document.querySelector('#editor-warnings').textContent);
+  ok(/rack "late" is on tile B2 in room "H" \(layout=tiles\), and rack "wide" \(line 4\) already covers it/.test(report),
+     `a rack on a tile a footprint covers is reported  (${report.slice(0, 200).replace(/\n/g, ' | ')})`);
+}, { url: '?layout=examples/tiles.dc&view=plan' });
+
 // ------------------------------------------------------------------ done
 
 await finish();

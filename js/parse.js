@@ -53,15 +53,16 @@ const DEFAULT_CAP = 2000000;
 // Attributes that describe *this* element only and must not cascade to children.
 // gbps= on an element is a switch's own forwarding capacity, so a rack's
 // would say nothing about its servers.
-// A rack's tile_row= and tile_col= are where that rack stands, and a room's
-// layout= and tile_start= how that room is drawn: none of them says anything
-// about what is inside. Nor does cell=, the cell an element takes in its
-// parent's grid: inherited, a room's cell=3 would put every row and rack in
-// it at cell 3 of their own grids.
+// A rack's tile_row= and tile_col= are where that rack stands, its
+// footprint= how much floor it covers, and a room's layout=, tile_start= and
+// tile= how that room is drawn: none of them says anything about what is
+// inside. Nor does cell=, the cell an element takes in its parent's grid:
+// inherited, a room's cell=3 would put every row and rack in it at cell 3 of
+// their own grids.
 const NON_INHERITED = new Set([
   'id', 'name', 'at', 'u', 'w', 'cols', 'dir', 'gap', 'label', 'size', 'seq', 'align', 'cables', 'if', 'gbps', 'pps',
   'buffer', 'ports', 'breakout', 'latency', 'stream', 'cpugbps', 'rxcost', 'busy', 'cores', 'addr',
-  'layout', 'tile_start', 'tile_row', 'tile_col', 'grid', 'cell',
+  'layout', 'tile_start', 'tile_row', 'tile_col', 'grid', 'cell', 'tile', 'footprint',
 ]);
 
 const DEFAULT_NET_COLORS = ['#4fa3ff', '#ff9f43', '#4dd4ac', '#c986ff', '#ff6b8b', '#f5d442'];
@@ -513,6 +514,124 @@ export function tileGrid(raw) {
   return m ? { row: m[1], col: m[2] } : null;
 }
 
+// The real size of a floor tile -- tile= on a layout=tiles room line -- and
+// of a rack's footprint -- footprint= on a rack's line in one: a number and
+// its unit. A tile is 600 mm, the standard raised-floor tile, unless its room
+// says otherwise; only a room that says puts a scale bar under its plan view.
+export const LENGTH_UNITS = { mm: 1, cm: 10, m: 1000, in: 25.4, ft: 304.8 };
+export const TILE_MM = 600;
+// A tile from 10 cm to 3 m. Outside that it is a typo, never a floor.
+export const TILE_MM_RANGE = [100, 3000];
+// The most tiles a footprint covers each way, and the least a real size may
+// be: a rack 50 tiles long is already absurd, and one under 100 mm a slip.
+export const FOOTPRINT_TILES = 50;
+export const FOOTPRINT_MM_LEAST = 100;
+// How far a real size may run over a whole number of tiles and still count
+// as that many: a 24-inch rack (609.6 mm) stands on one 600 mm tile, not two.
+export const FOOTPRINT_SLACK = 0.05;
+
+/** A length with its unit -- 600mm, 60cm, 0.6m, 24in, 2ft -- in mm, or null. */
+export function readLength(raw) {
+  const m = /^\s*([0-9]*\.?[0-9]+)\s*([a-z]+)\s*$/i.exec(String(raw ?? ''));
+  if (!m) return null;
+  const per = LENGTH_UNITS[m[2].toLowerCase()];
+  const n = Number(m[1]) * per;
+  return per && Number.isFinite(n) ? n : null;
+}
+
+/**
+ * A rack's footprint, across and then deep: in tiles -- 1x2 is one tile
+ * along the tile numbers and two along the row letters -- or in real units --
+ * 600x1200mm, where a unit written on one side only is the other's too.
+ * Returns { w, d, mm }, with mm true when the two are lengths in mm and
+ * false when they are counts of tiles; or null when it is neither.
+ */
+export function readFootprint(raw) {
+  const m = /^\s*([0-9]*\.?[0-9]+)\s*([a-z]*)\s*[x×*]\s*([0-9]*\.?[0-9]+)\s*([a-z]*)\s*$/i.exec(String(raw ?? ''));
+  if (!m) return null;
+  const a = m[2].toLowerCase();
+  const b = m[4].toLowerCase();
+  if (!a && !b) return { w: Number(m[1]), d: Number(m[3]), mm: false };
+  const across = LENGTH_UNITS[a || b];
+  const deep = LENGTH_UNITS[b || a];
+  if (!across || !deep) return null;
+  return { w: Number(m[1]) * across, d: Number(m[3]) * deep, mm: true };
+}
+
+/** How many tiles a length covers: whole tiles, letting off FOOTPRINT_SLACK of the last. */
+export const tilesCovered = (mm, tile) => Math.max(1, Math.ceil(mm / tile - FOOTPRINT_SLACK));
+
+/**
+ * Reads tile= on a layout=tiles room line: the tile's real size, as
+ * { mm, text, imperial } -- text as written (600 mm, 24 in), imperial when it
+ * was written in inches or feet -- or null, having said why, when it cannot
+ * be used.
+ */
+function readTileSize(raw, what, model, line) {
+  const mm = readLength(raw);
+  const at = `line ${line}: ${what}: tile=${raw}`;
+  if (mm === null) {
+    warnOnce(model, `tsize\u0000${line}\u0000${raw}`, `${at} is not a length -- write it with its unit, `
+      + 'as tile=600mm, 60cm, 0.6m, 24in or 2ft -- ignored');
+    return null;
+  }
+  const [least, most] = TILE_MM_RANGE;
+  if (mm < least || mm > most) {
+    warnOnce(model, `tsize\u0000${line}\u0000${raw}`, `${at} is outside ${least}mm..${most / 1000}m -- ignored`);
+    return null;
+  }
+  const [, n, unit] = /^\s*([0-9]*\.?[0-9]+)\s*([a-z]+)\s*$/i.exec(String(raw));
+  const u = unit.toLowerCase();
+  return { mm, text: `${Number(n)} ${u}`, imperial: u === 'in' || u === 'ft' };
+}
+
+/**
+ * Reads footprint= on a rack's line in a tile room, and gives the rack its
+ * span: { cols, rows } -- the tiles it covers along the numbers and along
+ * the letters -- and { w, d }, its size in tiles, which a real size makes a
+ * fraction (800 mm on 600 mm tiles is 1.33 tiles, covering two). A value
+ * that cannot be used is reported, and the rack covers one tile.
+ */
+function readSpan(el, raw, room, what, model, line) {
+  const f = readFootprint(raw);
+  const at = `line ${line}: rack ${what}: footprint=${raw}`;
+  const tag = `foot\u0000${line}\u0000${raw}`;
+  const one = '-- ignored, so it covers one tile';
+  if (!f) {
+    warnOnce(model, tag, `${at} is not a footprint -- write it in tiles across and deep, as footprint=1x2, `
+      + `or in real units, as footprint=600x1200mm (mm, cm, m, in or ft) ${one}`);
+    return;
+  }
+  if (!f.mm) {
+    if (!Number.isInteger(f.w) || !Number.isInteger(f.d)) {
+      warnOnce(model, tag, `${at} is not a whole number of tiles -- give part of a tile in real units, `
+        + `as footprint=900x1200mm ${one}`);
+      return;
+    }
+    if (f.w < 1 || f.d < 1 || f.w > FOOTPRINT_TILES || f.d > FOOTPRINT_TILES) {
+      warnOnce(model, tag, `${at} is outside 1..${FOOTPRINT_TILES} tiles each way ${one}`);
+      return;
+    }
+    el.span = { cols: f.w, rows: f.d, w: f.w, d: f.d };
+    return;
+  }
+  if (f.w < FOOTPRINT_MM_LEAST || f.d < FOOTPRINT_MM_LEAST) {
+    warnOnce(model, tag, `${at} is less than ${FOOTPRINT_MM_LEAST}mm one way ${one}`);
+    return;
+  }
+  const tile = room.tiles.mm;
+  const cols = tilesCovered(f.w, tile);
+  const rows = tilesCovered(f.d, tile);
+  if (cols > FOOTPRINT_TILES || rows > FOOTPRINT_TILES) {
+    warnOnce(model, tag, `${at} covers more than ${FOOTPRINT_TILES} tiles one way, on tiles of `
+      + `${room.tiles.size ? room.tiles.size.text : `${TILE_MM} mm`} ${one}`);
+    return;
+  }
+  // Drawn at its real size, held to the tiles it covers: the slack lets a
+  // 24-inch rack stand on one 600 mm tile, and it is drawn on that one.
+  el.span = { cols, rows, w: Math.min(f.w / tile, cols), d: Math.min(f.d / tile, rows) };
+}
+
 /**
  * Reads layout= and tile_start= on a room line, and makes the room a tile
  * room where it asks to be one. layout=tiles is for a room: anywhere else,
@@ -538,18 +657,27 @@ function readTileRoom(el, attrs, what, model, line) {
             + `tile_start=${attrs.tile_start} is not ${TILE_STARTS.join(', ')} -- tile A1 is at the top left`);
         }
       }
+      const size = attrs.tile === undefined ? null : readTileSize(attrs.tile, what, model, line);
       el.tiles = {
         start,
         flipX: start.endsWith('right'),
         flipY: start.startsWith('bottom'),
+        size,                 // tile=, read: { mm, text, imperial }, or null when the room gives none
+        mm: size ? size.mm : TILE_MM,
         racks: [],            // the racks that stand on a tile, in the order they were listed
-        taken: new Map(),     // row * (TILE_COL_MAX + 1) + col -> the rack on that tile
+        taken: new Map(),     // row * (TILE_COL_MAX + 1) + col -> the rack on that tile, or covering it
       };
       return;
     }
   }
   if (attrs.tile_start !== undefined) {
     warnOnce(model, `tstart\u0000${line}`, `line ${line}: ${what}: tile_start= says where tile A1 is in a room `
+      + 'with layout=tiles, and this line has none -- ignored');
+  }
+  // On any other line tile= is a note, as it always was -- a rack's own
+  // tile=R154 included -- but a room has only one use for it.
+  if (attrs.tile !== undefined && el.kind === 'room') {
+    warnOnce(model, `tsize\u0000${line}`, `line ${line}: ${what}: tile= is the size of the floor tiles in a room `
       + 'with layout=tiles, and this line has none -- ignored');
   }
 }
@@ -568,6 +696,12 @@ function placeOnTile(el, attrs, what, model, line) {
   for (let p = el; p; p = p.parent) if (p.kind === 'room') { room = p; break; }
   if (!room || !room.tiles) return;
   const where = `room "${room.id}" (layout=tiles)`;
+  // A length in tile= below the room's line was meant for the room: a note
+  // (tile=R154 on a rack) is left alone, as it is everywhere else.
+  if (el !== room && attrs.tile !== undefined && readLength(attrs.tile) !== null) {
+    warnOnce(model, `tsize\u0000${line}`, `line ${line}: ${what}: tile=${attrs.tile} is the size of the floor tiles, `
+      + `and goes on the line of ${where} -- ignored here`);
+  }
   if (el.kind !== 'rack') {
     if (hasRow || hasCol) {
       warnOnce(model, `tnot\u0000${line}`, `line ${line}: ${what}: tile_row= and tile_col= stand a rack at its tile, `
@@ -577,8 +711,15 @@ function placeOnTile(el, attrs, what, model, line) {
       warnOnce(model, `gnot\u0000${line}`, `line ${line}: ${what}: grid= stands a rack at its tile, `
         + `and this is a ${el.kind} -- ignored; it goes on each rack's own line`);
     }
+    if (attrs.footprint !== undefined) {
+      warnOnce(model, `fnot\u0000${line}`, `line ${line}: ${what}: footprint= is the floor a rack covers, `
+        + `and this is a ${el.kind} -- ignored; it goes on each rack's own line`);
+    }
     return;
   }
+  // Read whether or not the rack has a tile: one drawn beside the grid is
+  // drawn at its footprint there too.
+  if (attrs.footprint !== undefined) readSpan(el, attrs.footprint, room, what, model, line);
   const beside = '-- drawn beside the grid';
   // grid= is the two values in one: its letters are tile_row= and its number
   // tile_col=. Either of those written out as well wins over its part of
@@ -636,16 +777,37 @@ function placeOnTile(el, attrs, what, model, line) {
     bad = true;
   }
   if (bad) return;
-  const key = row * (TILE_COL_MAX + 1) + col;
-  const first = room.tiles.taken.get(key);
-  if (first) {
-    const tile = `${tileRowLetters(row)}${col}`;
-    warnOnce(model, `ttaken\u0000${line}\u0000${key}`, `line ${line}: rack "${el.id}" is on tile ${tile} `
-      + `in ${where}, and rack "${first.id}"${first.line ? ` (line ${first.line})` : ''} already is -- one rack `
-      + `per tile, so "${el.id}" is drawn beside the grid`);
-    return;
+  // A footprint runs from the rack's own tile along the numbers and the
+  // letters; one that would run off the end of either is not used.
+  if (el.span && (col + el.span.cols - 1 > TILE_COL_MAX || row + el.span.rows - 1 > TILE_ROW_LETTERS * 26)) {
+    warnOnce(model, `foot\u0000${line}\u0000${attrs.footprint}`, `line ${line}: rack ${what}: footprint=${attrs.footprint} `
+      + `from tile ${tileRowLetters(row)}${col} runs past the last tile (${tileRowLetters(TILE_ROW_LETTERS * 26)}, `
+      + `${TILE_COL_MAX}) -- ignored, so it covers one tile`);
+    el.span = null;
   }
-  room.tiles.taken.set(key, el);
+  const cols = el.span ? el.span.cols : 1;
+  const rows = el.span ? el.span.rows : 1;
+  // Every tile it covers must be free: the first rack listed on a tile keeps
+  // it, and the first tile found taken -- its own, or one its footprint
+  // reaches -- is the one reported, once.
+  const { taken } = room.tiles;
+  for (let r = row; r < row + rows; r++) {
+    for (let c = col; c < col + cols; c++) {
+      const key = r * (TILE_COL_MAX + 1) + c;
+      const first = taken.get(key);
+      if (!first) continue;
+      const tile = `${tileRowLetters(r)}${c}`;
+      const mine = r === row && c === col ? 'is on' : 'covers';
+      const theirs = first.tile.row === r && first.tile.col === c ? 'already is' : 'already covers it';
+      warnOnce(model, `ttaken\u0000${line}\u0000${key}`, `line ${line}: rack "${el.id}" ${mine} tile ${tile} `
+        + `in ${where}, and rack "${first.id}"${first.line ? ` (line ${first.line})` : ''} ${theirs} -- one rack `
+        + `per tile, so "${el.id}" is drawn beside the grid`);
+      return;
+    }
+  }
+  for (let r = row; r < row + rows; r++) {
+    for (let c = col; c < col + cols; c++) taken.set(r * (TILE_COL_MAX + 1) + c, el);
+  }
   room.tiles.racks.push(el);
   el.tile = { row, col };
 }
@@ -1090,12 +1252,12 @@ function materialize(syn, parent, model) {
 // What a details line may not set. On an element: what places it, sizes it,
 // numbers it or decides whether it is made at all -- its details say what it
 // is, never where, so the floor plan is the same with or without them. A
-// rack's tile, its room's layout= and tile_start=, and the cell= an element
-// takes in its parent's grid are where, too. On a cable: its link rule's
-// options, which make the cables.
+// rack's tile and footprint=, its room's layout=, tile_start= and tile=, and
+// the cell= an element takes in its parent's grid are where, too. On a
+// cable: its link rule's options, which make the cables.
 export const DETAIL_REFUSED = new Set([
   'id', 'u', 'w', 'at', 'size', 'cols', 'dir', 'gap', 'align', 'seq', 'if', 'cables', 'model',
-  'layout', 'tile_start', 'tile_row', 'tile_col', 'grid', 'cell', 'spread',
+  'layout', 'tile_start', 'tile_row', 'tile_col', 'grid', 'cell', 'spread', 'tile', 'footprint',
 ]);
 export const CABLE_DETAIL_REFUSED = LINK_OPTS;
 

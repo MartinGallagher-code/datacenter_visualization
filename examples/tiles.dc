@@ -15,10 +15,17 @@
 # says top-right, bottom-left or bottom-right). Every rack sits in a row as
 # well: rows place nothing in a tile room, but they still group, select,
 # search, close and give {row} to what is in them.
+#
+# tile=600mm is how big a floor tile really is, and footprint= how much of
+# the floor a rack covers: the two spine racks are a tile wide and two deep
+# (one written in tiles, one in mm), so from above (the plan view: P, or
+# ?view=plan) each covers its own tile and the one in row R behind it, and
+# the hall is drawn to scale, with a scale bar under it. From the front each
+# still stands on its own tile.
 
 dc B42 name="Building 42"
 
-  room HC42 name="Hall HC" layout=tiles tile_start=top-left
+  room HC42 name="Hall HC" layout=tiles tile_start=top-left tile=600mm
     row P
       rack AI_HC_42_P150_56 u=48 status=active tile_row=P tile_col=150
         node tor at=48 role=tor +switch
@@ -57,9 +64,9 @@ dc B42 name="Building 42"
       rack AI_HC_42_Q155_67 u=48 status=active tile_row=Q tile_col=155
         node tor at=48 role=tor +switch
         node s[01..04] role=server name={rack}-{id}
-      rack AI_HC_42_Q157_68 u=48 status=active tile_row=Q tile_col=157
+      rack AI_HC_42_Q157_68 u=48 status=active tile_row=Q tile_col=157 footprint=600x1200mm
         node spine1 at=48 role=spine +switch
-      rack AI_HC_42_Q158_69 u=48 status=active tile_row=Q tile_col=158
+      rack AI_HC_42_Q158_69 u=48 status=active tile_row=Q tile_col=158 footprint=1x2
         node spine2 at=48 role=spine +switch
     row R
       rack AI_HC_42_R151_70 u=48 status=active tile_row=R tile_col=151
