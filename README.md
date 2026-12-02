@@ -19,7 +19,7 @@ hostnames on request.
 
 No build step, no dependencies, no server-side anything. Static files only.
 
-Current version **1.69.0** — see [CHANGELOG.md](CHANGELOG.md). One number
+Current version **1.70.0** — see [CHANGELOG.md](CHANGELOG.md). One number
 covers the viewer, the file formats and the tools; the formats are the
 compatibility promise, so a file that loads today loads on every later 1.x
 ([how a release is cut](docs/releasing.md)).
@@ -273,7 +273,9 @@ made either. A condition that cannot be read is reported and ignored, and
   [`cell`](#an-element-at-a-numbered-cell-cell), and the
   [floor tile](#racks-at-their-floor-tiles-layouttiles) keys `layout`,
   `tile_start`, `tile_row`, `tile_col` and `grid` — do not inherit.
-  [`spread`](#as-wide-as-the-parent-spread) is the one layout key that does.
+  [`spread`](#as-wide-as-the-parent-spread) is the one layout key that does,
+  and [`facing`](#which-way-racks-face-facing-and-hot-and-cold-aisles),
+  which way a rack's front is, inherits too: on a row, it is every rack's in it.
 - Attributes the viewer does not draw are still worth writing: they show in
   the inspector, and other tools read the same file. `nic_gbps=` on servers
   and `uplinks=` / `uplink_gbps=` on racks are the hardware binnacle's
@@ -536,7 +538,7 @@ well, the two written out win: where they name a different tile than
   tile room, `cell=` places nothing and is not reported.
 - **A tile stays on its rack's own line.** A [`#~detail`](#the-details-part)
   line may not set `tile_row=`, `tile_col=`, `grid=`, `footprint=`, `layout=`,
-  `tile_start=` or `tile=`: they say where and how big, as `u=` and `at=` do. `dccompact` keeps them on their lines, and
+  `tile_start=`, `tile=` or `facing=`: they say where, how big and which way, as `u=` and `at=` do. `dccompact` keeps them on their lines, and
   says a tile is why two rack lines did not merge.
 - **A file without `layout=tiles` draws exactly as before**, tile values or
   not — they are notes in the inspector until the room asks for them — and
@@ -559,7 +561,9 @@ instead, as a floor plan:
 - **A rack is one block**, as a closed rack is: its name, and the readings
   of everything in it painted across it. Cables, flows, findings and
   taken-out marks land on its square; selecting a server in the Structure
-  tree outlines its rack.
+  tree outlines its rack. A rack that says which way it faces
+  ([`facing=`](#which-way-racks-face-facing-and-hot-and-cold-aisles)) has a
+  bar along its front edge, and its aisles are marked hot or cold.
 - **Rows keep their frames** around their racks, the band with a row's name
   just above its racks: in the aisle, where there is one, and under the
   racks of the line above where there is none (pick the row, or read the
@@ -641,6 +645,61 @@ put the real sizes in:
 - Neither inherits, a `#~detail` line may not set either, `dccompact` keeps
   both on their lines, and a [`model`](#device-models-a-datasheet-written-once) line may give a rack
   model its `footprint=`.
+
+#### Which way racks face: `facing=`, and hot and cold aisles
+
+Nothing else in a `.dc` file says which side of a rack its front is on, so
+nothing could show which aisle the racks breathe in from and which they blow
+into. `facing=` says it, on a rack or once on its row:
+
+```
+  room HC42 name="Hall HC" layout=tiles
+    row R facing=south
+      rack AI_HC_42_R154_73 u=48 grid=R154
+      rack AI_HC_42_R156_74 u=48 grid=R156
+    row T facing=north
+      rack AI_HC_42_T154_77 u=48 grid=T154
+```
+
+- **`facing=` is the side of the rack its front is on, seen from above:**
+  `north`, `south`, `east` or `west`, or `up`, `down`, `right` and `left`,
+  which are the same four. **North is the top of the page as the plan is
+  drawn**, whatever corner `tile_start=` puts tile A1 in: from the top-left
+  corner, a rack facing south faces the rows with later letters; from a
+  bottom corner, where row A is at the bottom, it faces the earlier ones.
+- **On a row (or the room, or anything above a rack) it is every rack's
+  beneath it** that does not say otherwise: it inherits, as an ordinary
+  attribute does, and a rack's own `facing=` wins. Case does not matter.
+- **From above, each rack's front is a bar along that edge of its square**
+  (or of its [footprint](#how-big-tile-and-footprint)), light on the dark
+  theme and dark on the light one, over its readings as well as its plain
+  fill, so which way a row faces reads at a glance. A rack that does not say
+  has no bar.
+- **An aisle is a run of whole lines of tiles with no rack on them, between
+  two lines of racks** — an empty row of tiles across the page, or an empty
+  column down it. From above it is marked:
+  - a **cold aisle**, tinted blue and named, where every rack along both
+    sides of it has its **front** towards it;
+  - a **hot aisle**, tinted red and named, where every one has its **back**
+    to it;
+  - and nothing at all otherwise: where the racks along it face both ways,
+    where one faces along it, or where one does not say which way it faces.
+  Every rack on a tile counts, shown or not, so filtering or closing a row
+  never changes an aisle; a footprint counts every tile it covers, so a rack
+  two tiles deep borders the aisle beyond its second tile. Two or more empty
+  lines side by side are one aisle.
+- **The inspector shows a rack's front**: `front  south: its bottom edge
+  from above · from row R`, naming the line it takes it from when that is
+  not its own.
+- **The front view does not change**, and a file without `facing=` draws
+  exactly as before, from either side. Outside a tile room `facing=` is read
+  and shown in the inspector, and draws nothing.
+- A value that is not one of the eight is reported on its line and ignored,
+  as if it were not written: the rack takes its row's instead. A `#~detail`
+  line may not set it, since it changes the plan; `dccompact` keeps it on its
+  line; a [`model`](#device-models-a-datasheet-written-once) line may give it.
+- In `examples/tiles.dc` rows R and T face each other across the empty row S,
+  which the plan view marks as a cold aisle.
 
 ### Networks
 

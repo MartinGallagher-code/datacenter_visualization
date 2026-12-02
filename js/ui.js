@@ -21,6 +21,7 @@ import {
 } from './traffic.js';
 import { bindProblem, MTUS, RUN_LABELS, RUN_TOOLS, runScript, runTar, scriptName, tarball, tarName } from './runfiles.js';
 import { foldAll, foldRuns, makeFold, pane, setNote } from './fold.js';
+import { facingOf } from './parse.js';
 
 // The formatters live with formatGbps in traffic.js, where modules that need
 // no page can reach them; the page's callers still find them here.
@@ -3758,6 +3759,9 @@ function renderPickTraffic(state, box, actions) {
   box.append(wrap);
 }
 
+// The edge of a rack's square, seen from above, that each facing= puts its front on.
+const FRONT_EDGES = { north: 'top', south: 'bottom', east: 'right', west: 'left' };
+
 export function renderInspector(state, host, actions) {
   host.textContent = '';
   if (state.picked && state.picked.length) renderPicks(state, host, actions);
@@ -3832,6 +3836,14 @@ export function renderInspector(state, host, actions) {
   if (node.uAt) {
     structural.append(el('dt', null, 'slot'));
     structural.append(el('dd', null, `U${node.uAt}${node.uSize > 1 ? `-U${node.uAt + node.uSize - 1}` : ''}`));
+  }
+  // Which way a rack faces (DV-023), and what says so: its own facing=, or
+  // the row -- or anything else above it -- it takes it from.
+  const facing = node.kind === 'rack' ? facingOf(node) : null;
+  if (facing) {
+    structural.append(el('dt', null, 'front'));
+    const from = facing.from === node ? '' : ` · from ${facing.from.kind} ${facing.from.name}`;
+    structural.append(el('dd', null, `${facing.side}: its ${FRONT_EDGES[facing.side]} edge from above${from}`));
   }
   // Cables hang off the leaf devices, so a rack or a room has none of its own:
   // summarise the whole subtree instead, split into the ones that stay inside

@@ -3950,6 +3950,99 @@ await test('tile= and footprint=: racks bigger than a tile, and a scale bar', as
      `a rack on a tile a footprint covers is reported  (${report.slice(0, 200).replace(/\n/g, ' | ')})`);
 }, { url: '?layout=examples/tiles.dc&view=plan' });
 
+// facing= (DV-023): from above, each rack's front is a bar on the edge its
+// facing= names, and the empty row of tiles between two rows of racks is
+// tinted as a cold aisle (fronts both towards it) or a hot one (backs both),
+// and left as floor when the racks along it face both ways. Where each rack
+// and aisle is drawn is worked out with the viewer's own modules and the
+// page's own fit, then read off the canvas.
+const FACING_HALL = [
+  'dc D',
+  '  room H name="Hall" layout=tiles',
+  '    row A facing=south',
+  '      rack a1 u=42 grid=A1',
+  '      rack a2 u=42 grid=A2',
+  '      rack a3 u=42 grid=A3',
+  '    row C facing=north',
+  '      rack c1 u=42 grid=C1',
+  '      rack c2 u=42 grid=C2',
+  '      rack c3 u=42 grid=C3',
+  '    row E facing=south',
+  '      rack e1 u=42 grid=E1',
+  '      rack e2 u=42 grid=E2',
+  '      rack e3 u=42 grid=E3',
+  '    row G',
+  '      rack g1 u=42 grid=G1 facing=up',
+  '      rack g2 u=42 grid=G2 facing=down',
+  '      rack g3 u=42 grid=G3 facing=north',
+].join('\n');
+
+await test('facing=: racks’ fronts, and hot and cold aisles, from above', async () => {
+  // The example hall: rows R and T face each other across row S.
+  ok(await page.evaluate(() => document.querySelector('#notices').hidden), 'the example hall, with facing=, loads with no warning');
+  await key('0');
+  await page.waitForTimeout(300);
+  const ex = await geometryOf(readFileSync(join(root, 'examples/tiles.dc'), 'utf8'), true);
+  const exHall = ex.model.all.find((el) => el.tileView);
+  const [s] = exHall.tileView.aisles;
+  eq([s.lines, s.kind], [['S'], 'cold'], 'worked out with the modules, its row S is a cold aisle');
+  const exAt = (dx, dy) => ex.toScreen(exHall.box.x + s.box.x + dx, exHall.box.y + s.box.y + dy);
+  const exCold = await pixelAt(exAt(6, s.box.h / 2 - 8));
+  const exFloor = await pixelAt(ex.toScreen(exHall.box.x + 4, exHall.box.y + exHall.box.h - 4));
+  ok((exCold[2] - exCold[0]) - (exFloor[2] - exFloor[0]) > 12, `and the page tints it blue  (${exCold} in it, ${exFloor} on the room's floor)`);
+
+  // A hall of its own: B cold, D hot, F neither.
+  await openLayout(FACING_HALL);
+  eq(await page.evaluate(() => document.querySelector('#editor-warnings').textContent), '', 'a hall of facing rows loads with no warning');
+  eq((await planButton()).text, 'Front view', 'still from above');
+  await key('0');
+  await page.waitForTimeout(300);
+  const g = await geometryOf(FACING_HALL, true);
+  const room = g.boxOf('D/H');
+  const aisles = g.model.byKey.get('D/H').tileView.aisles;
+  eq(aisles.map((a) => `${a.lines.join('')}:${a.kind || '-'}`), ['B:cold', 'D:hot', 'F:-'], 'worked out with the modules: B cold, D hot, F neither');
+  // A spot in each aisle clear of its name and of the rows' frames.
+  const inAisle = (a) => pixelAt(g.toScreen(room.x + a.box.x + 6, room.y + a.box.y + a.name.y - a.box.y + 4));
+  const [cold, hot, mixed] = await Promise.all(aisles.map(inAisle));
+  const floor = await pixelAt(g.toScreen(room.x + 4, room.y + room.h - 4));
+  const blue = (p) => p[2] - p[0];
+  ok(blue(cold) - blue(floor) > 12, `the cold aisle is tinted blue  (${cold}, the floor ${floor})`);
+  ok(blue(floor) - blue(hot) > 12, `the hot aisle red  (${hot})`);
+  ok(unlike(mixed, floor) < 12, `and the one between racks facing both ways is left as floor  (${mixed})`);
+
+  // Each rack's front: the bar on the edge its facing= names.
+  const edge = async (key, which) => {
+    const b = g.boxOf(key);
+    return pixelAt(g.toScreen(b.x + 8, which === 'top' ? b.y + 2 : b.y + b.h - 2));
+  };
+  const [a1Top, a1Bottom, c1Top, c1Bottom, g2Top, g2Bottom] = [
+    await edge('D/H/A/a1', 'top'), await edge('D/H/A/a1', 'bottom'), await edge('D/H/C/c1', 'top'), await edge('D/H/C/c1', 'bottom'),
+    await edge('D/H/G/g2', 'top'), await edge('D/H/G/g2', 'bottom'),
+  ];
+  ok(unlike(a1Bottom, a1Top) > 60, `row A faces south: a bar along the bottom of each rack  (${a1Bottom} at the bottom, ${a1Top} at the top)`);
+  ok(unlike(c1Top, c1Bottom) > 60 && unlike(c1Top, a1Bottom) < 20, `row C faces north: the same bar along the top  (${c1Top})`);
+  ok(unlike(g2Bottom, a1Bottom) < 20 && unlike(g2Top, a1Top) < 20, 'and g2, facing=down, as row A');
+
+  // The inspector says which way a rack faces, and what says so.
+  const inspect = async (key) => {
+    await page.mouse.click(g.centre(key).x, g.centre(key).y);
+    await page.waitForTimeout(250);
+    return page.evaluate(() => document.querySelector('#inspector').innerText);
+  };
+  const a1 = await inspect('D/H/A/a1');
+  ok(/^a1/.test(a1.trim()) && /front\s+south: its bottom edge from above · from row A/.test(a1),
+     `the inspector shows a1's front, from its row  (${a1.slice(0, 200).replace(/\n/g, ' | ')})`);
+  const g1 = await inspect('D/H/G/g1');
+  ok(/front\s+north: its top edge from above/.test(g1) && !/from row G/.test(g1),
+     `and g1's own facing=up as north  (${g1.slice(0, 200).replace(/\n/g, ' | ')})`);
+
+  // A facing= that is not a direction is reported on its line.
+  await openLayout(`${FACING_HALL}\n      rack g4 u=42 grid=G4 facing=sideways`);
+  const report = await page.evaluate(() => document.querySelector('#editor-warnings').textContent);
+  ok(/line 19: "g4": facing=sideways is not north, south, east or west/.test(report),
+     `a facing= that is not a direction is reported on its line  (${report.slice(0, 200).replace(/\n/g, ' | ')})`);
+}, { url: '?layout=examples/tiles.dc&view=plan' });
+
 // ------------------------------------------------------------------ done
 
 await finish();

@@ -11,9 +11,10 @@
 // attribute keys and values, net names, container kinds already in use), so
 // the vocabulary of *this* layout is always on the list.
 
-// What a #~detail line may not set, which it is never offered, and the
-// corners tile_start= takes: the parser's own lists, so the two cannot drift.
-import { DETAIL_REFUSED, TILE_STARTS } from './parse.js';
+// What a #~detail line may not set, which it is never offered, the corners
+// tile_start= takes and the sides facing= names: the parser's own lists, so
+// the two cannot drift.
+import { DETAIL_REFUSED, FACINGS, TILE_STARTS } from './parse.js';
 
 const KINDS = [
   ['dc', 'the root'],
@@ -62,6 +63,7 @@ const ELEMENT_KEYS = [
   ['grid=', 'the floor tile a rack stands on, as one value: grid=R154 is tile_row=R tile_col=154'],
   ['tile=', 'how big a floor tile is, on a layout=tiles room line: tile=600mm, 60cm, 0.6m, 24in or 2ft -- the plan view is drawn to it'],
   ['footprint=', 'the floor a rack covers in a layout=tiles room, across then deep: footprint=1x2 tiles, or footprint=600x1200mm'],
+  ['facing=', 'which way a rack’s front is from above: north, south, east or west (up, down, right, left on the page); on a row, every rack in it'],
 ];
 
 const NET_KEYS = [
@@ -255,7 +257,7 @@ export function suggestionsFor(text, caret) {
       if (key) {
         options = valueOptions(key, {
           dir: DIRS, align: ALIGNS, spread: SPREADS, layout: LAYOUTS, tile_start: TILE_STARTS,
-          tile: TILE_SIZES, footprint: FOOTPRINTS,
+          tile: TILE_SIZES, footprint: FOOTPRINTS, facing: FACINGS,
           seq: [...h.kinds], ...(h.models.size ? { model: [...h.models] } : {}),
         }, h);
       } else {
@@ -435,7 +437,7 @@ const REFERENCE = [
     ['room DH1 spread=yes', 'each row as wide as the room, its racks spaced evenly from edge to edge; inherited by all beneath'],
     ['spread=no', 'not this one or anything beneath it (spread=yes further down turns it on again)', true],
   ]],
-  ['Floor tiles', 'A room with layout=tiles stands each rack at its floor tile; empty tiles and empty rows of tiles are gaps. None of these inherit.', [
+  ['Floor tiles', 'A room with layout=tiles stands each rack at its floor tile; empty tiles and empty rows of tiles are gaps. None of these inherit but facing=.', [
     ['room HC42 layout=tiles', 'racks by floor tile: the room is as big as its outermost racks'],
     ['rack AI_HC_42_R154_73 u=48 tile_row=R tile_col=154', 'on tile R154: row R down the side, tile 154 along the top'],
     ['rack AI_HC_42_R154_73 u=48 grid=R154', 'the same tile as one value: its row letters, then its tile number'],
@@ -446,6 +448,9 @@ const REFERENCE = [
     ['tile=24in', 'or in mm, cm, m or ft: 600mm, 60cm, 0.6m, 2ft', true],
     ['rack AI_HC_42_Q157_68 u=48 grid=Q157 footprint=1x2', 'one tile across and two deep: from above it covers Q157 and R157'],
     ['footprint=800x1200mm', 'or its real size, rounded up to whole tiles and drawn as big as it is', true],
+    ['row R facing=south', 'every rack in row R has its front to the south -- the bottom edge from above, drawn as a bar'],
+    ['facing=north', 'or south, east, west -- up, down, right, left on the page; a rack’s own wins over its row’s', true],
+    ['row T facing=north', 'facing row R across an empty row of tiles: that row is a cold aisle (backs both to it: a hot one)'],
   ]],
   ['Ranges', 'Expand in the id position; children are created once per expansion.', [
     ['[01..20]', 'zero-padding kept', true],
