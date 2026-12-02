@@ -19,7 +19,7 @@ hostnames on request.
 
 No build step, no dependencies, no server-side anything. Static files only.
 
-Current version **1.65.0** — see [CHANGELOG.md](CHANGELOG.md). One number
+Current version **1.66.0** — see [CHANGELOG.md](CHANGELOG.md). One number
 covers the viewer, the file formats and the tools; the formats are the
 compatibility promise, so a file that loads today loads on every later 1.x
 ([how a release is cut](docs/releasing.md)).
@@ -271,6 +271,7 @@ made either. A condition that cannot be read is reported and ignored, and
   [`cell`](#an-element-at-a-numbered-cell-cell), and the
   [floor tile](#racks-at-their-floor-tiles-layouttiles) keys `layout`,
   `tile_start`, `tile_row` and `tile_col` — do not inherit.
+  [`spread`](#as-wide-as-the-parent-spread) is the one layout key that does.
 - Attributes the viewer does not draw are still worth writing: they show in
   the inspector, and other tools read the same file. `nic_gbps=` on servers
   and `uplinks=` / `uplink_gbps=` on racks are the hardware binnacle's
@@ -333,6 +334,56 @@ made either. A condition that cannot be read is reported and ignored, and
   and a net's `width` between 0.1 and 100. Anything else
   is reported and ignored rather than quietly coerced — `u=1e9` used to read
   as 1 and `u=-5` drew a rack of negative height.
+
+### As wide as the parent: `spread=`
+
+`spread=yes` on a line makes that element, and everything beneath it, take
+the width its parent has, with what is in it spaced evenly across that
+width. `spread=no` turns it off for an element and everything beneath it,
+and a `spread=yes` further down turns it on again, so any part of the
+hierarchy can be switched either way.
+
+```
+dc IAD1
+  room DH1 spread=yes
+    row A
+      rack R[01..06] u=42
+    row B
+      rack R[01..03] u=42
+    row C spread=no
+      rack R[01..02] u=42
+```
+
+Row A is the widest, so it sets the room's width. Row B is drawn as wide as
+row A, its three racks running from one end of the row to the other with
+equal gaps between them. Row C, with `spread=no`, is drawn as it would be
+without any of this.
+
+- **As wide as its parent:** an element that spreads, and is alone on its
+  line of its parent's children (rows stacked in a room, a network layer
+  stacked over its racks with `cols=1`), is drawn as wide as the room inside
+  its parent when it is narrower.
+- **Its contents evenly spaced:** each line of children of an element that
+  spreads runs across its whole width: the first at its left edge, the last
+  at its right, and the same gap between each pair. A line of one child that
+  cannot widen stays where `align=` puts it.
+- **Only widths move.** No height, line or order changes, so nothing moves up
+  or down the page.
+- **What keeps its size:** a rack and what is in it (its width and its U
+  slots), a device — anything with nothing in it, `w=` included — a closed
+  container, and a [`layout=tiles`](#racks-at-their-floor-tiles-layouttiles)
+  room and everything in it.
+- **In a grid with a [named cell](#an-element-at-a-numbered-cell-cell)** the
+  columns stay lined up: the spare width is shared equally between the
+  columns, so the last one ends at the right edge. Children widen only in a
+  grid of one column, where each is alone on its line.
+- **A file without `spread=yes` draws exactly as before.** A value other than
+  `yes` or `no` (in any case) is reported on its line and read as `no`, for
+  that element and beneath it.
+- **It stays on the element's own line.** A [`#~detail`](#the-details-part)
+  line may not set it, and `dccompact` keeps it on the line.
+- **Older viewers** read it as an ordinary attribute, show it in the
+  inspector, and draw as before.
 
 ### An element at a numbered cell: `cell=`
 
