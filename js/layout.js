@@ -31,10 +31,13 @@ export const labelOf = (kind) => pick(LABEL, kind);
 /**
  * @param root       root element
  * @param isVisible  (el) => boolean; invisible elements are removed from the flow
+ * @param plan       true: every layout=tiles room is drawn from above (DV-021)
  * @returns          {w, h} of the root box
  */
-export function layout(root, isVisible = () => true) {
+export function layout(root, isVisible = () => true, { plan = false } = {}) {
   spreadSeen = false;
+  planView = !!plan;
+  planDepth = 0;
   measure(root, isVisible);
   // spread=yes is a second pass, from the top down: what an element may widen
   // to is its parent's width, which measuring from the bottom up does not
@@ -53,6 +56,12 @@ function visibleChildren(el, isVisible) {
 }
 
 function measure(el, isVisible) {
+  if (el.footprint) el.footprint = false;
+  // In a tile room seen from above, a rack is the square it stands on.
+  if (planDepth && el.kind === 'rack') {
+    measureFootprint(el);
+    return;
+  }
   const kids = visibleChildren(el, isVisible);
   el.shown = kids;
   if (el.flow) el.flow = null;
@@ -451,6 +460,28 @@ const AXIS_TOP = 14;                      // the tile numbers, along the top of 
 const AXIS_SIDE = 26;                     // the row letters, down its side
 const SIDE_GAP = GAP.default * 2;         // between the grid and what has no tile
 
+// ---------------------------------------------------------------- the plan view
+
+// The plan view (DV-021) draws every tile room from above: tiles are square,
+// each rack is the square of the tile it stands on, with nothing drawn in it
+// (its readings paint it, as a closed rack's do), and the lines of tiles
+// touch, so the hall is as deep on the page as it is wide on the floor. Rows
+// keep their frames and their bands, which fall in the aisle above them.
+const PLAN_GAP = GAP.rack;                // between two racks' squares
+const PLAN_LEAD = LABEL.row + PAD.row;    // above the first line: its rows' bands
+
+let planView = false;   // this layout draws tile rooms from above
+let planDepth = 0;      // > 0 while measuring inside such a room
+
+/** A rack seen from above: one tile's square, its contents not laid out. */
+function measureFootprint(el) {
+  el.shown = [];
+  el.footprint = true;
+  if (el.flow) el.flow = null;
+  if (el.tileView) el.tileView = null;
+  el.box = { x: 0, y: 0, w: RACK_W, h: RACK_W };
+}
+
 /** A rack's height when it is open, whether it is or not: what sets the line height. */
 const rackHeight = (rack) => labelOf('rack') + (rack.uHeight || 42) * U_PX + padOf('rack') * 2;
 
@@ -478,6 +509,19 @@ function tileRacksIn(el, out = []) {
  * parent, so `place` and everything after it work as they always have.
  */
 function measureTiles(room, kids, isVisible) {
+  if (!planView) {
+    tileLayout(room, kids, isVisible, false);
+    return;
+  }
+  planDepth++;
+  try {
+    tileLayout(room, kids, isVisible, true);
+  } finally {
+    planDepth--;
+  }
+}
+
+function tileLayout(room, kids, isVisible, plan) {
   const t = room.tiles;
   // The grid is every rack in the room with a tile, shown or not, so closing
   // a row or filtering never moves a rack: what is hidden leaves a gap.
@@ -498,10 +542,18 @@ function measureTiles(room, kids, isVisible) {
   const cols = t.racks.length ? colMax - colMin + 1 : 0;
   const pad = padOf(room.kind);
   const label = labelOf(room.kind);
-  const colPitch = RACK_W + TILE_GAP;
-  const rowPitch = LINE_TOP + tallest + LINE_BOTTOM + LINE_GAP;
+  // From above, a line of tiles is a rack's square deep, and the rows' bands
+  // sit in the aisle above their racks (PLAN_LEAD above the first line);
+  // from the front, a line is a rack tall with its row's band inside it.
+  const lineTop = plan ? 0 : LINE_TOP;
+  const lineH = plan ? RACK_W : tallest;
+  const colGap = plan ? PLAN_GAP : TILE_GAP;
+  const rowGap = plan ? PLAN_GAP : LINE_GAP;
+  const lead = plan ? PLAN_LEAD : 0;
+  const colPitch = RACK_W + colGap;
+  const rowPitch = plan ? RACK_W + PLAN_GAP : LINE_TOP + tallest + LINE_BOTTOM + LINE_GAP;
   const gridX = pad + AXIS_SIDE;
-  const gridY = label + pad + AXIS_TOP;
+  const gridY = label + pad + AXIS_TOP + lead;
   // The top-left corner of a tile's place in its line.
   const cellOf = ({ row, col }) => ({
     x: gridX + (t.flipX ? colMax - col : col - colMin) * colPitch,
@@ -535,8 +587,9 @@ function measureTiles(room, kids, isVisible) {
         return null;
       }
       const cell = cellOf(el.tile);
-      // Standing on the floor of its line, as racks in a row do.
-      const y = cell.y + LINE_TOP + tallest - el.box.h;
+      // Standing on the floor of its line, as racks in a row do; from above,
+      // covering its tile.
+      const y = cell.y + lineTop + lineH - el.box.h;
       at.set(el, { x: cell.x, y });
       racks.push(el);
       return { x0: cell.x, y0: y, x1: cell.x + el.box.w, y1: y + el.box.h };
@@ -553,8 +606,8 @@ function measureTiles(room, kids, isVisible) {
       let ext = null;
       for (const rack of tileRacksIn(el)) {
         const cell = cellOf(rack.tile);
-        const top = cell.y + LINE_TOP;
-        ext = union(ext, { x0: cell.x, y0: top, x1: cell.x + RACK_W, y1: top + tallest });
+        const top = cell.y + lineTop;
+        ext = union(ext, { x0: cell.x, y0: top, x1: cell.x + RACK_W, y1: top + lineH });
       }
       if (!ext) {
         measure(el, isVisible);
@@ -583,15 +636,17 @@ function measureTiles(room, kids, isVisible) {
   };
   for (const child of kids) visit(child);
 
-  let right = gridX + (cols ? cols * colPitch - TILE_GAP : 0);
-  let bottom = gridY + (rows ? rows * rowPitch - LINE_GAP : 0);
+  let right = gridX + (cols ? cols * colPitch - colGap : 0);
+  let bottom = gridY + (rows ? rows * rowPitch - rowGap : 0);
+  // A row's frame reaches its padding past the last line of racks.
+  if (plan && rows) bottom += PAD.row;
   let side = null;
   if (beside.length) {
     // A wrapping grid of its own, right of the tiles; or where the tiles
     // would be, when no rack has one.
     const gap = GAP.default;
     const sx = cols ? right + SIDE_GAP : pad;
-    const sy = cols ? gridY : label + pad;
+    const sy = cols ? gridY - lead : label + pad;
     const per = Math.max(1, Math.ceil(Math.sqrt(beside.length)));
     let x = sx;
     let y = sy;
@@ -637,7 +692,8 @@ function measureTiles(room, kids, isVisible) {
     items: [...closed, ...racks, ...beside],
     grid: {
       x: gridX, y: gridY, rows, cols, colPitch, rowPitch, rowMin, rowMax, colMin, colMax,
-      flipX: t.flipX, flipY: t.flipY, rackTop: LINE_TOP, tallest, axisTop: AXIS_TOP, axisSide: AXIS_SIDE,
+      flipX: t.flipX, flipY: t.flipY, rackTop: lineTop, tallest: lineH, axisTop: AXIS_TOP, axisSide: AXIS_SIDE,
+      lead, plan,
     },
     side,
   };
@@ -649,6 +705,22 @@ function place(el, x, y) {
   for (const child of el.shown || []) {
     place(child, x + child.rel.x, y + child.rel.y);
   }
+}
+
+/**
+ * Where an element is drawn: itself, or the outermost closed container -- or
+ * rack seen from above (DV-021) -- that it is inside, since neither lays out
+ * what is in it; null when it, or anything it is in, is hidden. What is inside
+ * one keeps the box it had the last time it was laid out, so this, not its
+ * own box, is where a cable to it lands and where it is outlined.
+ */
+export function drawnAs(node, isVisible = () => true) {
+  let top = isVisible(node) ? node : null;
+  for (let p = node.parent; p; p = p.parent) {
+    if (!isVisible(p)) return null;
+    if (p.collapsed || p.footprint) top = p;
+  }
+  return top;
 }
 
 /** Centre point of an element's box, used as a link endpoint. */

@@ -41,6 +41,8 @@ const THEMES = {
     cableLabelInk: '#f0f6fc',
     match: '#4fa3ff',
     emptyFill: 'rgba(255,255,255,0.04)',
+    // The tiles of a hall seen from above (DV-021), under its racks.
+    tileLine: 'rgba(255,255,255,0.07)',
   },
   light: {
     bg: '#f6f8fa',
@@ -61,6 +63,7 @@ const THEMES = {
     cableLabelInk: '#1f2328',
     match: '#0969da',
     emptyFill: 'rgba(0,0,0,0.04)',
+    tileLine: 'rgba(0,0,0,0.09)',
   },
 };
 const THEME = { ...THEMES.dark };
@@ -141,8 +144,19 @@ export class Renderer {
     this.camera.y += before.y - after.y;
   }
 
+  /**
+   * What is drawn for an element: itself, or the closed container -- or the
+   * rack seen from above (DV-021) -- that stands in for it; null when the
+   * filter hides it. An element inside one was not laid out, so its own box
+   * is where it stood the last time it was.
+   */
+  standIn(el) {
+    const s = this.state;
+    return el && typeof s.drawnEndpoint === 'function' ? s.drawnEndpoint(el) : el;
+  }
+
   fit(el) {
-    const target = el || this.state.model.root;
+    const target = (el && this.standIn(el)) || el || this.state.model.root;
     if (!target || !target.box) return;
     const w = this.canvas.clientWidth;
     const h = this.canvas.clientHeight;
@@ -338,8 +352,9 @@ export class Renderer {
 
     const children = el.shown || [];
     // An empty rack is drawn as a rack -- its frame and the name in its band
-    // -- not as one solid device the height of forty-two of them.
-    const isLeaf = children.length === 0 && !(el.kind === 'rack' && !el.children.length);
+    // -- not as one solid device the height of forty-two of them. Seen from
+    // above (a footprint, DV-021), every rack is one block, as a closed one is.
+    const isLeaf = children.length === 0 && (el.footprint || !(el.kind === 'rack' && !el.children.length));
 
     this.ctx.globalAlpha = dim ? 0.16 : 1;
 
@@ -395,9 +410,38 @@ export class Renderer {
    * first, so no rack is ever painted over.
    */
   drawTiles(room, tiles) {
+    if (tiles.grid.plan) this.drawTileFloor(room, tiles.grid);
     this.drawTileAxes(room, tiles);
     for (const level of tiles.levels) this.drawElement(level, true);
     for (const item of tiles.items) this.drawElement(item);
+  }
+
+  /**
+   * The floor of a tile room seen from above: an outline for each tile in
+   * view, so an empty tile reads as floor and the racks as standing on it.
+   * Only once a tile is big enough on screen to be worth a line.
+   */
+  drawTileFloor(room, grid) {
+    if (!grid.rows || !grid.cols || grid.colPitch * this.camera.scale < 6) return;
+    const v = this.view;
+    const gx = room.box.x + grid.x;
+    const gy = room.box.y + grid.y;
+    // The tile at a distance into the grid, held to 0..most.
+    const tileAt = (from, pitch, most) => Math.max(0, Math.min(most, Math.floor(from / pitch)));
+    const c0 = tileAt(v.x0 - gx, grid.colPitch, grid.cols);
+    const c1 = tileAt(v.x1 - gx, grid.colPitch, grid.cols - 1);
+    const r0 = tileAt(v.y0 - gy, grid.rowPitch, grid.rows);
+    const r1 = tileAt(v.y1 - gy, grid.rowPitch, grid.rows - 1);
+    if (c0 > c1 || r0 > r1) return;
+    const ctx = this.ctx;
+    const size = RACK_W;
+    ctx.beginPath();
+    for (let r = r0; r <= r1; r++) {
+      for (let c = c0; c <= c1; c++) ctx.rect(gx + c * grid.colPitch, gy + r * grid.rowPitch, size, size);
+    }
+    ctx.strokeStyle = THEME.tileLine;
+    ctx.lineWidth = 1 / this.camera.scale;
+    ctx.stroke();
   }
 
   /**
@@ -417,7 +461,9 @@ export class Renderer {
     ctx.fillStyle = THEME.inkDim;
     ctx.textAlign = 'center';
     const topPx = grid.axisTop * scale * 0.8;
-    const stripY = gy - grid.axisTop / 2;
+    // Seen from above, the first line's rows have their bands between the
+    // numbers and the racks.
+    const stripY = gy - (grid.lead || 0) - grid.axisTop / 2;
     if (grid.cols && topPx >= 6 && grid.colPitch * scale >= 14 && stripY >= v.y0 - grid.axisTop && stripY <= v.y1 + grid.axisTop) {
       ctx.font = font(Math.min(TEXT_MAX, topPx));
       const first = Math.max(0, Math.floor((v.x0 - gx) / grid.colPitch));
@@ -1392,8 +1438,9 @@ export class Renderer {
     // Picks: a solid outline and their number, so the inspector's list and
     // the floor can be matched up.
     const picked = this.state.picked || [];
-    picked.forEach((el, i) => {
-      if (!el.box || !this.intersects(el.box)) return;
+    picked.forEach((pick, i) => {
+      const el = this.standIn(pick);
+      if (!el || !el.box || !this.intersects(el.box)) return;
       const b = el.box;
       ctx.setLineDash([]);
       ctx.strokeStyle = THEME.picked;
@@ -1409,10 +1456,11 @@ export class Renderer {
       ctx.textAlign = 'left';
       ctx.fillText(label, b.x + 3 / scale, b.y - px * 0.62);
     });
-    for (const [el, color, width] of [
+    for (const [which, color, width] of [
       [this.hover, THEME.hover, 1.5],
       [this.state.selected, THEME.selected, 2.5],
     ]) {
+      const el = this.standIn(which);
       if (!el || !el.box || !this.intersects(el.box)) continue;
       ctx.strokeStyle = color;
       ctx.lineWidth = width / scale;
