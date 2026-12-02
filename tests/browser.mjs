@@ -3660,6 +3660,46 @@ await test('a slow wiring says why', async () => {
   ok(/path=, name=, id=/.test(report), 'and what to write to make it quick');
 });
 
+// spread=yes (DV-019): a room whose rows have six and three racks draws the
+// short row as wide as the long one, its three racks from edge to edge.
+// Where each rack is drawn is worked out with the viewer's own modules and
+// the page's own fit, then clicked: the page must pick the last rack of the
+// short row where it now stands, and find only the row where it stood.
+await test('spread=yes draws a short row as wide as the room', async () => {
+  const { layout } = await import(join(root, 'js/layout.js'));
+  const text = ['dc D', '  room R spread=yes', '    row A', '      rack a[1..6] u=8',
+    '    row B', '      rack b[1..3] u=8'].join('\n');
+  await openLayout(text);
+  ok(await page.evaluate(() => document.querySelector('#notices').hidden), 'it loads with no warning');
+  const model = parseLayout(text);
+  layout(model.root);
+  const plain = parseLayout(text.replace(' spread=yes', ''));
+  layout(plain.root);
+  await key('0');
+  await page.waitForTimeout(300);
+  const view = await page.evaluate(() => {
+    const c = document.querySelector('#view');
+    const r = c.getBoundingClientRect();
+    return { left: r.left, top: r.top, w: c.clientWidth, h: c.clientHeight };
+  });
+  const { w, h } = model.root.box;
+  const scale = Math.min((view.w - 48) / w, (view.h - 48) / h);
+  const camX = w / 2 - view.w / 2 / scale;
+  const camY = h / 2 - view.h / 2 / scale;
+  const toScreen = (x, y) => ({ x: view.left + (x - camX) * scale, y: view.top + (y - camY) * scale });
+  const middle = (b) => toScreen(b.x + b.w / 2, b.y + b.h / 2);
+  const selectedAt = async (p) => {
+    await page.mouse.click(p.x, p.y);
+    await page.waitForTimeout(250);
+    return (/^(\S+)/.exec((await page.evaluate(() => document.querySelector('#inspector').innerText)).trim()) || [])[1];
+  };
+  const [a6, b3] = ['D/R/A/a6', 'D/R/B/b3'].map((k) => model.byKey.get(k).box);
+  ok(Math.abs((b3.x + b3.w) - (a6.x + a6.w)) < 1e-9, 'worked out with the modules: b3 ends where a6 does');
+  eq(await selectedAt(middle(b3)), 'b3', 'clicked where the spread row puts it, the page picks rack b3');
+  eq(await selectedAt(middle(plain.byKey.get('D/R/B/b3').box)), 'B', 'and where b3 stood without spread, there is only row B');
+  eq(await selectedAt(middle(a6)), 'a6', 'the long row is where it was');
+});
+
 // grid= (DV-020): the tile example with each rack's two tile values written
 // as one, grid=R154, draws every rack at its tile. Where the page puts each
 // rack is worked out with the viewer's own modules and the page's own fit,

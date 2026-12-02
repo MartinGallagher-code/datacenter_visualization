@@ -37,6 +37,7 @@ const ELEMENT_KEYS = [
   ['dir=', 'layout direction: x or y'],
   ['gap=', 'space between children; 0 packs them'],
   ['align=', 'center, left or right: where each line of children sits'],
+  ['spread=', 'yes: as wide as its parent, its children spaced evenly across it; inherited, and no turns it off beneath'],
   ['cables=', 'bus: cables meet it along its length, square to it; sides (the default): at its sides'],
   ['if=', 'make this line only where it holds: if={row}=1, if={row}!=1'],
   ['color=', 'fill colour: #4fa3ff, teal, rgb(1,2,3)'],
@@ -105,6 +106,7 @@ const STYLES = ['solid', 'dashed'];
 const YES_NO = ['yes', 'no', 'true', 'false'];
 const DIRS = ['x', 'y'];
 const ALIGNS = ['center', 'left', 'right'];
+const SPREADS = ['yes', 'no'];
 const LAYOUTS = ['tiles'];
 const SPEEDS = ['1', '10', '25', '40', '100', '200', '400', '800'];   // common port speeds, Gb/s
 
@@ -248,7 +250,7 @@ export function suggestionsFor(text, caret) {
     } else {
       if (key) {
         options = valueOptions(key, {
-          dir: DIRS, align: ALIGNS, layout: LAYOUTS, tile_start: TILE_STARTS,
+          dir: DIRS, align: ALIGNS, spread: SPREADS, layout: LAYOUTS, tile_start: TILE_STARTS,
           seq: [...h.kinds], ...(h.models.size ? { model: [...h.models] } : {}),
         }, h);
       } else {
@@ -414,7 +416,7 @@ const REFERENCE = [
     ['node u[01..40] name={room}{rack}{id}', 'flat hostnames like wr12r06u15'],
     ['dcm [1..2] name=dcm-{dcm}', 'a kind’s own placeholder: dcm-1, dcm-2'],
   ]],
-  ['Layout', 'Shape a container; none of these inherit.', [
+  ['Layout', 'Shape a container; none of these inherit except spread=.', [
     ['cols=1', 'one column: children stacked', true],
     ['room 1 cell=6', 'at cell 6 of its parent’s grid, counted from 1 at the top left; the others fill the free cells in order'],
     ['dir=x', 'one line, left to right', true],
@@ -425,6 +427,8 @@ const REFERENCE = [
     ['node BUSWAY w=200 cables=bus +switch', 'a busway along a row: each rack’s cable drops straight onto it'],
     ['cage C u=60', 'a container at least 60U tall'],
     ['row [1..4] cols=1 align=center', 'a row stacked: network layer over its racks'],
+    ['room DH1 spread=yes', 'each row as wide as the room, its racks spaced evenly from edge to edge; inherited by all beneath'],
+    ['spread=no', 'not this one or anything beneath it (spread=yes further down turns it on again)', true],
   ]],
   ['Floor tiles', 'A room with layout=tiles stands each rack at its floor tile; empty tiles and empty rows of tiles are gaps. None of these inherit.', [
     ['room HC42 layout=tiles', 'racks by floor tile: the room is as big as its outermost racks'],

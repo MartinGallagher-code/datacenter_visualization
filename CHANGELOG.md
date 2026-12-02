@@ -30,8 +30,35 @@ A rack's floor tile as one value, `grid=` (DV-020).
   the inspector. It does not inherit, a `#~detail` line may not set it,
   `dccompact` keeps it on its line, and the editor completes it and the
   Syntax panel shows it.
-- Opened from the same main as 1.66.0 (DV-019); whichever of the two merges
-  second is rebased onto the other.
+- Follows 1.66.0 (DV-019), which reached `main` first; the two were built
+  side by side from 1.65.0 and merged together here.
+## 1.66.0 — 2026-12-01
+
+`spread=yes`: an element as wide as its parent, its contents evenly spaced
+(DV-019).
+
+- **`spread=yes` on any line** makes that element, and everything beneath it,
+  spread. `spread=no` turns it off for an element and everything beneath it,
+  and a `spread=yes` further down turns it on again. It is the one layout key
+  that inherits.
+- **As wide as its parent:** an element that spreads, alone on its line of
+  its parent's children and narrower than the room inside its parent, is
+  drawn as wide as that room. Rows of six and three racks in one room come
+  out the same width.
+- **Its contents evenly spaced:** each line of children of an element that
+  spreads runs across its whole width, the first at its left edge, the last
+  at its right, with the same gap between each pair: the three racks run
+  from one end of the row to the other, and a network layer stacked over its
+  racks (`row … cols=1`) widens to their width with its spines spaced along
+  it.
+- **Only widths move.** Heights, lines and order stay as they are. A rack
+  and what is in it, a device, `w=` included, a closed container and a
+  `layout=tiles` room keep their size and placement. In a grid with a named
+  cell the columns stay lined up, the spare width shared between them.
+- **A file without `spread=yes` lays out exactly as before**, and no slower.
+  A value other than yes or no is reported once on its line and read as no.
+  A `#~detail` line may not set it, `dccompact` keeps it on its line, and the
+  editor completes it and the Syntax panel shows it.
 
 ## 1.65.0 — 2026-12-01
 
