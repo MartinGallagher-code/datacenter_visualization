@@ -469,17 +469,62 @@ const SIDE_GAP = GAP.default * 2;         // between the grid and what has no ti
 // keep their frames and their bands, which fall in the aisle above them.
 const PLAN_GAP = GAP.rack;                // between two racks' squares
 const PLAN_LEAD = LABEL.row + PAD.row;    // above the first line: its rows' bands
+export const PLAN_PITCH = RACK_W + PLAN_GAP;   // one tile from above, either way
 
 let planView = false;   // this layout draws tile rooms from above
 let planDepth = 0;      // > 0 while measuring inside such a room
 
-/** A rack seen from above: one tile's square, its contents not laid out. */
+/**
+ * A rack's size from above (DV-022): the square of its tile, or with a
+ * footprint= as much of the floor as that says -- whole tiles touching, as
+ * two racks' squares would, or its real size where it gave one, so an
+ * 800 mm rack is a third wider than a 600 mm one.
+ */
+export function planSize(rack) {
+  const s = rack.span;
+  if (!s) return { w: RACK_W, h: RACK_W };
+  return { w: Math.max(4, s.w * PLAN_PITCH - PLAN_GAP), h: Math.max(4, s.d * PLAN_PITCH - PLAN_GAP) };
+}
+
+/** A rack seen from above: what it covers of the floor, its contents not laid out. */
 function measureFootprint(el) {
   el.shown = [];
   el.footprint = true;
   if (el.flow) el.flow = null;
   if (el.tileView) el.tileView = null;
-  el.box = { x: 0, y: 0, w: RACK_W, h: RACK_W };
+  const { w, h } = planSize(el);
+  el.box = { x: 0, y: 0, w, h };
+}
+
+// The scale bar under a tile room seen from above, where its tile= gives the
+// tile's real size: a round length, in metres -- or in feet, for a room whose
+// tile is in inches or feet -- the longest that fits in half the grid.
+const SCALE_GAP = 12;                     // between the room's contents and the bar
+const SCALE_BAR = 5;                      // the bar's thickness
+const SCALE_TEXT = 14;                    // under it, its figures
+const SCALE_METRES = [0.5, 1, 2, 5, 10, 20, 50, 100, 200, 500, 1000, 2000, 5000, 10000];
+const SCALE_FEET = [1, 2, 5, 10, 20, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000, 50000];
+
+/**
+ * The bar for a room whose tiles are `size.mm` across, each `pitch` world
+ * units on the page, under a grid `width` units wide: where it starts, how
+ * long it is, how many segments it is cut into, and what it says.
+ */
+export function scaleBar(size, pitch, width) {
+  const feet = size.imperial;
+  const per = (pitch / size.mm) * (feet ? 304.8 : 1000);   // world units in a metre, or a foot
+  const steps = feet ? SCALE_FEET : SCALE_METRES;
+  let value = steps[0];
+  for (const v of steps) if (v * per <= width / 2) value = v;
+  const lead = Number(String(value).replace(/^0\.?0*/, '')[0]);
+  return {
+    w: value * per,
+    h: SCALE_BAR,
+    segments: lead === 5 ? 5 : 2,
+    label: `${value} ${feet ? 'ft' : 'm'}`,
+    tile: `tile ${size.text}`,
+    textH: SCALE_TEXT,
+  };
 }
 
 /** A rack's height when it is open, whether it is or not: what sets the line height. */
@@ -532,10 +577,13 @@ function tileLayout(room, kids, isVisible, plan) {
   let tallest = 0;
   for (const rack of t.racks) {
     const { row, col } = rack.tile;
+    // From above a rack covers every tile of its footprint (DV-022); from
+    // the front it stands on its own tile, as it always did.
+    const span = plan && rack.span;
     rowMin = Math.min(rowMin, row);
-    rowMax = Math.max(rowMax, row);
+    rowMax = Math.max(rowMax, span ? row + span.rows - 1 : row);
     colMin = Math.min(colMin, col);
-    colMax = Math.max(colMax, col);
+    colMax = Math.max(colMax, span ? col + span.cols - 1 : col);
     tallest = Math.max(tallest, rackHeight(rack));
   }
   const rows = t.racks.length ? rowMax - rowMin + 1 : 0;
@@ -559,6 +607,13 @@ function tileLayout(room, kids, isVisible, plan) {
     x: gridX + (t.flipX ? colMax - col : col - colMin) * colPitch,
     y: gridY + (t.flipY ? rowMax - row : row - rowMin) * rowPitch,
   });
+  // The top-left corner of a rack `w` x `h` seen from above: its own tile is
+  // the corner of its footprint, which runs on along the numbers and the
+  // letters -- right and down the page, unless tile_start= turns them.
+  const planAt = (tile, w, h) => {
+    const cell = cellOf(tile);
+    return { x: t.flipX ? cell.x + RACK_W - w : cell.x, y: t.flipY ? cell.y + RACK_W - h : cell.y };
+  };
 
   const at = new Map();   // element -> its top-left corner, in the room's coordinates
   const levels = [];      // open containers that hold racks: drawn as frames, outermost first
@@ -586,13 +641,13 @@ function tileLayout(room, kids, isVisible, plan) {
         beside.push(el);
         return null;
       }
-      const cell = cellOf(el.tile);
       // Standing on the floor of its line, as racks in a row do; from above,
-      // covering its tile.
-      const y = cell.y + lineTop + lineH - el.box.h;
-      at.set(el, { x: cell.x, y });
+      // covering its tile, or every tile of its footprint.
+      const cell = cellOf(el.tile);
+      const spot = plan ? planAt(el.tile, el.box.w, el.box.h) : { x: cell.x, y: cell.y + lineTop + lineH - el.box.h };
+      at.set(el, spot);
       racks.push(el);
-      return { x0: cell.x, y0: y, x1: cell.x + el.box.w, y1: y + el.box.h };
+      return { x0: spot.x, y0: spot.y, x1: spot.x + el.box.w, y1: spot.y + el.box.h };
     }
     // A tile room of its own, or anything with nothing in it, has no tile.
     if (el.tiles || !el.children.length) {
@@ -605,6 +660,12 @@ function tileLayout(room, kids, isVisible, plan) {
       // is opened again where it stands.
       let ext = null;
       for (const rack of tileRacksIn(el)) {
+        if (plan) {
+          const { w, h } = planSize(rack);
+          const p = planAt(rack.tile, w, h);
+          ext = union(ext, { x0: p.x, y0: p.y, x1: p.x + w, y1: p.y + h });
+          continue;
+        }
         const cell = cellOf(rack.tile);
         const top = cell.y + lineTop;
         ext = union(ext, { x0: cell.x, y0: top, x1: cell.x + RACK_W, y1: top + lineH });
@@ -669,6 +730,16 @@ function tileLayout(room, kids, isVisible, plan) {
     side = { x: sx, y: sy };
   }
 
+  // A room whose tile= gives its tile's real size has, from above, a scale
+  // bar under everything else in it, starting under the grid's first tile.
+  let scale = null;
+  if (plan && t.size && cols) {
+    const bar = scaleBar(t.size, colPitch, cols * colPitch - colGap);
+    scale = { ...bar, x: gridX, y: bottom + SCALE_GAP };
+    bottom = scale.y + bar.h + bar.textH;
+    right = Math.max(right, gridX + bar.w);
+  }
+
   const origin = { x: 0, y: 0 };
   for (const list of [levels, closed, racks, beside]) {
     for (const el of list) {
@@ -696,6 +767,7 @@ function tileLayout(room, kids, isVisible, plan) {
       lead, plan,
     },
     side,
+    scale,
   };
 }
 

@@ -26,6 +26,7 @@ import { FORMS, wiredFloor, wiredLayout, wiredLines } from './wired.mjs';
 import {
   parseLayout, isColor, looksLikeLayout, LINK_OPTS, NUMBERS, portsUsed, readBreakout, readBytes, readDuration, readPorts,
   TILE_COL_MAX, TILE_ROW_LETTERS, TILE_STARTS, tileColNumber, tileGrid, tileRowLetters, tileRowNumber,
+  DETAIL_REFUSED, FOOTPRINT_TILES, readFootprint, readLength, TILE_MM, tilesCovered,
 } from '../js/parse.js';
 import {
   parseResults, bindOverlay, overlayValue, AGGREGATIONS, extent,
@@ -33,7 +34,7 @@ import {
   valueWithUnit, NO_VALUE, recomputeDomain, readNumber, clearOverlayCache,
   readingText, offScale, tailIsOdd, NORMAL_BEYOND_2SD, receivedFlow,
 } from '../js/results.js';
-import { drawnAs, layout, padOf, RACK_W, U_PX } from '../js/layout.js';
+import { drawnAs, layout, padOf, PLAN_PITCH, planSize, RACK_W, scaleBar, U_PX } from '../js/layout.js';
 import { routesBetween } from '../js/paths.js';
 import {
   Renderer, capacityWidth, changeColor, labelFigure, LOAD_COLORS, linkSummary, loadColor, sharesLineage, spliceSummary,
@@ -1982,7 +1983,13 @@ const segsOf = (cache, net) => {
     const ex = parseLayout(readFileSync(join(root, 'examples/tiles.dc'), 'utf8'));
     plan(ex);
     const racks = ex.all.filter((el) => el.kind === 'rack');
-    eq(racks.filter((r) => r.footprint && r.box.w === RACK_W && r.box.h === RACK_W).length, racks.length, 'examples/tiles.dc: every rack a square');
+    // Its two spine racks are a tile across and two deep (DV-022).
+    const deep = racks.filter((r) => r.span);
+    eq(deep.map((r) => r.id), ['AI_HC_42_Q157_68', 'AI_HC_42_Q158_69'], 'examples/tiles.dc: the spine racks have a footprint');
+    eq(racks.filter((r) => !r.span && r.footprint && r.box.w === RACK_W && r.box.h === RACK_W).length, racks.length - 2,
+       'examples/tiles.dc: every other rack a square');
+    eq(deep.map((r) => [r.footprint, r.box.w, r.box.h]), [[true, RACK_W, 2 * PLAN_PITCH - 2], [true, RACK_W, 2 * PLAN_PITCH - 2]],
+       'and each spine a tile across and two deep');
     const ab = (name) => ex.all.find((el) => el.id === name).box;
     const g = ex.byKey.get('B42/HC42').tileView.grid;
     eq([ab('AI_HC_42_R154_73').x - ab('AI_HC_42_P150_56').x, ab('AI_HC_42_R154_73').y - ab('AI_HC_42_P150_56').y],
@@ -1996,6 +2003,292 @@ const segsOf = (cache, net) => {
     const torRacks = ex.all.filter((el) => el.attrs.role === 'tor').map((el) => el.parent);
     eq([torRacks.length, torRacks.filter((r) => touches('uplink', r)).length], [21, 21], 'every rack’s uplinks leave from its square');
   }
+}
+
+// ------------------------------------------ tile size and footprints (DV-022)
+// tile= on a layout=tiles room line is how big its floor tiles really are,
+// and footprint= on a rack how much of the floor it covers: in tiles, or in
+// real units rounded up to whole tiles. From above a rack covers every tile
+// of its footprint and is drawn as big as it is, and a room with tile= has a
+// scale bar under it; from the front nothing moves.
+{
+  const tileRoom = (lines, room = 'room H layout=tiles') => parseLayout(['dc D', `  ${room}`, ...lines.map((l) => `    ${l}`)].join('\n'));
+  const plan = (m) => layout(m.root, undefined, { plan: true });
+  const boxOf = (m, key) => ({ ...m.byKey.get(key).box });
+  const spanOf = (m, key) => m.byKey.get(key).span || null;
+  const allBoxes = (m) => JSON.stringify(m.all.map((el) => [el.key, el.box]));
+  const round = (v) => (v === null ? null : Math.round(v * 1000) / 1000);
+
+  // A length is a number and its unit; a footprint two numbers, in tiles or
+  // with a unit, a unit on one side counting for both.
+  eq(['600mm', '60cm', '0.6m', '24in', '2ft', '600 MM', ' 1.5m ', '.5m'].map((v) => round(readLength(v))),
+     [600, 600, 600, 609.6, 609.6, 600, 1500, 500], 'tile sizes in mm, cm, m, in and ft');
+  eq(['600', 'mm', '6O0mm', '600yd', '', '1e3mm', '-600mm', '600 m m', undefined].map(readLength),
+     [null, null, null, null, null, null, null, null, null], 'and nothing without a unit it knows');
+  const fp = (v) => { const f = readFootprint(v); return f && [round(f.w), round(f.d), f.mm]; };
+  eq(['1x2', '2×1', '3*4', '1X2', ' 2 x 2 '].map(fp), [[1, 2, false], [2, 1, false], [3, 4, false], [1, 2, false], [2, 2, false]],
+     'a footprint in tiles: across, then deep');
+  eq(['600x1200mm', '600mmx1200mm', '600mmx1200', '60x120cm', '0.6x1.2m', '24x48in', '2x4ft', '600 mm x 1200 mm', '24inx1200mm'].map(fp),
+     [[600, 1200, true], [600, 1200, true], [600, 1200, true], [600, 1200, true], [600, 1200, true], [609.6, 1219.2, true],
+      [609.6, 1219.2, true], [600, 1200, true], [609.6, 1200, true]], 'and in real units, in mm');
+  eq(['big', '1x', 'x2', '1x2x3', '600x1200yd', '1,2', '', '1xx2', '1x2 tiles'].map(fp), [null, null, null, null, null, null, null, null, null],
+     'and nothing else');
+  eq([[1200, 600], [609.6, 600], [800, 600], [600, 609.6], [100, 600], [631, 600], [1800, 600], [1830, 600]].map(([mm, t]) => tilesCovered(mm, t)),
+     [2, 1, 2, 1, 1, 2, 3, 3], 'a real size covers whole tiles, the last 5% of a tile let off');
+
+  // tile= on a tile room's line.
+  const sized = (v) => tileRoom(['rack a grid=A1'], `room H layout=tiles tile=${v}`);
+  const sizeOf = (m) => { const t = m.byKey.get('D/H').tiles; return [round(t.mm), t.size && t.size.text, t.size && t.size.imperial]; };
+  eq(['600mm', '60cm', '0.6m', '24in', '2ft', '500MM'].map((v) => sizeOf(sized(v))),
+     [[600, '600 mm', false], [600, '60 cm', false], [600, '0.6 m', false], [609.6, '24 in', true], [609.6, '2 ft', true], [500, '500 mm', false]],
+     'tile= gives the room its tile, as written');
+  ok(['600mm', '24in'].every((v) => !sized(v).warnings.length), 'and parses clean');
+  eq(sizeOf(tileRoom(['rack a grid=A1'])), [TILE_MM, null, null], 'with none, a tile is 600 mm and the room has no size of its own');
+  eq(['600', '5m', '50mm', 'R154'].map((v) => sized(v).warnings),
+     [['line 2: "H": tile=600 is not a length -- write it with its unit, as tile=600mm, 60cm, 0.6m, 24in or 2ft -- ignored'],
+      ['line 2: "H": tile=5m is outside 100mm..3m -- ignored'],
+      ['line 2: "H": tile=50mm is outside 100mm..3m -- ignored'],
+      ['line 2: "H": tile=R154 is not a length -- write it with its unit, as tile=600mm, 60cm, 0.6m, 24in or 2ft -- ignored']],
+     'a tile= that is not a length, or is out of range, is reported');
+  eq(sizeOf(sized('5m')), [TILE_MM, null, null], 'and ignored');
+  const elsewhere = parseLayout(['dc D', '  room H tile=600mm', '    rack r u=42 tile=600mm', '  room T layout=tiles',
+    '    row R tile=0.6m', '      rack s u=42 grid=A1 tile=R154', '      rack t u=42 grid=A2 tile=24in'].join('\n'));
+  eq(elsewhere.warnings, [
+    'line 2: "H": tile= is the size of the floor tiles in a room with layout=tiles, and this line has none -- ignored',
+    'line 5: "R": tile=0.6m is the size of the floor tiles, and goes on the line of room "T" (layout=tiles) -- ignored here',
+    'line 7: "t": tile=24in is the size of the floor tiles, and goes on the line of room "T" (layout=tiles) -- ignored here',
+  ], 'tile= on a room without layout=tiles, and a length in tile= inside a tile room, are reported');
+  eq([elsewhere.byKey.get('D/H/r').attrs.tile, elsewhere.byKey.get('D/T/R/s').attrs.tile], ['600mm', 'R154'],
+     'tile= anywhere else is the note it always was: on a rack outside a tile room, and tile=R154 on one inside');
+  eq(elsewhere.byKey.get('D/T').tiles.size, null, 'and a row inside the room does not size its tiles');
+
+  // footprint= on a rack.
+  const feet = tileRoom(['rack a grid=A1 footprint=1x2', 'rack b grid=A3 footprint=600x1200mm', 'rack c grid=A5 footprint=800x1200mm',
+    'rack d grid=A8 footprint=24x48in', 'rack e grid=A10 footprint=3x1', 'rack f grid=A13'], 'room H layout=tiles');
+  eq(feet.warnings, [], 'racks with footprints in every form parse clean');
+  const sp = (s) => s && [s.cols, s.rows, round(s.w), round(s.d)];
+  eq(['a', 'b', 'c', 'd', 'e', 'f'].map((k) => sp(spanOf(feet, `D/H/${k}`))),
+     [[1, 2, 1, 2], [1, 2, 1, 2], [2, 2, 1.333, 2], [1, 2, 1, 2], [3, 1, 3, 1], null],
+     'each covers whole tiles, its real size held to them; with none, a rack has no span and covers one tile');
+  const inches = tileRoom(['rack a grid=A1 footprint=24x48in', 'rack b grid=A3 footprint=600x1200mm'], 'room H layout=tiles tile=24in');
+  eq(['a', 'b'].map((k) => sp(spanOf(inches, `D/H/${k}`))), [[1, 2, 1, 2], [1, 2, 0.984, 1.969]],
+     'a real size counts against the room\'s own tile: 600 x 1200 mm on 24-inch tiles is one by two');
+
+  const badFeet = tileRoom([
+    'rack a grid=A1 footprint=big', 'rack b grid=A2 footprint=1.5x2', 'rack c grid=A3 footprint=0x2',
+    `rack d grid=A4 footprint=1x${FOOTPRINT_TILES + 1}`, 'rack e grid=A5 footprint=60x1200mm', 'rack f grid=A6 footprint=600x40m',
+    `rack g grid=A${TILE_COL_MAX} footprint=2x1`, 'rack h grid=ZZZZZZZZZZ1 footprint=1x2', 'row R footprint=1x2', '  rack r grid=B1',
+    'rack loose footprint=2x2',
+  ]);
+  eq(badFeet.warnings, [
+    'line 3: rack "a": footprint=big is not a footprint -- write it in tiles across and deep, as footprint=1x2, or in real units, as footprint=600x1200mm (mm, cm, m, in or ft) -- ignored, so it covers one tile',
+    'line 4: rack "b": footprint=1.5x2 is not a whole number of tiles -- give part of a tile in real units, as footprint=900x1200mm -- ignored, so it covers one tile',
+    'line 5: rack "c": footprint=0x2 is outside 1..50 tiles each way -- ignored, so it covers one tile',
+    'line 6: rack "d": footprint=1x51 is outside 1..50 tiles each way -- ignored, so it covers one tile',
+    'line 7: rack "e": footprint=60x1200mm is less than 100mm one way -- ignored, so it covers one tile',
+    'line 8: rack "f": footprint=600x40m covers more than 50 tiles one way, on tiles of 600 mm -- ignored, so it covers one tile',
+    'line 9: rack "g": footprint=2x1 from tile A10000 runs past the last tile (ZZZZZZZZZZ, 10000) -- ignored, so it covers one tile',
+    'line 10: rack "h": footprint=1x2 from tile ZZZZZZZZZZ1 runs past the last tile (ZZZZZZZZZZ, 10000) -- ignored, so it covers one tile',
+    'line 11: "R": footprint= is the floor a rack covers, and this is a row -- ignored; it goes on each rack\'s own line',
+    'line 13: rack "loose" in room "H" (layout=tiles) has no tile_row= or tile_col= -- drawn beside the grid',
+  ], 'each footprint= that cannot be used is reported on its line');
+  eq(['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'].map((k) => [spanOf(badFeet, `D/H/${k}`), !!badFeet.byKey.get(`D/H/${k}`).tile]),
+     ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'].map(() => [null, true]), 'and ignored: each rack still stands on its tile, covering that one');
+  eq(sp(spanOf(badFeet, 'D/H/loose')), [2, 2, 2, 2], 'a rack with no tile keeps its footprint, to be drawn beside the grid at it');
+  const outside = parseLayout(['dc D', '  room H', '    rack r u=42 footprint=nonsense', '    rack s u=42 footprint=1x2'].join('\n'));
+  eq([outside.warnings, spanOf(outside, 'D/H/r'), spanOf(outside, 'D/H/s'), outside.byKey.get('D/H/s').attrs.footprint],
+     [[], null, null, '1x2'], 'outside a tile room footprint= is a note, unread, as a tile is');
+
+  // Not inherited, not from a details line, from a model line if it says.
+  const kept = parseLayout(['dc D', '  room H layout=tiles tile=600mm', '    row R footprint=1x2', '      rack r u=42 grid=A1',
+    '      rack s u=42 grid=A3 footprint=1x2', '#~detail D/H/R/r footprint=2x2 serial=SN1', '#~detail D/H tile=24in'].join('\n'));
+  eq([kept.byKey.get('D/H/R').attrsEff.tile, kept.byKey.get('D/H/R/r').attrsEff.tile, kept.byKey.get('D/H/R/r').attrsEff.footprint,
+    kept.byKey.get('D/H/R/s').attrsInherit.footprint], [undefined, undefined, undefined, undefined],
+     'neither tile= nor footprint= is inherited');
+  eq(kept.warnings.filter((w) => /#~detail/.test(w)), [
+    'line 6: #~detail D/H/R/r: footprint= shapes the floor plan, so it belongs on the element’s own line, not in the details -- ignored',
+    'line 7: #~detail D/H: tile= shapes the floor plan, so it belongs on the element’s own line, not in the details -- ignored',
+  ], 'a details line setting either is reported');
+  eq([spanOf(kept, 'D/H/R/r'), kept.byKey.get('D/H/R/r').attrs.serial, kept.byKey.get('D/H').tiles.size.text], [null, 'SN1', '600 mm'],
+     'and the room and the rack are as their own lines say');
+  ok(['tile', 'footprint'].every((k) => DETAIL_REFUSED.has(k) && STANDARD_KEYS.has(k)), 'both are keys a details line may not set, and dccompact keeps on the line');
+  const modelled = parseLayout(['model deep-rack footprint=1x2', 'dc D', '  room H layout=tiles', '    rack r u=42 grid=A1 model=deep-rack'].join('\n'));
+  eq([modelled.warnings, sp(spanOf(modelled, 'D/H/r'))], [[], [1, 2, 1, 2]], 'a model line can give a rack model its footprint');
+
+  // One rack per tile counts every tile a footprint covers: the first listed
+  // keeps them all, and an overlap is reported once, naming both and the tile.
+  const clash = tileRoom([
+    'rack a grid=A1 footprint=2x2',       // A1 A2 B1 B2
+    'rack b grid=B2',                      // on a tile a covers
+    'rack c grid=A1 footprint=2x2',       // on a's own tile, and three more
+    'rack d grid=C1 footprint=1x1',
+    'rack e grid=D1 footprint=3x1',       // D1 D2 D3
+    'rack f grid=C2 footprint=1x3',       // C2, then D2, which e covers
+    'rack g grid=A4',
+    'rack h grid=A3 footprint=2x1',       // A3, then A4, where g is
+  ]);
+  eq(clash.warnings, [
+    'line 4: rack "b" is on tile B2 in room "H" (layout=tiles), and rack "a" (line 3) already covers it -- one rack per tile, so "b" is drawn beside the grid',
+    'line 5: rack "c" is on tile A1 in room "H" (layout=tiles), and rack "a" (line 3) already is -- one rack per tile, so "c" is drawn beside the grid',
+    'line 8: rack "f" covers tile D2 in room "H" (layout=tiles), and rack "e" (line 7) already covers it -- one rack per tile, so "f" is drawn beside the grid',
+    'line 10: rack "h" covers tile A4 in room "H" (layout=tiles), and rack "g" (line 9) already is -- one rack per tile, so "h" is drawn beside the grid',
+  ], 'every overlap reported once, on the later rack\'s line, naming both racks and the first tile they share');
+  eq(['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'].map((k) => !!clash.byKey.get(`D/H/${k}`).tile), [true, false, false, true, true, false, true, false],
+     'the first listed keeps its tiles; the later rack has none, and is drawn beside the grid');
+  const owner = (letters, n) => clash.byKey.get('D/H').tiles.taken.get(tileRowNumber(letters) * (TILE_COL_MAX + 1) + n);
+  eq([['A', 1], ['A', 2], ['B', 1], ['B', 2], ['C', 2], ['A', 3], ['D', 3]].map(([r, n]) => owner(r, n) && owner(r, n).id),
+     ['a', 'a', 'a', 'a', null, null, 'e'], 'a rack drawn beside the grid takes none of its tiles');
+
+  // From above: the rack covers its tiles, drawn as big as it is.
+  const hall = tileRoom([
+    'rack a grid=A1 footprint=1x2', 'rack b grid=A2', 'rack c grid=A3 footprint=800x1200mm', 'rack d grid=A5 footprint=2x1',
+    'rack z grid=C7',
+  ], 'room H layout=tiles tile=600mm');
+  layout(hall.root);
+  const front = allBoxes(hall);
+  const frontGrid = { ...hall.byKey.get('D/H').tileView.grid };
+  const bare = tileRoom(['rack a grid=A1', 'rack b grid=A2', 'rack c grid=A3', 'rack d grid=A5', 'rack z grid=C7']);
+  layout(bare.root);
+  eq(front, allBoxes(bare), 'from the front a hall with tile= and footprints draws exactly as one without');
+  eq([frontGrid.rows, frontGrid.cols, hall.byKey.get('D/H').tileView.scale], [3, 7, null], 'its grid as big as its racks\' own tiles, and no scale bar');
+
+  plan(hall);
+  const view = hall.byKey.get('D/H').tileView;
+  const g = view.grid;
+  const room = boxOf(hall, 'D/H');
+  // Where a one-tile rack on a tile would stand, from the grid alone.
+  const square = (row, col) => ({
+    x: room.x + g.x + (g.flipX ? g.colMax - col : col - g.colMin) * g.colPitch,
+    y: room.y + g.y + (g.flipY ? g.rowMax - row : row - g.rowMin) * g.rowPitch,
+  });
+  const hb = (k) => boxOf(hall, `D/H/${k}`);
+  eq([g.rowPitch, g.colPitch, PLAN_PITCH], [RACK_W + 2, RACK_W + 2, RACK_W + 2], 'the tiles are still square');
+  eq([hb('a').w, hb('a').h, hb('d').w, hb('d').h], [RACK_W, 2 * PLAN_PITCH - 2, 2 * PLAN_PITCH - 2, RACK_W],
+     'a footprint in tiles covers them exactly, as that many racks\' squares would');
+  eq([hb('a').x, hb('a').y, hb('a').y + hb('a').h], [square(1, 1).x, square(1, 1).y, square(2, 1).y + RACK_W],
+     '1x2 on A1: from A1 down to the bottom of B1');
+  eq([round(hb('c').w), hb('c').h, hb('c').x, hb('c').y], [round((800 / 600) * PLAN_PITCH - 2), 2 * PLAN_PITCH - 2, square(1, 3).x, square(1, 3).y],
+     '800 x 1200 mm on A3: a third wider than a tile, two deep, from its own tile');
+  eq([hb('b').w, hb('b').h], [RACK_W, RACK_W], 'a rack with no footprint is still the square of its tile');
+  eq(planSize(hall.byKey.get('D/H/b')), { w: RACK_W, h: RACK_W }, 'and planSize says so');
+
+  // Every tile_start= corner: a footprint covers exactly the squares of the
+  // tiles it covers, and a real size stands at the corner of its own tile.
+  const cornerCheck = (start) => {
+    const c = tileRoom(['rack a grid=B2 footprint=2x3', 'rack r grid=C5 footprint=900x1200mm', 'rack o grid=A1', 'rack q grid=F7'], `room H layout=tiles tile_start=${start}`);
+    plan(c);
+    const cg = c.byKey.get('D/H').tileView.grid;
+    const cr = c.byKey.get('D/H').box;
+    const sq = (row, col) => {
+      const x = cr.x + cg.x + (cg.flipX ? cg.colMax - col : col - cg.colMin) * cg.colPitch;
+      const y = cr.y + cg.y + (cg.flipY ? cg.rowMax - row : row - cg.rowMin) * cg.rowPitch;
+      return { x0: x, y0: y, x1: x + RACK_W, y1: y + RACK_W };
+    };
+    const union = (tiles) => tiles.map(([r, n]) => sq(r, n)).reduce((u, b) => ({
+      x0: Math.min(u.x0, b.x0), y0: Math.min(u.y0, b.y0), x1: Math.max(u.x1, b.x1), y1: Math.max(u.y1, b.y1),
+    }));
+    const rect = (k) => { const b = c.byKey.get(`D/H/${k}`).box; return { x0: b.x, y0: b.y, x1: b.x + b.w, y1: b.y + b.h }; };
+    const covered = [];
+    for (let r = 2; r <= 4; r++) for (let n = 2; n <= 3; n++) covered.push([r, n]);
+    const own = sq(3, 5);
+    const rr = rect('r');
+    const atCorner = (cg.flipX ? rr.x1 === own.x1 : rr.x0 === own.x0) && (cg.flipY ? rr.y1 === own.y1 : rr.y0 === own.y0);
+    return [c.warnings.length, JSON.stringify(rect('a')) === JSON.stringify(union(covered)), atCorner,
+      round(rr.x1 - rr.x0) === round(1.5 * PLAN_PITCH - 2) && rr.y1 - rr.y0 === 2 * PLAN_PITCH - 2];
+  };
+  eq(TILE_STARTS.map(cornerCheck), TILE_STARTS.map(() => [0, true, true, true]),
+     'from every tile_start= corner, a footprint covers its tiles along the numbers and letters, and a real size starts at its own tile');
+
+  // The grid reaches the farthest footprint; a closed row covers its racks'
+  // footprints; a rack beside the grid is drawn at its footprint.
+  const reach = tileRoom(['row P', '  rack p grid=A1 footprint=2x3', '  rack q grid=A4', 'row Q', '  rack s grid=E1', 'rack loose u=42 footprint=2x1']);
+  plan(reach);
+  const rg = reach.byKey.get('D/H').tileView.grid;
+  eq([rg.rows, rg.cols, rg.rowMax, rg.colMax], [5, 4, 5, 4], 'from above the grid reaches as far as the farthest footprint');
+  const rb = (k) => boxOf(reach, `D/H/${k}`);
+  const p = rb('P/p');
+  const pFrame = rb('P');
+  ok(pFrame.x < p.x && pFrame.y + 15 < p.y && pFrame.y + pFrame.h > p.y + p.h, 'a row is boxed around its racks\' whole footprints');
+  reach.byKey.get('D/H/P').collapsed = true;
+  plan(reach);
+  eq(rb('P'), pFrame, 'and closed, it covers them, nothing else moving');
+  reach.byKey.get('D/H/P').collapsed = false;
+  plan(reach);
+  eq([rb('loose').w, rb('loose').h], [2 * PLAN_PITCH - 2, RACK_W], 'a rack with no tile is drawn beside the grid at its footprint');
+  ok(rb('loose').x > rb('P/p').x + rb('P/p').w, 'to the right of the grid');
+
+  // The scale bar: only from above, only with tile=.
+  eq(scaleBar({ mm: 600, text: '600 mm', imperial: false }, PLAN_PITCH, 9 * PLAN_PITCH - 2),
+     { w: 2 * (PLAN_PITCH / 600) * 1000, h: 5, segments: 2, label: '2 m', tile: 'tile 600 mm', textH: 14 },
+     'nine 600 mm tiles: a 2 m bar, the longest round length in half the grid');
+  eq(['label', 'segments'].map((k) => scaleBar({ mm: 600, text: '600 mm', imperial: false }, PLAN_PITCH, RACK_W)[k]), ['0.5 m', 5],
+     'one tile: half a metre, the shortest there is, in five');
+  const feetBar = scaleBar({ mm: 609.6, text: '24 in', imperial: true }, PLAN_PITCH, 9 * PLAN_PITCH - 2);
+  eq([feetBar.label, feetBar.segments, round(feetBar.w), feetBar.tile], ['5 ft', 5, round(5 * PLAN_PITCH / 2), 'tile 24 in'],
+     'tiles in inches: a bar in feet, two feet to a tile');
+  eq(['label', 'segments'].map((k) => scaleBar({ mm: 600, text: '600 mm', imperial: false }, PLAN_PITCH, 200 * PLAN_PITCH)[k]), ['50 m', 5],
+     'a big hall, a long bar');
+  const bar = view.scale;
+  eq([bar.label, bar.tile, bar.x, round(bar.w)], ['2 m', 'tile 600 mm', g.x, round(2000 / 600 * PLAN_PITCH)],
+     'the hall, seven tiles across, has a 2 m bar, under its first tile');
+  const lowest = Math.max(...hall.all.filter((el) => el.parent && el.parent.key === 'D/H').map((el) => el.box.y + el.box.h - room.y));
+  ok(bar.y > lowest && bar.y + bar.h + bar.textH <= room.h - padOf('room'), `under everything else in the room, and inside it  (${bar.y}, ${lowest}, ${room.h})`);
+  plan(bare);
+  eq(bare.byKey.get('D/H').tileView.scale, null, 'a room without tile= has no scale bar from above either');
+  layout(hall.root);
+  eq(allBoxes(hall), front, 'turned back to the front, every element is where it was');
+
+  // The renderer draws it: its segments, 0, the length and the tile.
+  {
+    plan(hall);
+    const draw = new Renderer({ getContext: () => null }, { ...viewOf(hall), activeOverlays: [], dimUnmatched: false });
+    const filled = [];
+    const printed = [];
+    const sink = new Proxy({}, {
+      get: (t, k) => (k in t ? t[k] : k === 'measureText' ? () => ({ width: 1 }) : () => {}),
+      set: (t, k, v) => { t[k] = v; return true; },
+    });
+    sink.fillRect = (...r) => filled.push(r);
+    sink.fillText = (text) => printed.push(text);
+    draw.ctx = sink;
+    draw.camera.scale = 2;
+    draw.view = { x0: -1e6, y0: -1e6, x1: 1e6, y1: 1e6 };
+    draw.stats = { drawn: 0 };
+    const h = hall.byKey.get('D/H');
+    draw.drawScaleBar(h, h.tileView.scale);
+    ok(['0', '2 m', 'tile 600 mm'].every((t) => printed.includes(t)), `the bar says 0, 2 m and the tile's size  (${printed})`);
+    eq(filled.map(([x, y, w, hh]) => [round(x - h.box.x - bar.x), round(y - h.box.y - bar.y), round(w), hh]), [[0, 0, round(bar.w / 2), 5]],
+       'and fills the first of its two segments');
+    printed.length = 0;
+    draw.drawTiles(h, h.tileView);
+    ok(printed.includes('2 m'), 'drawn with the room\'s tiles');
+    printed.length = 0;
+    draw.camera.scale = 0.1;
+    draw.drawScaleBar(h, h.tileView.scale);
+    eq(printed, [], 'and not at all once too small to read');
+  }
+
+  // dccompact keeps both on their lines and draws the same.
+  const text = ['dc D', '  room H layout=tiles tile=600mm', '    row A',
+    ...[1, 2, 3, 4].map((n) => `      rack a${n} u=42 serial=SN${n} grid=A${n * 2} footprint=1x2`)].join('\n');
+  const short = compactLayout(text).text;
+  eq(sameDrawing(short, text), null, 'dccompact on a hall with tile= and footprints draws the same');
+  ok(short.split('\n').filter((l) => /^\s*#~detail/.test(l)).every((l) => !/\b(tile|footprint)=/.test(l)), 'and moves neither into the details part');
+  const short2 = parseLayout(short);
+  eq([short2.warnings, short2.all.filter((el) => el.span).length, short2.byKey.get('D/H').tiles.size.text], [[], 4, '600 mm'],
+     'which keeps every footprint and the tile');
+
+  // The editor offers both, with their usual values.
+  const offer = (t) => (suggestionsFor(t, t.length) || { options: [] }).options.map((o) => o.text);
+  ok(offer('dc D\n  room H layout=tiles ').includes('tile='), 'the editor offers tile= on a room line');
+  ok(offer('dc D\n  room H layout=tiles tile=').includes('tile=600mm') && offer('dc D\n  room H layout=tiles tile=').includes('tile=24in'),
+     'with 600mm and 24in');
+  ok(offer('dc D\n  room H layout=tiles\n    rack r foot').includes('footprint='), 'and footprint= on a rack line');
+  ok(['footprint=1x2', 'footprint=600x1200mm'].every((v) => offer('dc D\n  room H layout=tiles\n    rack r footprint=').includes(v)),
+     'with footprints in tiles and in mm');
+  ok(referenceSnippets().some((s) => /\btile=600mm\b/.test(s)) && referenceSnippets().some((s) => /\bfootprint=1x2\b/.test(s)),
+     'and the Syntax panel shows both');
+  ok(!offer('dc D\n  room H\n#~detail D/H foo=1 ').some((t) => /^(tile|footprint)=/.test(t)), 'and never on a details line');
 }
 
 // ------------------------------------------------------- named cells (DV-017)

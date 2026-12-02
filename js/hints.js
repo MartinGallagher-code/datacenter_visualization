@@ -60,6 +60,8 @@ const ELEMENT_KEYS = [
   ['tile_row=', 'the row of floor tiles a rack stands on, in letters: A to Z, then AA, BB … ZZ, then AAA'],
   ['tile_col=', 'the tile a rack stands on along its row, a whole number: tile_col=154'],
   ['grid=', 'the floor tile a rack stands on, as one value: grid=R154 is tile_row=R tile_col=154'],
+  ['tile=', 'how big a floor tile is, on a layout=tiles room line: tile=600mm, 60cm, 0.6m, 24in or 2ft -- the plan view is drawn to it'],
+  ['footprint=', 'the floor a rack covers in a layout=tiles room, across then deep: footprint=1x2 tiles, or footprint=600x1200mm'],
 ];
 
 const NET_KEYS = [
@@ -108,6 +110,8 @@ const DIRS = ['x', 'y'];
 const ALIGNS = ['center', 'left', 'right'];
 const SPREADS = ['yes', 'no'];
 const LAYOUTS = ['tiles'];
+const TILE_SIZES = ['600mm', '24in', '500mm', '2ft'];          // the usual raised-floor tiles
+const FOOTPRINTS = ['1x2', '2x2', '600x1200mm', '800x1200mm', '24x48in'];
 const SPEEDS = ['1', '10', '25', '40', '100', '200', '400', '800'];   // common port speeds, Gb/s
 
 const IDENT = /^[a-z_][\w-]*$/i;
@@ -251,6 +255,7 @@ export function suggestionsFor(text, caret) {
       if (key) {
         options = valueOptions(key, {
           dir: DIRS, align: ALIGNS, spread: SPREADS, layout: LAYOUTS, tile_start: TILE_STARTS,
+          tile: TILE_SIZES, footprint: FOOTPRINTS,
           seq: [...h.kinds], ...(h.models.size ? { model: [...h.models] } : {}),
         }, h);
       } else {
@@ -437,6 +442,10 @@ const REFERENCE = [
     ['room HC42 layout=tiles tile_start=bottom-right', 'tile A1 in the bottom right corner (top-left unless it says)'],
     ['tile_start=top-right', 'or top-left, bottom-left, bottom-right', true],
     ['tile_row=AA', 'after Z: AA, BB … ZZ, then AAA', true],
+    ['room HC42 layout=tiles tile=600mm', 'tiles 600 mm across: the plan view is drawn to scale, with a scale bar under the room'],
+    ['tile=24in', 'or in mm, cm, m or ft: 600mm, 60cm, 0.6m, 2ft', true],
+    ['rack AI_HC_42_Q157_68 u=48 grid=Q157 footprint=1x2', 'one tile across and two deep: from above it covers Q157 and R157'],
+    ['footprint=800x1200mm', 'or its real size, rounded up to whole tiles and drawn as big as it is', true],
   ]],
   ['Ranges', 'Expand in the id position; children are created once per expansion.', [
     ['[01..20]', 'zero-padding kept', true],

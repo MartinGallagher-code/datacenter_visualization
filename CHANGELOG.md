@@ -12,6 +12,47 @@ command-line tools**. A file that loads today loads on every later 1.x. The
 JavaScript modules are internal: they are read, forked and patched freely, but
 their shapes are not a promise.
 
+## 1.69.0 — 2026-12-02
+
+The real size of a floor tile, and racks that cover more than one (DV-022).
+
+- **`tile=` on a `layout=tiles` room line** says how big its floor tiles
+  are: `tile=600mm`, `60cm`, `0.6m`, `24in` or `2ft`. Seen from above (the
+  plan view), the room is drawn to that scale and has a **scale bar** under
+  it: a round length in metres (in feet for a tile in inches or feet), with
+  the tile's size beside it. A room without `tile=` has no bar, and its
+  tiles are taken as 600 mm wherever a real size has to be counted in tiles.
+- **`footprint=` on a rack** says how much of the floor it covers, across
+  (along the tile numbers) and then deep (along the row letters): in tiles,
+  `footprint=1x2`, or in real units, `footprint=600x1200mm` (mm, cm, m, in
+  or ft; a unit on one side only counts for both). A real size is rounded up
+  to whole tiles, letting off the last 5% of a tile, so a 24-inch rack stands
+  on one 600 mm tile and an 800 mm one covers two. From above, the rack
+  covers its tiles from the one it names, along the numbers and the letters
+  as `tile_start=` runs them, and is drawn as big as it is: an 800 x 1200 mm
+  rack is a third wider than its 600 mm neighbours and two tiles deep. The
+  grid reaches as far as the farthest footprint.
+- **One rack per tile counts every tile a footprint covers.** A rack whose
+  footprint reaches a tile a rack listed before it already covers is
+  reported once, naming both racks and the tile, and is drawn beside the
+  grid; the first listed keeps its tiles.
+- **The front view is unchanged:** a rack still stands on its own tile, as
+  wide as any rack, and the other tiles its footprint covers stay empty
+  there. The one thing a footprint changes from the front is that a rack
+  whose footprint overlaps another's is drawn beside the grid, in both views.
+- A rack with no `footprint=` covers one tile, so every file that loaded
+  before draws exactly as it did. A value that cannot be read or is out of
+  range (a tile outside 100 mm to 3 m, a footprint outside 1 to 50 tiles a
+  side, under 100 mm, or running past the last tile) is reported on its line
+  and ignored. `footprint=` on anything but a rack, `tile=` on a room without
+  `layout=tiles`, and a length in `tile=` on a line inside a tile room are
+  reported too; anywhere else `tile=` stays the note it always was
+  (`tile=R154` on a rack included). Neither inherits, a `#~detail` line may
+  not set either, and `dccompact` keeps both on their lines.
+- The editor completes both, with the usual values, and the Syntax panel's
+  Floor tiles section shows them. `examples/tiles.dc` has `tile=600mm` and
+  two spine racks a tile wide and two deep.
+
 ## 1.68.0 — 2026-12-02
 
 A tile room drawn from above: the plan view (DV-021).
