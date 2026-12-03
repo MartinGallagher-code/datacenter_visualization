@@ -19,7 +19,7 @@ hostnames on request.
 
 No build step, no dependencies, no server-side anything. Static files only.
 
-Current version **1.70.0** — see [CHANGELOG.md](CHANGELOG.md). One number
+Current version **1.71.0** — see [CHANGELOG.md](CHANGELOG.md). One number
 covers the viewer, the file formats and the tools; the formats are the
 compatibility promise, so a file that loads today loads on every later 1.x
 ([how a release is cut](docs/releasing.md)).
@@ -501,8 +501,9 @@ well, the two written out win: where they name a different tile than
   letter is skipped in the count: a letter no rack names, I and O included,
   is an empty row. `tile_col=` is a whole number from 1.
 - **The room is as big as its outermost racks** — its lowest and highest
-  `tile_row` and `tile_col` — and shows its row letters down its side and
-  its tile numbers along its top.
+  `tile_row` and `tile_col` — unless its line says how big it is
+  ([`extent=` or `outline=`](#the-floor-itself-extent-outline-columns-doors-and-nogo)), and shows its row letters down its
+  side and its tile numbers along its top.
 - **`tile_start=` names the corner where tile A1 is**: `top-left` (the
   default), `top-right`, `bottom-left` or `bottom-right`. Letters then run
   down or up the page from that corner, and numbers across from it; the
@@ -520,26 +521,30 @@ well, the two written out win: where they name a different tile than
   and a cable joins a rack where it stands.
 - **One rack per tile.** A second rack on a tile already taken is reported,
   naming both racks and the tile: the first listed keeps it. A rack with a
-  [`footprint=`](#how-big-tile-and-footprint) takes every tile it covers.
+  [`footprint=`](#how-big-tile-and-footprint) takes every tile it covers,
+  and a [device standing on the floor](#equipment-on-the-floor-a-node-at-its-tile) takes its tiles the same way.
 - **What cannot stand on a tile is drawn beside the grid**, to its right,
   and reported: a rack with no tile values or one that cannot be read, the
   second rack on a tile, and anything else in the room that holds no rack
   on a tile (a row whose racks have no values is drawn there whole, as a
-  row).
+  row, and a device that gives no tile is drawn there without a word).
 - Each problem is one warning on its line: a value that is not a row of
   tiles or a tile number, or is out of range (more than ten letters, a
   number over 10000), a `grid=` that is not letters and then a number, or
   that disagrees with `tile_row=` or `tile_col=` on its line, `tile_row=`,
-  `tile_col=` or `grid=` on a line that is not a rack, `tile_start=` that is not a corner or is on a room without
+  `tile_col=` or `grid=` on a line that is neither a rack nor a node outside
+  any rack, `tile_start=` that is not a corner or is on a room without
   `layout=tiles`, and `layout=` with any value but `tiles`, or on a line
-  that is not a `room`. What [`tile=` and `footprint=`](#how-big-tile-and-footprint)
-  report is listed with them.
+  that is not a `room`. What [`tile=` and `footprint=`](#how-big-tile-and-footprint),
+  and [the floor's own keys](#the-floor-itself-extent-outline-columns-doors-and-nogo), report is listed with them.
 - **A tile beats a [named cell](#an-element-at-a-numbered-cell-cell):** in a
   tile room, `cell=` places nothing and is not reported.
 - **A tile stays on its rack's own line.** A [`#~detail`](#the-details-part)
   line may not set `tile_row=`, `tile_col=`, `grid=`, `footprint=`, `layout=`,
-  `tile_start=`, `tile=` or `facing=`: they say where, how big and which way, as `u=` and `at=` do. `dccompact` keeps them on their lines, and
-  says a tile is why two rack lines did not merge.
+  `tile_start=`, `tile=`, `facing=`, `extent=`, `outline=`, `columns=`,
+  `doors=` or `nogo=`: they say where, how big and which way, as `u=` and
+  `at=` do. `dccompact` keeps them on their lines, and says a tile is why
+  two rack lines did not merge.
 - **A file without `layout=tiles` draws exactly as before**, tile values or
   not — they are notes in the inspector until the room asks for them — and
   an older viewer ignores the keys and draws the racks in file order.
@@ -563,7 +568,12 @@ instead, as a floor plan:
   taken-out marks land on its square; selecting a server in the Structure
   tree outlines its rack. A rack that says which way it faces
   ([`facing=`](#which-way-racks-face-facing-and-hot-and-cold-aisles)) has a
-  bar along its front edge, and its aisles are marked hot or cold.
+  bar along its front edge, and its aisles are marked hot or cold. A
+  [device on the floor](#equipment-on-the-floor-a-node-at-its-tile) is a block on its tiles the same way.
+- **The floor itself is drawn under them** where the room's line describes
+  it ([`extent=`, `outline=`, `columns=`, `doors=` and `nogo=`](#the-floor-itself-extent-outline-columns-doors-and-nogo)):
+  walls round it, the building's columns, its doors and the tiles kept
+  clear.
 - **Rows keep their frames** around their racks, the band with a row's name
   just above its racks: in the aisle, where there is one, and under the
   racks of the line above where there is none (pick the row, or read the
@@ -700,6 +710,99 @@ into. `facing=` says it, on a rack or once on its row:
   line; a [`model`](#device-models-a-datasheet-written-once) line may give it.
 - In `examples/tiles.dc` rows R and T face each other across the empty row S,
   which the plan view marks as a cold aisle.
+
+#### The floor itself: `extent=`, `outline=`, `columns=`, `doors=` and `nogo=`
+
+A tile room is as big as its outermost racks, has no walls, and knows
+nothing of the building it is in. Its line can say more:
+
+```
+  room HC42 name="Hall HC" layout=tiles extent=A1..Z40 columns=C5,C12,M5..M6 doors=A20 nogo=K10..L12
+  room HD43 name="Hall HD" layout=tiles outline=A1..Z20,A21..M40 doors=Z1
+```
+
+- **Each takes tiles as `grid=` writes one** — `C5`, letters then a number —
+  **and a range of them as its two corners**: `A1..Z40` (or `A1:Z40`,
+  either corner first) is every tile in rows A to Z, tiles 1 to 40. Several
+  are written with commas between: `columns=C5,C12,M5..M6`.
+- **`extent=` is how big the room is**, one rectangle of tiles. The grid
+  runs that far — its letters and numbers, from the front and from above —
+  even where no rack stands at its edges, and it reaches further only for a
+  rack or device that stands outside it (which is reported). A hall with
+  nothing in it yet is drawn as that empty floor.
+- **`outline=` is the floor's shape where that is not a rectangle**: the
+  rectangles of tiles it is made of, which may touch or overlap.
+  `outline=A1..Z20,A21..M40` is an L: rows A to Z for tiles 1 to 20, and
+  rows A to M on to tile 40. Without `extent=` the room is as big as its
+  outline; with both, the outline should lie inside the extent (where it
+  reaches past it, that is reported, and the room is as big as both).
+- **`columns=` are the building's columns, `doors=` its doors, and `nogo=`
+  tiles kept clear** — a ramp, a fire route, a CRAH's service space — each
+  on the tiles it names.
+- **From above** ([the plan view](#from-above-the-plan-view)) the floor is
+  drawn under the racks: **walls** round the outline (or, without one, the
+  extent), along the middle of the gap between the last tile in and the
+  first out, with the floor's own tiles outlined only inside them; each
+  **column** a solid square with a cross through it; each **door** a
+  tinted tile named "door", its stretch of wall drawn in its colour as the
+  opening; and each area **kept clear** hatched and named "no-go". The grid
+  from above reaches as far as anything marked on it.
+- **From the front** the floor is only the room's size: the grid runs over
+  the extent and the outline, an empty line of tiles a gap as tall as a
+  line of racks, as ever. Columns, doors and tiles kept clear are not drawn
+  there, and do not stretch the grid.
+- **What stands where it should not is reported**, once, naming the first
+  such tile, and drawn there all the same — the file says it is there: a
+  rack or [device](#equipment-on-the-floor-a-node-at-its-tile) on a column,
+  on a tile kept clear or on a door, or covering a tile outside the outline
+  (or the extent). So is a column, door or tile kept clear outside the
+  outline. Every tile of a footprint counts.
+- Each value that cannot be read is reported on its line and left out: a
+  tile or range that is not one, or is outside A1 to ZZZZZZZZZZ10000 (more
+  than ten letters, or a number outside 1 to 10000), and an `extent=` of
+  more than one rectangle (write that as `outline=`). On a room without
+  `layout=tiles`, or on any line below a tile room's own, each of the five
+  is reported and ignored; anywhere else it is a note, as an unknown key
+  always is.
+- None of them inherits, a `#~detail` line may not set them, and
+  `dccompact` keeps them on their lines. Hot and cold aisles are found from
+  the racks alone, as before: a device standing in an aisle does not undo
+  it, and a wall or column does not make one.
+- A room without any of the five draws exactly as before, from either side.
+
+#### Equipment on the floor: a node at its tile
+
+What stands on a hall's floor is not all racks: CRAH and CRAC units, PDUs
+and RPPs, UPS cabinets. Write one as a node outside any rack — in the room,
+or in a row — and give it a tile as a rack is given one:
+
+```
+  room HC42 name="Hall HC" layout=tiles
+    node CRAH1 role=crah grid=A5 footprint=2x1
+    row R
+      rack AI_HC_42_R154_73 u=48 grid=R154
+      node RPP-R role=rpp grid=R160
+```
+
+- **`grid=`, or `tile_row=` and `tile_col=`, stand it on its tile**, and
+  [`footprint=`](#how-big-tile-and-footprint) says how much floor it
+  covers, as on a rack, `model` lines included: a `model` that gives
+  `footprint=` gives it to every node of that model.
+- **From above it is a block covering its footprint**, as a rack is: its
+  name, and the readings of what is loaded onto it, painted across it.
+- **From the front it is a cabinet standing on its tile**, as wide as a
+  rack and as tall as its `u=` (42 U when it gives none), on the floor of
+  its line of racks.
+- **It takes its tiles as a rack does.** A rack or device on a tile already
+  taken is reported, naming both and the tile, and drawn beside the grid:
+  one rack or device per tile. It is reported on a column, a door or a tile
+  kept clear, or outside the outline, as a rack is.
+- **A node that gives no tile is drawn beside the grid**, as it always was,
+  and nothing is said about it. A node in a rack still has no tile of its
+  own — its rack stands on the floor for it — so `grid=`, `tile_row=`,
+  `tile_col=` or `footprint=` on one is reported and ignored, as on a row.
+- Only nodes stand on the floor this way; any other kind of line with a
+  tile is reported, as before.
 
 ### Networks
 

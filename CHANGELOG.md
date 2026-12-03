@@ -12,6 +12,58 @@ command-line tools**. A file that loads today loads on every later 1.x. The
 JavaScript modules are internal: they are read, forked and patched freely, but
 their shapes are not a promise.
 
+## 1.71.0 — 2026-12-03
+
+The floor of a tile room, and the equipment on it that is not a rack
+(DV-024).
+
+- **`extent=` on a `layout=tiles` room line** says how big the room is, as
+  two corner tiles: `extent=A1..Z40` (or `A1:Z40`, either corner first). The
+  grid runs that far, from the front and from above, even where no rack
+  stands at its edges; a room without it is as big as what stands in it, as
+  before. A hall with nothing in it yet is drawn as that empty floor, not
+  as a stub.
+- **`outline=`** gives a floor that is not a rectangle, as the rectangles of
+  tiles it is made of: `outline=A1..Z20,A21..M40` is an L. Without
+  `extent=`, the room is as big as its outline.
+- **`columns=`, `doors=` and `nogo=`** mark tiles of the floor: the
+  building's columns, its doors, and tiles kept clear. Each takes tiles and
+  ranges of them, with commas between: `columns=C5,C12,M5..M6`.
+- **From above**, the plan view draws the floor: walls round the outline
+  (or the extent), along the middle of the gap between the last tile in and
+  the first out, with the floor's own tiles outlined only inside it; each
+  column a solid square with a cross through it; each door a tinted tile
+  named "door", with its opening in the wall drawn in its colour; and each
+  area kept clear hatched and named "no-go". The front view shows the floor
+  only as the room's size.
+- **Equipment that is not a rack stands on the floor too.** A node outside
+  any rack -- a CRAH, a PDU, a UPS -- takes `grid=` (or `tile_row=` and
+  `tile_col=`) and `footprint=` as a rack does, and is drawn at its tile in
+  both views: from above as a block covering its footprint, its name and
+  readings on it; from the front as a cabinet on its tile, as tall as its
+  `u=` (42 U when it gives none). It takes its tiles as a rack does, so a
+  rack or device on a tile already taken is reported and drawn beside the
+  grid. A node that gives no tile is drawn beside the grid, as before, and
+  nothing is said about it; a node in a rack still has no tile of its own,
+  and `grid=` on it is reported.
+- **What stands where it should not is reported**, once, naming the tile:
+  a rack or device on a column, on a tile kept clear or on a door, or
+  outside the outline (or the extent). It is drawn there all the same. So
+  is a column, door or tile kept clear outside the outline, and an outline
+  that reaches past the extent.
+- Each value that cannot be read is reported on its line and left out: a
+  tile or range that is not one, or is outside A1 to ZZZZZZZZZZ10000, an
+  `extent=` of more than one rectangle, and any of the five on a line that
+  is not the room's (or on a room without `layout=tiles`). None of them
+  inherits; a `#~detail` line may not set them; `dccompact` keeps them on
+  their lines. Hot and cold aisles are found from the racks alone, as
+  before, and stay where they were when the grid grows past the racks.
+- A file without any of this draws exactly as before, from either side.
+- The editor completes the five keys, and the Syntax panel's Floor tiles
+  section shows each of them and a CRAH on the floor. `examples/tiles.dc`
+  now has an outline with its corner cut out, columns on P153 and P156, a
+  door, a strip kept clear and two CRAH units along its top wall.
+
 ## 1.70.0 — 2026-12-02
 
 Which way racks face, and hot and cold aisles (DV-023).

@@ -60,10 +60,15 @@ const ELEMENT_KEYS = [
   ['tile_start=', 'where tile A1 is in a layout=tiles room: top-left (the default), top-right, bottom-left or bottom-right'],
   ['tile_row=', 'the row of floor tiles a rack stands on, in letters: A to Z, then AA, BB … ZZ, then AAA'],
   ['tile_col=', 'the tile a rack stands on along its row, a whole number: tile_col=154'],
-  ['grid=', 'the floor tile a rack stands on, as one value: grid=R154 is tile_row=R tile_col=154'],
+  ['grid=', 'the floor tile a rack, or a node outside any rack, stands on, as one value: grid=R154 is tile_row=R tile_col=154'],
   ['tile=', 'how big a floor tile is, on a layout=tiles room line: tile=600mm, 60cm, 0.6m, 24in or 2ft -- the plan view is drawn to it'],
-  ['footprint=', 'the floor a rack covers in a layout=tiles room, across then deep: footprint=1x2 tiles, or footprint=600x1200mm'],
+  ['footprint=', 'the floor a rack (or a node outside any rack) covers in a layout=tiles room, across then deep: footprint=1x2 tiles, or footprint=600x1200mm'],
   ['facing=', 'which way a rack’s front is from above: north, south, east or west (up, down, right, left on the page); on a row, every rack in it'],
+  ['extent=', 'how big a layout=tiles room is, as two corner tiles: extent=A1..Z40 -- drawn that big, walls round it, whatever stands in it'],
+  ['outline=', 'the shape of a layout=tiles room’s floor, as the rectangles of tiles it is: outline=A1..Z20,A21..M40'],
+  ['columns=', 'the building’s columns in a layout=tiles room, on their tiles: columns=C5,C12,M5..M6'],
+  ['doors=', 'the doors of a layout=tiles room, on their tiles in its walls: doors=A20'],
+  ['nogo=', 'tiles of a layout=tiles room kept clear, where no rack may stand: nogo=K10..L12'],
 ];
 
 const NET_KEYS = [
@@ -437,7 +442,7 @@ const REFERENCE = [
     ['room DH1 spread=yes', 'each row as wide as the room, its racks spaced evenly from edge to edge; inherited by all beneath'],
     ['spread=no', 'not this one or anything beneath it (spread=yes further down turns it on again)', true],
   ]],
-  ['Floor tiles', 'A room with layout=tiles stands each rack at its floor tile; empty tiles and empty rows of tiles are gaps. None of these inherit but facing=.', [
+  ['Floor tiles', 'A room with layout=tiles stands each rack, and each node outside a rack, at its floor tile; empty tiles and empty rows of tiles are gaps. None of these inherit but facing=.', [
     ['room HC42 layout=tiles', 'racks by floor tile: the room is as big as its outermost racks'],
     ['rack AI_HC_42_R154_73 u=48 tile_row=R tile_col=154', 'on tile R154: row R down the side, tile 154 along the top'],
     ['rack AI_HC_42_R154_73 u=48 grid=R154', 'the same tile as one value: its row letters, then its tile number'],
@@ -451,6 +456,12 @@ const REFERENCE = [
     ['row R facing=south', 'every rack in row R has its front to the south -- the bottom edge from above, drawn as a bar'],
     ['facing=north', 'or south, east, west -- up, down, right, left on the page; a rack’s own wins over its row’s', true],
     ['row T facing=north', 'facing row R across an empty row of tiles: that row is a cold aisle (backs both to it: a hot one)'],
+    ['room HC42 layout=tiles extent=A1..Z40', 'the room is rows A to Z, tiles 1 to 40, whatever stands in it: drawn that big, with walls round it'],
+    ['outline=A1..Z20,A21..M40', 'a floor that is not a rectangle: the rectangles of tiles it is made of', true],
+    ['columns=C5,C12,M5..M6', 'the building’s columns, on their tiles: a rack on one is reported', true],
+    ['doors=A20', 'a door, on its tile: an opening in the wall from above', true],
+    ['nogo=K10..L12', 'tiles kept clear, hatched from above: a rack on one is reported', true],
+    ['node CRAH1 role=crah grid=A5 footprint=2x1', 'equipment that is not a rack stands on the floor too: a node outside any rack, at its tile'],
   ]],
   ['Ranges', 'Expand in the id position; children are created once per expansion.', [
     ['[01..20]', 'zero-padding kept', true],

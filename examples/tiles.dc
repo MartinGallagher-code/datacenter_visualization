@@ -6,10 +6,9 @@
 # gives them, and the tile is in the rack's name too (AI_HC_42_R154_73 is on
 # tile R154) -- the viewer reads only the two values.
 #
-# Empty tiles are gaps: P153, P156 and R155 hold no rack, and nor does any
-# tile in row S, so row S is an empty line as tall as the others. The hall is
-# as big as its outermost racks: rows P to T, tiles 150 to 158. Its spines
-# stand on Q157 and Q158, and the ToR uplinks cross the hall to them.
+# Empty tiles are gaps: R155 holds no rack, and nor does any tile in row S,
+# so row S is an empty line as tall as the others. Its spines stand on Q157
+# and Q158, and the ToR uplinks cross the hall to them.
 #
 # tile_start= names the corner where tile A1 is (top-left, as here, unless it
 # says top-right, bottom-left or bottom-right). Every rack sits in a row as
@@ -29,10 +28,22 @@
 # aisle. The spines say facing=south on their own lines: they stand in row Q,
 # which says nothing, and reach down to the aisle with row R. Rows P and Q say
 # nothing, so no front is drawn on their racks.
+#
+# The room line also says what the floor itself is. outline= is the hall's
+# shape, as the rectangles of tiles it is made of: rows O to U and tiles 149
+# to 156, and rows O to S on to tile 159 -- so the hall is rows O to U, tiles
+# 149 to 159, less the corner T157 to U159 (a stair core), and is drawn that
+# big, walls and all, though no rack stands at its edges. columns= are the
+# building's columns, on P153 and P156 (which is why row P has gaps there),
+# doors= its door, on U150 in the bottom wall, and nogo= a strip along that
+# wall, U153 to U156, that is kept clear. The two CRAH units are nodes in the
+# room itself, not in a rack: grid= stands each on the floor, two tiles wide,
+# along the top wall. A rack on a column, a door or a tile kept clear, or
+# outside the outline, is reported.
 
 dc B42 name="Building 42"
 
-  room HC42 name="Hall HC" layout=tiles tile_start=top-left tile=600mm
+  room HC42 name="Hall HC" layout=tiles tile_start=top-left tile=600mm outline=O149..U156,O157..S159 columns=P153,P156 doors=U150 nogo=U153..U156
     row P
       rack AI_HC_42_P150_56 u=48 status=active tile_row=P tile_col=150
         node tor at=48 role=tor +switch
@@ -104,6 +115,8 @@ dc B42 name="Building 42"
       rack AI_HC_42_T155_78 u=48 status=active tile_row=T tile_col=155
         node tor at=48 role=tor +switch
         node s[01..04] role=server name={rack}-{id}
+    node CRAH1 role=crah grid=O150 footprint=2x1
+    node CRAH2 role=crah grid=O154 footprint=2x1
 
 net data label="Servers to ToR" color=#4fa3ff
 link data role=server role=tor scope=rack

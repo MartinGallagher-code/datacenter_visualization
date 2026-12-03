@@ -1321,7 +1321,7 @@ await test('racks stand at their floor tiles', async () => {
   layout(model.root);
   ok(await page.evaluate(() => document.querySelector('#notices').hidden), 'the tile example loads with no warning');
   const status = await page.evaluate(() => document.querySelector('#statusinfo').textContent);
-  ok(/136 elements/.test(status) && /126 links/.test(status), `every element and cable is there  (${status.slice(0, 60)})`);
+  ok(/138 elements/.test(status) && /126 links/.test(status), `every element and cable is there  (${status.slice(0, 60)})`);
   await key('0');
   await page.waitForTimeout(300);
   const view = await page.evaluate(() => {
@@ -1395,7 +1395,7 @@ await test('racks stand at their floor tiles', async () => {
   await page.locator('button', { hasText: 'Expand all' }).click();
   await page.waitForTimeout(300);
   const drawnOpen = await page.evaluate(() => /(\d+) drawn/.exec(document.querySelector('#statusinfo').textContent)[1]);
-  ok(Number(drawnClosed) < 5 && Number(drawnOpen) === 136, `closed, the hall is one block; open, every element is drawn  (${drawnClosed}, then ${drawnOpen})`);
+  ok(Number(drawnClosed) < 5 && Number(drawnOpen) === 138, `closed, the hall is one block; open, every element is drawn  (${drawnClosed}, then ${drawnOpen})`);
   eq(named(await selectedAt(rackSpot('AI_HC_42_R154_73'))), 'AI_HC_42_R154_73', 'and every rack is back on its tile');
 }, { url: '?layout=examples/tiles.dc' });
 
@@ -4041,6 +4041,106 @@ await test('facing=: racks’ fronts, and hot and cold aisles, from above', asyn
   const report = await page.evaluate(() => document.querySelector('#editor-warnings').textContent);
   ok(/line 19: "g4": facing=sideways is not north, south, east or west/.test(report),
      `a facing= that is not a direction is reported on its line  (${report.slice(0, 200).replace(/\n/g, ' | ')})`);
+}, { url: '?layout=examples/tiles.dc&view=plan' });
+
+// The floor itself (DV-024): a hall whose line gives its outline -- an L, its
+// corner C7 to D8 cut out -- a column, a door and a strip kept clear, and two
+// CRAH units standing on its floor beside the racks. Worked out with the
+// viewer's own modules and the page's own fit, then read off the canvas: the
+// walls round the outline, the column on its tile, no floor past the
+// outline, and each CRAH picked where it stands, from above and from the front.
+const FLOOR_HALL = [
+  'dc D',
+  '  room H name="Hall" layout=tiles outline=A1..D6,A7..B8 columns=C3 doors=D2 nogo=A7..A8',
+  '    row A',
+  '      rack a1 u=42 grid=A1',
+  '      rack a2 u=42 grid=A2',
+  '      rack a3 u=42 grid=A3',
+  '    row C',
+  '      rack c1 u=42 grid=C1',
+  '      rack c4 u=42 grid=C4',
+  '    node CRAH1 role=crah u=40 grid=D4 footprint=2x1',
+  '    node CRAH2 role=crah u=40 grid=B7 footprint=2x1',
+].join('\n');
+
+await test('the floor itself: an outline, a column and CRAH units, from above', async () => {
+  const { RACK_W, U_PX } = await import(join(root, 'js/layout.js'));
+  // The example hall: its CRAH units stand along the top wall.
+  ok(await page.evaluate(() => document.querySelector('#notices').hidden), 'the example hall, with its floor, loads with no warning');
+  await key('0');
+  await page.waitForTimeout(300);
+  const ex = await geometryOf(readFileSync(join(root, 'examples/tiles.dc'), 'utf8'), true);
+  eq(await inspected(ex.centre('B42/HC42/CRAH1')), 'CRAH1', 'clicked where it stands, the page picks CRAH1');
+
+  // A hall of its own.
+  await openLayout(FLOOR_HALL);
+  eq(await page.evaluate(() => document.querySelector('#editor-warnings').textContent), '', 'a hall with an outline, a column and two CRAHs loads with no warning');
+  eq((await planButton()).text, 'Front view', 'still from above');
+  await key('0');
+  await page.waitForTimeout(300);
+  const g = await geometryOf(FLOOR_HALL, true);
+  const hall = g.model.byKey.get('D/H');
+  const room = g.boxOf('D/H');
+  const { floor, grid } = hall.tileView;
+  eq([grid.rows, grid.cols, floor.walls.length, floor.columns.length], [4, 8, 6, 1], 'worked out with the modules: four lines of eight tiles, six walls, a column');
+  eq(await inspected(g.centre('D/H/CRAH1')), 'CRAH1', 'the page picks CRAH1 on D4, two tiles wide');
+  const c1 = g.boxOf('D/H/CRAH1');
+  eq(await inspected(g.toScreen(c1.x + c1.w - 8, c1.y + c1.h / 2)), 'CRAH1', 'and on D5, the second tile it covers');
+  eq(await inspected(g.centre('D/H/CRAH2')), 'CRAH2', 'and CRAH2 on B7, in the narrow end of the hall');
+
+  // Pixels: a tile's own box, in the room, and on the screen.
+  const tile = (i, j) => ({ x: room.x + grid.x + j * grid.colPitch, y: room.y + grid.y + i * grid.rowPitch, w: RACK_W, h: RACK_W });
+  const at = (b, fx, fy) => g.toScreen(b.x + b.w * fx, b.y + b.h * fy);
+  // How many pixels in a tile's square (and a pixel round it) are not the
+  // room's own colour: the floor's tiles are outlined, and nothing is drawn
+  // past the outline.
+  const marked = (b, bg) => page.evaluate(([x0, y0, x1, y1, ref]) => {
+    const c = document.querySelector('#view');
+    const r = c.getBoundingClientRect();
+    const k = c.width / c.clientWidth;
+    const px = (v, o) => Math.round((v - o) * k);
+    const [ax, ay, bx, by] = [px(x0, r.left), px(y0, r.top), px(x1, r.left), px(y1, r.top)];
+    const d = c.getContext('2d').getImageData(ax, ay, bx - ax, by - ay).data;
+    let n = 0;
+    for (let i = 0; i < d.length; i += 4) if (Math.abs(d[i] - ref[0]) + Math.abs(d[i + 1] - ref[1]) + Math.abs(d[i + 2] - ref[2]) > 8) n++;
+    return n;
+  }, [at(b, 0, 0).x - 2, at(b, 0, 0).y - 2, at(b, 1, 1).x + 2, at(b, 1, 1).y + 2, bg]);
+  const bg = await pixelAt(at(tile(1, 4), 0.5, 0.5));
+  ok(await marked(tile(1, 4), bg) > 20, 'an empty tile inside the outline is drawn as floor');
+  eq(await marked(tile(3, 7), bg), 0, 'the corner cut out of the outline is not: D8 is drawn as nothing');
+  const column = await pixelAt(at(tile(2, 2), 0.25, 0.5));
+  ok(unlike(column, bg) > 40, `the column on C3 is drawn solid  (${column}, the floor ${bg})`);
+  // The wall down the side of the cut-out corner, between C6 and C7.
+  const side = floor.walls.find((w) => w.x0 === w.x1 && w.x0 > grid.x + 5 * grid.colPitch && w.x0 < grid.x + 7 * grid.colPitch);
+  ok(!!side, 'worked out with the modules, a wall runs down beside the cut-out corner');
+  const wall = await pixelAt(g.toScreen(room.x + side.x0, room.y + (side.y0 + side.y1) / 2));
+  ok(unlike(wall, bg) > 60, `and the page draws it  (${wall}, the floor ${bg})`);
+  const nogo = await pixelAt(at(tile(0, 6), 0.1, 0.9));
+  ok(unlike(nogo, bg) > 12, `the strip kept clear is tinted  (${nogo})`);
+
+  // From the front: the CRAH units are cabinets on their tiles, beside the racks.
+  await key('p');
+  await page.waitForTimeout(300);
+  eq((await planButton()).text, 'Plan view', 'from the front');
+  await key('0');
+  await page.waitForTimeout(300);
+  const f = await geometryOf(FLOOR_HALL, false);
+  const cab = f.boxOf('D/H/CRAH1');
+  eq([cab.w, cab.h], [RACK_W, 40 * U_PX], 'worked out with the modules, CRAH1 is a cabinet 40U tall');
+  eq(await inspected(f.centre('D/H/CRAH1')), 'CRAH1', 'and the page picks it there');
+  await key('p');
+  await page.waitForTimeout(300);
+
+  // A rack on the column, or past the outline, is reported, and drawn.
+  await openLayout(`${FLOOR_HALL}\n    rack x3 u=42 grid=C3\n    rack x8 u=42 grid=D8`);
+  const report = await page.evaluate(() => document.querySelector('#editor-warnings').textContent);
+  ok(/line 12: rack "x3" is on tile C3 in room "H" \(layout=tiles\), where columns= puts a column -- drawn there all the same/.test(report)
+     && /line 13: rack "x8" is on tile D8 in room "H" \(layout=tiles\), which is outside its outline -- drawn there all the same/.test(report),
+     `a rack on a column, and one past the outline, are reported  (${report.slice(0, 300).replace(/\n/g, ' | ')})`);
+  await key('0');
+  await page.waitForTimeout(300);
+  const x = await geometryOf(`${FLOOR_HALL}\n    rack x3 u=42 grid=C3\n    rack x8 u=42 grid=D8`, true);
+  eq(await inspected(x.centre('D/H/x8')), 'x8', 'and the page draws x8 where its line says');
 }, { url: '?layout=examples/tiles.dc&view=plan' });
 
 // ------------------------------------------------------------------ done
