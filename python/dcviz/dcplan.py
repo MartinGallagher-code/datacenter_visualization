@@ -1,8 +1,9 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # SPDX-FileCopyrightText: 2026 Martin J. Gallagher
-"""Draw a .dc layout's floor plan as a CAD drawing (DXF) or a drawing sheet (SVG).
+"""Draw a .dc layout's floor plan as a CAD drawing (DXF) or drawing sheets (PDF, SVG).
 
     dcplan hall.dc -o hall.dxf
+    dcplan hall.dc -o hall.pdf
     dcplan hall.dc -o hall.svg
 
 The drawing is made by JavaScript -- js/floorplan.js, the module the viewer's

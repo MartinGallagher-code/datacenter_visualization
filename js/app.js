@@ -20,7 +20,7 @@ import {
 } from './report.js';
 import { attachHints, renderReference } from './hints.js';
 import { compactLayout, reportLines } from './compact.js';
-import { floorPlan, planFileName, today, toDXF, toSVG } from './floorplan.js';
+import { floorPlan, planFileName, today, toDXF, toPDF, toSVG } from './floorplan.js';
 import { layoutFromHosts, matchesPattern, recordsSince, tailRecords } from './tsv.js';
 import { routesBetween } from './paths.js';
 import {
@@ -3638,22 +3638,22 @@ $('editor-download').addEventListener('click', () => {
   saveText(`${(state.model.title || 'layout').replace(/[^\w.-]+/g, '_')}.dc`, text);
 });
 
-// Export plan (DV-025): the tile rooms as a drawing, DXF or SVG sheets,
+// Export plan (DV-025): the tile rooms as a drawing, DXF, PDF or SVG sheets,
 // made by floorplan.js from the layout alone -- what is loaded on top of it,
 // filtered, closed or picked changes nothing -- exactly as tools/dcplan
 // makes it. The menu goes back to its title once the files are handed over.
-// A drawing of several sheets is one DXF, and one SVG a sheet (an SVG holds
-// one page), handed over a moment apart, as a browser takes several
-// downloads; the report says how many there are.
+// A drawing of several sheets is one DXF, one PDF of a page a sheet, or one
+// SVG a sheet (an SVG holds one page), handed over a moment apart, as a
+// browser takes several downloads; the report says how many there are.
 $('btn-export').addEventListener('change', (e) => {
   const menu = e.target;
   const format = menu.value;
   menu.value = '';
-  if (format !== 'dxf' && format !== 'svg') return;
+  if (format !== 'dxf' && format !== 'pdf' && format !== 'svg') return;
   try {
     const plan = floorPlan(state.model, { date: today(), file: state.layoutName || '' });
-    const files = format === 'dxf'
-      ? [[planFileName(plan, state.model, 'dxf'), toDXF(plan), 'application/dxf']]
+    const files = format === 'dxf' ? [[planFileName(plan, state.model, 'dxf'), toDXF(plan), 'application/dxf']]
+      : format === 'pdf' ? [[planFileName(plan, state.model, 'pdf'), toPDF(plan), 'application/pdf']]
       : plan.sheets.map((_, k) => [planFileName(plan, state.model, 'svg', k), toSVG(plan, k), 'image/svg+xml']);
     files.forEach(([name, text, type], k) => {
       if (k) setTimeout(() => saveText(name, text, type), k * 400);
@@ -3661,7 +3661,7 @@ $('btn-export').addEventListener('change', (e) => {
     });
     if (plan.sheets.length > 1) {
       note('note', `Export plan: ${plan.sheets.length} sheets of ${plan.paper}, `
-        + (format === 'dxf' ? 'side by side in one DXF' : `one SVG each: ${files.map(([name]) => name).join(', ')}`),
+        + ({ dxf: 'side by side in one DXF', pdf: 'a page each in one PDF' }[format] || `one SVG each: ${files.map(([name]) => name).join(', ')}`),
       plan.sheets.map((s) => `sheet ${s.number}: ${s.rooms.map((r) => r.id).join(', ')} at 1:${s.scale}`));
       showWarnings({ open: false });
     }

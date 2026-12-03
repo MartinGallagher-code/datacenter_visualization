@@ -68,7 +68,8 @@ import {
 } from '../js/runfiles.js';
 import { asFile, layoutSha, modelBlock, readStamp, runStamp, sha256 } from '../js/stamp.js';
 import {
-  CAD_CHAR_W, dxfText, dxfTextSize, floorPlan, LAYERS, lengthText, planFileName, shelve, splitName, TITLE_FIELDS, toDXF, toSVG, xmlText,
+  CAD_CHAR_W, dxfText, dxfTextSize, floorPlan, LAYERS, lengthText, pdfCodes, pdfTextSize, planFileName, shelve, splitName, TITLE_FIELDS, toDXF, toPDF, toSVG,
+  xmlText,
 } from '../js/floorplan.js';
 import { sheetFile } from '../js/dcplan.mjs';
 import { PROBE_SCRIPT, PROBE_TAR, probeFiles, probeSummary, TOOL_PORTS } from '../js/probe.js';
@@ -3164,7 +3165,7 @@ const segsOf = (cache, net) => {
       eq([none.status, none.stdout, none.stderr], [1, '', `dcplan: ${join(root, 'examples/small.dc')}: this layout has no layout=tiles room, and only a tile room has a place on the floor to draw\n`],
          'a file with no tile room: a clear error, exit 1, nothing written');
       eq(tool(['-f', 'svg', join(dir, 'missing.dc')]).status, 1, 'a file that is not there: exit 1');
-      for (const [args, why] of [[[join(root, 'examples/tiles.dc')], 'say which to write'], [['-o', 'x.pdf'], 'does not end .dxf or .svg'], [['-f', 'pdf'], '-f is dxf or svg'],
+      for (const [args, why] of [[[join(root, 'examples/tiles.dc')], 'say which to write'], [['-o', 'x.png'], 'does not end .dxf, .pdf or .svg'], [['-f', 'png'], '-f is dxf, pdf or svg'],
         [['-f', 'svg', '--paper', 'B5'], '--paper is'], [['-f', 'svg', '--scale', '0'], '--scale is N'], [['--bogus'], 'no such option'], [['-f', 'svg', 'a.dc', 'b.dc'], 'one file at a time']]) {
         const r = tool(args);
         ok(r.status === 2 && r.stderr.startsWith('usage: dcplan') && r.stderr.includes(why), `dcplan ${args.join(' ')}: exit 2, ${why}`);
@@ -3213,10 +3214,11 @@ const segsOf = (cache, net) => {
   const bp = floorPlan(bigModel, { date: DATE });
   const bigDxf = toDXF(bp);
   const bigSvg = toSVG(bp);
+  const bigPdf = toPDF(bp);
   const took = Date.now() - t0;
   eq([bp.sheets[0].items.filter((it) => it.layer === 'RACKS').length, bp.sheets[0].scale], [2000, 200], 'a 2,000-rack hall: every rack, at 1:200');
   ok(took < 3000, `in ${took} ms`);
-  ok(dxfRead(bigDxf).entities.length > 4000 && wellFormed(bigSvg) === null, 'both files whole');
+  ok(dxfRead(bigDxf).entities.length > 4000 && wellFormed(bigSvg) === null && bigPdf.endsWith('%%EOF\n'), 'every file whole');
 
   // ---- Round 2: the title block's fields from the .dc, and several sheets.
 
@@ -3331,11 +3333,108 @@ const segsOf = (cache, net) => {
       const redated = tool(['-f', 'dxf', '-q', '--date', DATE, join(dir, 'site.dc')]);
       ok(dated.stdout.includes('\n2026-11-30\n') && !redated.stdout.includes('\n2026-11-30\n') && redated.stdout.includes(`\n${DATE}\n`),
          'the file\'s drawing_date=, unless --date gives another');
+      const pdfRun = tool([join(dir, 'sheets.dc'), '-o', join(dir, 'out.pdf'), '--date', DATE]);
+      ok(pdfRun.status === 0 && readFileSync(join(dir, 'out.pdf'), 'utf8') === toPDF(want) && pdfRun.stderr.includes(`PDF written to ${join(dir, 'out.pdf')}`),
+         'dcplan -o out.pdf: one PDF of every sheet, the module\'s');
+      const pdfOut = tool(['-f', 'pdf', '-q', '--date', DATE, join(dir, 'sheets.dc')]);
+      ok(pdfOut.status === 0 && pdfOut.stdout === toPDF(want), 'which, being one file, can go to standard output');
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
     eq([sheetFile('hall.svg', 2), sheetFile('a.b/hall.v2.svg', 1), sheetFile('a.b/hall', 3)], ['hall-2.svg', 'a.b/hall.v2-1.svg', 'a.b/hall-3'], 'the sheets\' file names');
   }
+
+  // ---- Round 3: one PDF of every sheet, to print; and a sheet is one site.
+
+  // A PDF read back as a reader reads it: every offset the xref gives is its
+  // object, every stream is as long as it says, the trailer and startxref
+  // agree, and nothing but ASCII, so the offsets are bytes.
+  const PT = 72 / 25.4;
+  const pdfRead = (text) => {
+    const problems = [];
+    if (!text.startsWith('%PDF-1.5\n')) problems.push('header');
+    if (!/^[\n\x20-\x7e]*$/.test(text)) problems.push('not ASCII');
+    const sx = /startxref\n(\d+)\n%%EOF\n$/.exec(text);
+    if (!sx) return { problems: ['no startxref'], objects: new Map(), pages: [] };
+    const xref = Number(sx[1]);
+    const head = /^xref\n0 (\d+)\n0000000000 65535 f \n/.exec(text.slice(xref));
+    if (!head) return { problems: ['startxref'], objects: new Map(), pages: [] };
+    const size = Number(head[1]);
+    const objects = new Map();
+    for (let k = 1; k < size; k++) {
+      const entry = text.slice(xref + head[0].length + (k - 1) * 20, xref + head[0].length + k * 20);
+      const at = Number(entry.slice(0, 10));
+      if (!/^\d{10} 00000 n \n$/.test(entry) || !text.startsWith(`${k} 0 obj\n`, at)) problems.push(`object ${k}`);
+      objects.set(k, text.slice(at + `${k} 0 obj\n`.length, text.indexOf('\nendobj\n', at)));
+    }
+    for (const [k, body] of objects) {
+      const s = /^<< \/Length (\d+) >>\nstream\n/.exec(body);
+      if (s && body.length - s[0].length !== Number(s[1]) + '\nendstream'.length) problems.push(`stream ${k}`);
+    }
+    if (!new RegExp(`trailer\\n<< /Size ${size} /Root 1 0 R /Info 4 0 R >>\\nstartxref`).test(text)) problems.push('trailer');
+    const kids = (/\/Kids \[([^\]]*)\]/.exec(objects.get(2) || '') || ['', ''])[1].split(' 0 R').map((s) => s.trim()).filter(Boolean).map(Number);
+    const pages = kids.map((k) => {
+      const page = objects.get(k) || '';
+      return { box: (/\/MediaBox \[([^\]]*)\]/.exec(page) || [])[1], content: objects.get(Number((/\/Contents (\d+) 0 R/.exec(page) || [])[1])) || '' };
+    });
+    return { problems, objects, pages };
+  };
+
+  const pdf = toPDF(plan);
+  const R = pdfRead(pdf);
+  eq([R.problems, R.pages.length, R.pages[0].box], [[], 1, '0 0 1190.551 841.89'], 'the PDF: whole, as a reader reads it, one page, A3 landscape in points');
+  ok(pdf === toPDF(floorPlan(hall, { date: DATE, file: 'tiles.dc' })), 'the same bytes every time');
+  ok(pdf.replaceAll(DATE, '2027-01-01') === toPDF(floorPlan(hall, { date: '2027-01-01', file: 'tiles.dc' })), 'but for the date');
+  ok(pdf.startsWith(`%PDF-1.5\n% Floor plan, 1:50 on A3, written by datacenter_visualization ${VERSION}\n`), 'saying what it is at the top');
+  eq(LAYERS.map((_, i) => R.objects.get(5 + i)), LAYERS.map((l) => `<< /Type /OCG /Name (${l.name}) >>`), 'each of the drawing\'s layers a PDF layer, which a reader can turn off');
+  ok(pdf.includes(`/OCProperties << /OCGs [${LAYERS.map((_, i) => `${5 + i} 0 R`).join(' ')}]`) && R.pages[0].content.includes('/OC /L6 BDC'), 'and the page draws in them');
+  // Every rack at its size and place: 600 mm at 1:50 is 12 mm on paper, 34.016 pt.
+  const racksOn = (content, layer) => {
+    const part = content.slice(content.indexOf(`/OC /L${LAYERS.findIndex((l) => l.name === layer)} BDC`));
+    return [...part.slice(0, part.indexOf('EMC')).matchAll(/([\d.]+) ([\d.]+) m ([\d.]+) ([\d.]+) l ([\d.]+) ([\d.]+) l ([\d.]+) ([\d.]+) l b/g)]
+      .map((m) => m.slice(1).map(Number)).map(([x0, y0, x1, , , y2]) => [x0, y0, x1 - x0, y0 - y2]);
+  };
+  const want = plan.sheets[0].items.filter((it) => it.layer === 'RACKS').map(({ pts: [[x0, y0], [x1], [, y2]] }) => [x0 / 50 * PT, (297 - y0 / 50) * PT, (x1 - x0) / 50 * PT, (y2 - y0) / 50 * PT]);
+  const got = racksOn(R.pages[0].content, 'RACKS');
+  eq([got.length, got.filter(([, , w, h]) => Math.abs(w - 12 * PT) < 0.002 && Math.abs(h - 12 * PT) < 0.002).length > 10,
+    got.every((g, k) => g.every((v, j) => Math.abs(v - want[k][j]) < 0.002))], [want.length, true, true], 'every rack where the sheet has it, to a thousandth of a point; 600 mm a 34.016 pt square at 1:50');
+  ok(['(FLOOR PLAN) Tj', '(1 OF 1) Tj', '(A3 landscape) Tj', `(${DATE}) Tj`, '(tiles.dc) Tj', `(datacenter_visualization ${VERSION}) Tj`, '(AI_HC_42_) Tj', '(P150_56) Tj', '(COLD AISLE) Tj']
+    .every((s) => pdf.includes(s)), 'the title block, the aisle, and a long rack name in two lines, as on the SVG sheet');
+  eq(planFileName(plan, hall, 'pdf'), 'HC42-floor-plan.pdf', 'saved as the room\'s floor plan');
+
+  // Its text: Helvetica, which every reader has, so nothing is embedded; it
+  // holds the letters of Western Europe, and a letter it has not loses its
+  // mark, or is a ?. The SVG and the DXF keep every letter.
+  eq([pdfCodes('Aé€—'), pdfCodes('ő'), pdfCodes('Ж')], [[65, 0xe9, 0x80, 0x97], [0x6f], [0x3f]], 'Helvetica\'s letters; one with a mark it lacks, without it; any other, ?');
+  const oddPlan = floorPlan(parseLayout('dc S name="Süd (A)" company="Ő Ж € x"\n  room H layout=tiles\n    rack r grid=A1'), { date: DATE });
+  oddPlan.sheets[0].items.push({ t: 'text', layer: 'NOTES', x: 0, y: 0, h: 100, s: 'back\\slash', align: 'left', valign: 'baseline', rot: 0 });
+  const oddPdf = toPDF(oddPlan);
+  ok(pdfRead(oddPdf).problems.length === 0 && oddPdf.includes('(S\\374d \\(A\\) \\(S\\)) Tj') && oddPdf.includes('(O ? \\200 x) Tj') && oddPdf.includes('(back\\\\slash) Tj'),
+     'in a PDF string: brackets and backslashes escaped, the rest past ASCII in octal');
+  ok(oddPdf.includes('/Title <FEFF0046006C006F006F007200200070006C0061006E003A00200048>'), 'the document\'s title in UTF-16, as PDF has it');
+  // Text with a space to fit fits it, by Helvetica's own widths: narrower to
+  // 70%, then smaller.
+  eq([pdfTextSize(pdfCodes('MMMM'), 2, 0).scale, Math.round(pdfTextSize(pdfCodes('MMMM'), 2, 5).scale), Math.round(pdfTextSize(pdfCodes('MMMM'), 2, 3).size * 1000) / 1000],
+     [100, 75, 3.646], 'a text in its space as it is; one 4/3 too long 75% wide; one twice too long 70%, and smaller');
+  {
+    const fitted = plan.sheets[0].items.filter((it) => it.t === 'text' && (it.fit || (it.wrap && it.wrap.fit)));
+    const over = fitted.flatMap((it) => (it.wrap ? it.wrap.lines.map((s) => [s, it.wrap.h, it.wrap.fit]) : [[it.s, it.h, it.fit]]))
+      .filter(([s, h, fit]) => pdfTextSize(pdfCodes(s), h / 50, fit / 50).long > (fit / 50) * PT + 1e-6);
+    eq([fitted.length > 30, over], [true, []], 'every fitted name and field stays inside its space in the PDF');
+  }
+
+  // Several sheets: one PDF, a page each, in order, each at its own scale.
+  const spPdf = toPDF(sp);
+  const SR = pdfRead(spPdf);
+  eq([SR.problems, SR.pages.length, SR.pages.map((p) => ['1 OF 3', '2 OF 3', '3 OF 3'].filter((s) => p.content.includes(`(${s}) Tj`)))], [[], 3, [['1 OF 3'], ['2 OF 3'], ['3 OF 3']]],
+     'the three sheets: one PDF of three pages, in order');
+  ok(SR.pages[1].content.includes('(SCALE 1:100 AT A3) Tj') && spPdf.includes('% Floor plan, 3 sheets of A3 (1:50, 1:100, 1:50), written by'), 'each at its own scale, as it says at the top');
+  eq([planFileName(sp, sheetsModel, 'pdf'), pdfRead(toPDF(floorPlan(sheetsModel, { paper: 'A2', date: DATE }))).pages[0].box], ['D-floor-plan.pdf', '0 0 1683.78 1190.551'],
+     'one file, D-floor-plan.pdf; on A2, A2 pages');
+
+  // A sheet is one drawing: rooms of two sites never share one.
+  const twoSites = parseLayout(['dc A', '  room H1 layout=tiles', '    rack a grid=A1', 'dc B', '  room H2 layout=tiles', '    rack b grid=A1', '  room H3 layout=tiles', '    rack c grid=A1'].join('\n'));
+  eq(floorPlan(twoSites, { date: DATE }).sheets.map((s) => s.rooms.map((r) => r.id)), [['H1'], ['H2', 'H3']], 'two sites: a sheet each, the rooms of one together');
 }
 
 // ------------------------------------------------------- named cells (DV-017)

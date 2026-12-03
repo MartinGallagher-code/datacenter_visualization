@@ -12,6 +12,31 @@ command-line tools**. A file that loads today loads on every later 1.x. The
 JavaScript modules are internal: they are read, forked and patched freely, but
 their shapes are not a promise.
 
+## 1.76.0 — 2026-12-03
+
+The floor plan drawing, third round (DV-025, the same pull request as 1.74.0
+and 1.75.0): the drawing as one PDF to print.
+
+- **Floor plan as a PDF (to print)**, a third choice under Export plan, and
+  `dcplan -f pdf` (or `-o hall.pdf`), write one PDF holding every sheet, a
+  page each, each page its paper's size (A3 landscape unless `dcplan
+  --paper` says otherwise). Printed at 100% ("Actual size"), every sheet is
+  at the scale its title block states.
+  - It is drawn as the SVG sheet is, in lines, curves and Helvetica: a long
+    rack name in two lines, every layer the same. Each of the drawing's
+    layers is a PDF layer, which a PDF reader can turn on and off.
+  - It is written by the viewer's own JavaScript, with no library and
+    nothing embedded: Helvetica is one of the fonts every PDF reader has.
+    Text with a space to fit (a rack's name, a title-block value) is fitted
+    by Helvetica's own widths, narrower and then smaller.
+  - Helvetica has the letters of Western European languages. A letter it
+    lacks prints without its mark (ő as o), or as `?`; the DXF and the SVG
+    keep every letter.
+  - The same file gives the same bytes, but for the date, as the DXF and
+    the SVG do; one PDF can go to standard output.
+- **A sheet is one site.** Rooms of two `dc` sites in one file never share
+  a sheet, as rooms whose title blocks differ never have.
+
 ## 1.75.0 — 2026-12-03
 
 The floor plan drawing, second round (DV-025, the same pull request as

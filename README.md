@@ -19,7 +19,7 @@ hostnames on request.
 
 No build step, no dependencies, no server-side anything. Static files only.
 
-Current version **1.75.0** — see [CHANGELOG.md](CHANGELOG.md). One number
+Current version **1.76.0** — see [CHANGELOG.md](CHANGELOG.md). One number
 covers the viewer, the file formats and the tools; the formats are the
 compatibility promise, so a file that loads today loads on every later 1.x
 ([how a release is cut](docs/releasing.md)).
@@ -60,8 +60,8 @@ Try the scale test: `?layout=examples/mega.dc` is a ~256,000-element
 campus with ~560,000 cables, described in 45 lines. A hall laid out by its
 floor tiles opens seen from above with `&view=plan`:
 `?layout=examples/tiles.dc&view=plan` (see [the plan view](#from-above-the-plan-view)),
-and **Export plan** saves it as a drawing to scale, a DXF for CAD or an SVG
-sheet to print ([on paper](#on-paper-the-floor-plan-as-a-drawing-dxf-and-svg)).
+and **Export plan** saves it as a drawing to scale, a DXF for CAD or a PDF
+or SVG sheets to print ([on paper](#on-paper-the-floor-plan-as-a-drawing-dxf-pdf-and-svg)).
 
 Or write a layout from nothing: **Edit layout** opens an editor under the
 canvas that re-parses on every keystroke, so the floor plan, a per-kind tally
@@ -597,8 +597,8 @@ instead, as a floor plan:
   the button turned off. A `?view=` that is neither `plan` nor `front` is
   reported, and the front view is drawn.
 - **To print it, or open it in a CAD program**, use **Export plan** beside
-  the button: the same rooms as a drawing to scale, in DXF or as an SVG
-  sheet ([on paper](#on-paper-the-floor-plan-as-a-drawing-dxf-and-svg)).
+  the button: the same rooms as a drawing to scale, in DXF, or as a PDF or
+  SVG sheets ([on paper](#on-paper-the-floor-plan-as-a-drawing-dxf-pdf-and-svg)).
 
 #### How big: `tile=` and `footprint=`
 
@@ -829,7 +829,7 @@ nothing under it:
   device in it. A `node` is the one exception, as before: one outside a
   rack stands on its tile whatever is under it.
 
-#### On paper: the floor plan as a drawing (DXF and SVG)
+#### On paper: the floor plan as a drawing (DXF, PDF and SVG)
 
 The plan view is a picture of the screen: the viewer's colours, what is in
 view, in the canvas's own units. **Export plan**, in the top bar beside Plan
@@ -842,10 +842,18 @@ team draws a hall:
   LibreCAD, QCAD and Visio all import it), in millimetres, every shape on a
   named layer (below), so it can be measured, turned layer by layer on and
   off, or dropped into a building plan.
+- **Floor plan as a PDF (to print)** — the same drawing as one PDF, a page
+  for each sheet, each page A3: printed at 100% ("Actual size", not "Fit"),
+  every sheet is at the scale its title block states. Each layer is a PDF
+  layer, which a PDF reader can turn on and off. It uses Helvetica, which
+  every PDF reader has, so nothing is embedded; Helvetica holds the letters
+  of Western European languages, and a letter it lacks is printed without
+  its mark (ő as o), or as `?`, where the DXF and the SVG keep it.
 - **Floor plan as an SVG sheet (to print)** — the same drawing on an A3
   sheet sized in millimetres: printed at 100%, or to PDF, it is at the scale
   its title block states. Each layer is a group, which Inkscape shows as a
-  layer.
+  layer. An SVG is one page, so a drawing of several sheets is several
+  files.
 
 What is on it, room by room:
 
@@ -908,12 +916,13 @@ What is on it, room by room:
   them). A3 landscape is the sheet; `dcplan` can choose A2, A1 or A0 and a
   scale for every room.
 - **As many sheets as it takes, from one export.** Rooms share a sheet when
-  they are drawn at the same scale, their title blocks agree (the same
-  fields, so the same drawing number) and they fit on it, left to right
+  they are drawn at the same scale, are in the same site, their title blocks
+  agree (the same fields, so the same drawing number) and they fit on it, left to right
   and then in a row below, in the order the file gives them; a room that
   does not takes the next sheet, or one of its own. The title block says
   SHEET 2 OF 3. The DXF holds every sheet, side by side in model space,
-  each frame at its own scale; an SVG holds one, so Export plan saves
+  each frame at its own scale; the PDF holds every sheet, a page each; an
+  SVG holds one, so Export plan saves
   `HALL-floor-plan-1.svg`, `-2.svg` ... (a browser may ask once whether the
   page may save several files) and the report says which room is on which
   sheet. `dcplan --room` draws one room.
@@ -943,7 +952,7 @@ What is on it, room by room:
   A letter beyond ASCII is written as `\U+00FC`, as R12 writes one.
 - **Export plan is turned off**, as Plan view is, in a layout with no
   `layout=tiles` room. A 2,000-rack hall is drawn in about 20 ms, and the
-  files are about 700 KB (DXF) and 400 KB (SVG).
+  files are about 750 KB (DXF), 300 KB (PDF) and 430 KB (SVG).
 
 ### Networks
 
@@ -3449,20 +3458,21 @@ still land on the elements they were measured on.
 ### `dcplan` — the floor plan as a drawing
 
 The viewer's **Export plan**, from the command line: a layout's tile rooms
-as a DXF for a CAD program or an SVG sheet to print, to scale in
-millimetres ([on paper](#on-paper-the-floor-plan-as-a-drawing-dxf-and-svg)
+as a DXF for a CAD program, or a PDF or SVG sheets to print, to scale in
+millimetres ([on paper](#on-paper-the-floor-plan-as-a-drawing-dxf-pdf-and-svg)
 says what is drawn and how).
 
 ```sh
 dcplan hall.dc -o hall.dxf                    # the format from the name
+dcplan hall.dc -o hall.pdf                    # every sheet, a page each
 dcplan hall.dc -o hall.svg --paper A1         # a bigger sheet, a larger scale
 dcplan -f svg --room HC42 < hall.dc > hc42.svg
 dcplan hall.dc -o hall.dxf --scale 1:100 --date 2026-12-01
 tools/dcplan hall.dc -o hall.dxf              # ... or straight from a clone
 ```
 
-- **`-f dxf` or `-f svg`**, or `-o` with a name ending `.dxf` or `.svg`;
-  with neither it says which to give.
+- **`-f dxf`, `-f pdf` or `-f svg`**, or `-o` with a name ending `.dxf`,
+  `.pdf` or `.svg`; with neither it says which to give.
 - **`--room`** draws one tile room, by its id, name or path; without it,
   every tile room, on as many sheets as it takes.
 - **`--paper`** is A3 (the default), A2, A1 or A0, landscape; **`--scale`**
@@ -3472,8 +3482,8 @@ tools/dcplan hall.dc -o hall.dxf              # ... or straight from a clone
 - **`--date`** is the date in the title block, over the file's
   `drawing_date=`, which is over today; with it, the same file always gives
   the same bytes, which a build can compare.
-- **Several sheets**: a DXF is one file holding them all. An SVG holds one
-  sheet, so `-o hall.svg` writes `hall-1.svg`, `hall-2.svg` ...; to standard
+- **Several sheets**: a DXF is one file holding them all, and so is a PDF,
+  a page each, which can go to standard output. An SVG holds one sheet, so `-o hall.svg` writes `hall-1.svg`, `hall-2.svg` ...; to standard
   output, which can hold one, it is a mistake (exit 2) unless `--room`
   makes it one.
 - It writes the same file the viewer saves, byte for byte, given the same
@@ -3788,8 +3798,8 @@ quietly left stale.
   turns them back. The choice is kept for next time.
 - **The top bar**, left to right after the filter: **hide non-matching**
   and **values**; **Plan view** (P), the tile rooms from above;
-  **Export plan…**, the tile rooms saved as a floor plan drawing, DXF or an
-  SVG sheet ([on paper](#on-paper-the-floor-plan-as-a-drawing-dxf-and-svg));
+  **Export plan…**, the tile rooms saved as a floor plan drawing, DXF, PDF
+  or SVG sheets ([on paper](#on-paper-the-floor-plan-as-a-drawing-dxf-pdf-and-svg));
   **Fit** (F); **Load files…**; **Edit layout**; **Light**/**Dark**;
   **Restart**; and the notices chip, when there are any.
 - **What connects these?** Shift-click (or Ctrl/⌘-click) elements on the

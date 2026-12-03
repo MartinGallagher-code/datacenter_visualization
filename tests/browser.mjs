@@ -4206,9 +4206,9 @@ const exportPlan = async (format) => {
   return { name: saved.suggestedFilename(), text: readFileSync(await saved.path(), 'utf8') };
 };
 
-await test('Export plan: the tile rooms as a DXF and an SVG sheet', async () => {
+await test('Export plan: the tile rooms as a DXF, a PDF and an SVG sheet', async () => {
   const { parseLayout: parse } = await import(join(root, 'js/parse.js'));
-  const { floorPlan, toDXF, toSVG, today } = await import(join(root, 'js/floorplan.js'));
+  const { floorPlan, toDXF, toPDF, toSVG, today } = await import(join(root, 'js/floorplan.js'));
   const before = await exportControl();
   eq([before.value, before.disabled], ['', false], 'a layout with a tile room offers Export plan');
   const dxf = await exportPlan('dxf');
@@ -4222,6 +4222,9 @@ await test('Export plan: the tile rooms as a DXF and an SVG sheet', async () => 
   const svg = await exportPlan('svg');
   eq(svg.name, 'HC42-floor-plan.svg', 'the SVG sheet, likewise');
   ok(svg.text === toSVG(plan), 'byte for byte the module’s SVG');
+  const pdf = await exportPlan('pdf');
+  eq(pdf.name, 'HC42-floor-plan.pdf', 'and the PDF');
+  ok(pdf.text === toPDF(plan), 'byte for byte the module’s PDF');
 
   // Results, the filter and the view change nothing.
   await drop('r.tsv', '!test temp_c unit=C\ntemp_c\tAI_HC_42_R154_73\t61.2\n');
@@ -4232,7 +4235,7 @@ await test('Export plan: the tile rooms as a DXF and an SVG sheet', async () => 
   await key('p');
   await page.waitForTimeout(300);
   eq((await planButton()).text, 'Front view', 'filtered, and seen from above');
-  ok((await exportPlan('dxf')).text === dxf.text && (await exportPlan('svg')).text === svg.text,
+  ok((await exportPlan('dxf')).text === dxf.text && (await exportPlan('svg')).text === svg.text && (await exportPlan('pdf')).text === pdf.text,
      'and the files are the same as before');
 
   // Rooms that need two sheets: one DXF holding both, two SVGs, and the
@@ -4261,6 +4264,8 @@ await test('Export plan: the tile rooms as a DXF and an SVG sheet', async () => 
   const pages = await grab('svg', 1500);
   eq(pages.map((f) => [f.name, /<title>Floor plan: [^<]*, sheet (\d) of 2<\/title>/.exec(f.text)?.[1]]),
      [['D-floor-plan-1.svg', '1'], ['D-floor-plan-2.svg', '2']], 'and an SVG a sheet, numbered');
+  const book = await grab('pdf', 600);
+  eq([book.map((f) => f.name), book.map((f) => /\/Count (\d+)/.exec(f.text)?.[1])], [['D-floor-plan.pdf'], ['2']], 'and one PDF, a page a sheet');
 
   // A tile room with nothing on its floor: reported, nothing saved.
   await openLayout('dc E\n  room H layout=tiles\n    row A\n');

@@ -15,7 +15,7 @@ import { readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { basename } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { floorPlan, PAPER, PAPERS, today, toDXF, toSVG } from './floorplan.js';
+import { floorPlan, PAPER, PAPERS, today, toDXF, toPDF, toSVG } from './floorplan.js';
 import { parseLayout } from './parse.js';
 import { VERSION } from './version.js';
 
@@ -28,11 +28,11 @@ This is free software: you are free to change and redistribute it.
 There is no warranty, to the extent permitted by law.
 `;
 
-const USAGE = `usage: ${PROG} [-o FILE] [-f dxf|svg] [--room ROOM] [--paper SIZE] [--scale N] [--date DATE] [-q] [FILE]\n`;
+const USAGE = `usage: ${PROG} [-o FILE] [-f dxf|pdf|svg] [--room ROOM] [--paper SIZE] [--scale N] [--date DATE] [-q] [FILE]\n`;
 
 export const HELP = `${USAGE}
 Draw a .dc layout's floor plan: every layout=tiles room seen from above, at
-its real size, as a CAD drawing (DXF) or a drawing sheet (SVG).
+its real size, as a CAD drawing (DXF) or drawing sheets to print (PDF, SVG).
 
 Each rack is its footprint in millimetres, from the tile it stands on and
 its footprint=, on tiles as big as the room's tile= says (600 mm where it
@@ -46,9 +46,9 @@ a title block. What has no tile is listed in the notes, not drawn.
 Each room is drawn at the largest of 1:50, 1:100, 1:200, 1:500 ... at which
 it fits the sheet. Rooms share a sheet where they fit on it at the same
 scale and their title blocks agree; otherwise each takes a sheet of its own,
-so one run draws every tile room. A DXF holds every sheet, side by side; an
-SVG holds one, so -o hall.svg writes hall-1.svg, hall-2.svg ... when there
-are several. The title block's company=, project=, drawing_title=,
+so one run draws every tile room. A DXF holds every sheet, side by side; a
+PDF holds every sheet, a page each; an SVG holds one, so -o hall.svg writes
+hall-1.svg, hall-2.svg ... when there are several. The title block's company=, project=, drawing_title=,
 drawing_no=, drawing_rev=, drawing_date=, drawn_by=, checked_by= and
 approved_by= come from the file: the dc line, or a line above the room.
 
@@ -57,13 +57,14 @@ so the same file gives the same drawing (but for the date).
 
   FILE                  the .dc file; - or none reads standard input
   -o, --output FILE     write the drawing to FILE, not standard output; a
-                        name ending .dxf or .svg says which to write; SVG
+                        name ending .dxf, .pdf or .svg says which to write; SVG
                         sheets, when there are several, go to FILE-1.svg,
                         FILE-2.svg ...
   -f, --format FORMAT   dxf: AutoCAD R12 DXF, in millimetres, on named
-                        layers, which every CAD program opens; svg: an A3
-                        sheet (by default) sized in millimetres, to print at
-                        100% or to PDF at the scale it states
+                        layers, which every CAD program opens; pdf: every
+                        sheet a page, A3 (by default), to print at 100% at
+                        the scale each states; svg: a sheet sized in
+                        millimetres, to print at 100% the same way
       --room ROOM       draw only this tile room (its id, name or path);
                         every tile room, on as many sheets as it takes,
                         without it
@@ -81,6 +82,7 @@ or has no tile room with anything on its floor; 2 for a mistake on the
 command line, or SVG sheets to standard output, which holds only one.
 
   ${PROG} hall.dc -o hall.dxf
+  ${PROG} hall.dc -o hall.pdf
   ${PROG} hall.dc -o hall.svg --paper A1
   ${PROG} -f svg --room HC42 < hall.dc > hc42.svg
 `;
@@ -105,7 +107,7 @@ function failure(err) {
   }[err.code] || err.message;
 }
 
-const FORMATS = ['dxf', 'svg'];
+const FORMATS = ['dxf', 'pdf', 'svg'];
 
 /**
  * The command. Returns the exit status rather than exiting, so it can be
@@ -155,13 +157,13 @@ export function main(argv, io = defaultIo) {
   if (output === '') return usage('-o needs a file name');
   if (format !== null) {
     format = format.toLowerCase();
-    if (!FORMATS.includes(format)) return usage(`-f is dxf or svg, not ${format}`);
+    if (!FORMATS.includes(format)) return usage(`-f is dxf, pdf or svg, not ${format}`);
   } else if (output) {
     const ext = (/\.([^./\\]+)$/.exec(output) || [])[1];
     format = ext ? ext.toLowerCase() : null;
-    if (!FORMATS.includes(format)) return usage(`${output} does not end .dxf or .svg -- say which to write with -f dxf or -f svg`);
+    if (!FORMATS.includes(format)) return usage(`${output} does not end .dxf, .pdf or .svg -- say which to write with -f dxf, -f pdf or -f svg`);
   } else {
-    return usage('say which to write: -f dxf or -f svg (or -o FILE ending .dxf or .svg)');
+    return usage('say which to write: -f dxf, -f pdf or -f svg (or -o FILE ending .dxf, .pdf or .svg)');
   }
   if (!PAPERS[String(paper).toUpperCase()]) return usage(`--paper is ${Object.keys(PAPERS).join(', ')}, not ${paper}`);
   if (scale !== null) {
@@ -199,13 +201,13 @@ export function main(argv, io = defaultIo) {
     io.err(`${PROG}: ${name}: ${err.message}\n`);
     return 1;
   }
-  // A DXF holds every sheet; an SVG one, so several sheets are several files.
+  // A DXF and a PDF hold every sheet; an SVG one, so several sheets are several files.
   const many = format === 'svg' && plan.sheets.length > 1;
   if (many && !output) {
     return usage(`${name} draws on ${plan.sheets.length} sheets, and an SVG holds one: give -o FILE.svg, `
       + `and they are written as FILE-1.svg ... FILE-${plan.sheets.length}.svg`);
   }
-  const outputs = format === 'dxf' ? [[output, toDXF(plan)]]
+  const outputs = format === 'dxf' ? [[output, toDXF(plan)]] : format === 'pdf' ? [[output, toPDF(plan)]]
     : plan.sheets.map((_, k) => [many ? sheetFile(output, k + 1) : output, toSVG(plan, k)]);
   for (const [path, drawing] of outputs) {
     try {
