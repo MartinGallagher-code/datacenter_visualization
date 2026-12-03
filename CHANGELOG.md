@@ -12,6 +12,37 @@ command-line tools**. A file that loads today loads on every later 1.x. The
 JavaScript modules are internal: they are read, forked and patched freely, but
 their shapes are not a promise.
 
+## 1.70.0 — 2026-12-02
+
+Which way racks face, and hot and cold aisles (DV-023).
+
+- **`facing=`** says which side of a rack its front is on, seen from above:
+  `north`, `south`, `east` or `west`, or `up`, `down`, `right` and `left`,
+  the same four on the page. North is the top of the page as the plan is
+  drawn, whatever corner `tile_start=` puts tile A1 in. On a rack it is that
+  rack's; on a row, the room or anything above, it is every rack's beneath
+  it that does not say otherwise: unlike the other tile keys, it inherits.
+- **From above, each rack's front is a bar along that edge** of its square
+  (or footprint), over its readings as well as its plain fill.
+- **Hot and cold aisles.** A run of whole lines of tiles with no rack on
+  them, between two lines of racks -- across the page or down it -- is
+  marked from above as a **cold aisle** (tinted blue, and named) where every
+  rack along both sides has its front towards it, and a **hot aisle** (tinted
+  red) where every one has its back to it. Where the racks along it face
+  both ways, along it, or do not say, it is left as floor. Every rack on a
+  tile counts, shown or not, so filtering or closing a row changes no aisle,
+  and a footprint counts every tile it covers.
+- **The inspector shows a rack's front** -- `south: its bottom edge from
+  above · from row R` -- naming the line it takes it from when not its own.
+- A value that is not one of the eight is reported on its line and ignored,
+  as if it were not written, so the rack takes its row's. A `#~detail` line
+  may not set it; `dccompact` keeps it on its line; a `model` line may give
+  it. The front view is unchanged, and a file without `facing=` draws
+  exactly as before from either side.
+- The editor completes it with the four sides, and the Syntax panel's Floor
+  tiles section shows it. In `examples/tiles.dc` rows R and T, and the two
+  spines, face each other across row S, a cold aisle.
+
 ## 1.69.0 — 2026-12-02
 
 The real size of a floor tile, and racks that cover more than one (DV-022).

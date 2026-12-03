@@ -22,6 +22,13 @@
 # ?view=plan) each covers its own tile and the one in row R behind it, and
 # the hall is drawn to scale, with a scale bar under it. From the front each
 # still stands on its own tile.
+#
+# facing= says which side of a rack its front is on, from above: north is the
+# top of the page. Row R faces south and row T north, so their fronts face
+# each other across the empty row S, which the plan view marks as a cold
+# aisle. The spines say facing=south on their own lines: they stand in row Q,
+# which says nothing, and reach down to the aisle with row R. Rows P and Q say
+# nothing, so no front is drawn on their racks.
 
 dc B42 name="Building 42"
 
@@ -64,11 +71,11 @@ dc B42 name="Building 42"
       rack AI_HC_42_Q155_67 u=48 status=active tile_row=Q tile_col=155
         node tor at=48 role=tor +switch
         node s[01..04] role=server name={rack}-{id}
-      rack AI_HC_42_Q157_68 u=48 status=active tile_row=Q tile_col=157 footprint=600x1200mm
+      rack AI_HC_42_Q157_68 u=48 status=active tile_row=Q tile_col=157 footprint=600x1200mm facing=south
         node spine1 at=48 role=spine +switch
-      rack AI_HC_42_Q158_69 u=48 status=active tile_row=Q tile_col=158 footprint=1x2
+      rack AI_HC_42_Q158_69 u=48 status=active tile_row=Q tile_col=158 footprint=1x2 facing=south
         node spine2 at=48 role=spine +switch
-    row R
+    row R facing=south
       rack AI_HC_42_R151_70 u=48 status=active tile_row=R tile_col=151
         node tor at=48 role=tor +switch
         node s[01..04] role=server name={rack}-{id}
@@ -84,7 +91,7 @@ dc B42 name="Building 42"
       rack AI_HC_42_R156_74 u=48 status=active tile_row=R tile_col=156
         node tor at=48 role=tor +switch
         node s[01..04] role=server name={rack}-{id}
-    row T
+    row T facing=north
       rack AI_HC_42_T150_75 u=48 status=active tile_row=T tile_col=150
         node tor at=48 role=tor +switch
         node s[01..04] role=server name={rack}-{id}

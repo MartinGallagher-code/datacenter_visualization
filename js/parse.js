@@ -558,6 +558,46 @@ export function readFootprint(raw) {
   return { w: Number(m[1]) * across, d: Number(m[3]) * deep, mm: true };
 }
 
+// Which way a rack's front is (DV-023): facing= on the rack, or on a row (or
+// any container) for every rack beneath it that does not say. The compass is
+// the page's -- north is the top of the plan view as drawn, whatever corner
+// tile_start= puts tile A1 in -- so up, down, right and left read as north,
+// south, east and west. It inherits, so a value it cannot read is reported on
+// its line and passed over: what is beneath faces as if it were not written.
+export const FACINGS = ['north', 'south', 'east', 'west'];
+const FACING_WORDS = new Map([
+  ['north', 'north'], ['south', 'south'], ['east', 'east'], ['west', 'west'],
+  ['up', 'north'], ['down', 'south'], ['right', 'east'], ['left', 'west'],
+]);
+
+/** A facing= value as the side of the page a rack's front is on -- north, south, east or west -- or null. */
+export function facingSide(raw) {
+  return FACING_WORDS.get(String(raw ?? '').trim().toLowerCase()) || null;
+}
+
+/**
+ * Which way an element faces, and what says so: its own facing=, or the
+ * nearest one above it that can be read. Returns { side, from }, or null
+ * when nothing above it says.
+ */
+export function facingOf(el) {
+  for (let p = el; p; p = p.parent) {
+    const raw = p.attrs ? p.attrs.facing : undefined;
+    if (raw === undefined) continue;
+    const side = facingSide(raw);
+    if (side) return { side, from: p };
+  }
+  return null;
+}
+
+function checkFacing(attrs, what, model, line) {
+  const raw = attrs.facing;
+  if (raw !== undefined && !facingSide(raw)) {
+    warnOnce(model, `facing\u0000${line}\u0000${raw}`, `line ${line}: ${what}: facing=${raw} is not north, south, `
+      + 'east or west (or up, down, right or left on the page) -- ignored, as if it were not written');
+  }
+}
+
 /** How many tiles a length covers: whole tiles, letting off FOOTPRINT_SLACK of the last. */
 export const tilesCovered = (mm, tile) => Math.max(1, Math.ceil(mm / tile - FOOTPRINT_SLACK));
 
@@ -1154,6 +1194,7 @@ function materialize(syn, parent, model) {
     checkDir(attrs, wrote, model, syn.line);
     checkAlign(attrs, wrote, model, syn.line);
     checkSpread(attrs, wrote, model, syn.line);
+    checkFacing(attrs, wrote, model, syn.line);
     checkCables(attrs, wrote, model, syn.line);
     checkNumbers(attrs, wrote, model, syn.line);
     checkNumbers(attrs, wrote, model, syn.line, ELEMENT_REALS, false);
@@ -1192,6 +1233,12 @@ function materialize(syn, parent, model) {
     readTileRoom(el, attrs, wrote, model, syn.line);
     placeOnTile(el, attrs, wrote, model, syn.line);
     claimCell(el, attrs, wrote, model, syn.line);
+    // Which way a rack faces (DV-023): its own facing=, or the nearest one
+    // above it that could be read. Only racks have a front to draw.
+    if (el.kind === 'rack') {
+      const facing = facingOf(el);
+      if (facing) el.facing = facing.side;
+    }
 
     // U-slot bookkeeping. Auto-placed children take the lowest run of free slots
     // that fits, so an explicitly placed `tor at=42` does not shove the rest of
@@ -1252,12 +1299,12 @@ function materialize(syn, parent, model) {
 // What a details line may not set. On an element: what places it, sizes it,
 // numbers it or decides whether it is made at all -- its details say what it
 // is, never where, so the floor plan is the same with or without them. A
-// rack's tile and footprint=, its room's layout=, tile_start= and tile=, and
-// the cell= an element takes in its parent's grid are where, too. On a
-// cable: its link rule's options, which make the cables.
+// rack's tile, footprint= and facing=, its room's layout=, tile_start= and
+// tile=, and the cell= an element takes in its parent's grid are where, too.
+// On a cable: its link rule's options, which make the cables.
 export const DETAIL_REFUSED = new Set([
   'id', 'u', 'w', 'at', 'size', 'cols', 'dir', 'gap', 'align', 'seq', 'if', 'cables', 'model',
-  'layout', 'tile_start', 'tile_row', 'tile_col', 'grid', 'cell', 'spread', 'tile', 'footprint',
+  'layout', 'tile_start', 'tile_row', 'tile_col', 'grid', 'cell', 'spread', 'tile', 'footprint', 'facing',
 ]);
 export const CABLE_DETAIL_REFUSED = LINK_OPTS;
 
@@ -1867,6 +1914,7 @@ const truthy = (value) => {
           checkNumbers(child.attrs, what, model, child.line, ELEMENT_WHOLE);
           checkUnits(child.attrs, what, model, child.line);
           checkColor(child.attrs, what, model, child.line);
+          checkFacing(child.attrs, what, model, child.line);
           model.models.set(name.toLowerCase(), { name, attrs: { ...child.attrs }, tags: child.tags, line: child.line });
         }
       } else {

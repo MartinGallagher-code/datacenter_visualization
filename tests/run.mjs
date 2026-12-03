@@ -26,7 +26,7 @@ import { FORMS, wiredFloor, wiredLayout, wiredLines } from './wired.mjs';
 import {
   parseLayout, isColor, looksLikeLayout, LINK_OPTS, NUMBERS, portsUsed, readBreakout, readBytes, readDuration, readPorts,
   TILE_COL_MAX, TILE_ROW_LETTERS, TILE_STARTS, tileColNumber, tileGrid, tileRowLetters, tileRowNumber,
-  DETAIL_REFUSED, FOOTPRINT_TILES, readFootprint, readLength, TILE_MM, tilesCovered,
+  DETAIL_REFUSED, FOOTPRINT_TILES, readFootprint, readLength, TILE_MM, tilesCovered, FACINGS, facingOf, facingSide,
 } from '../js/parse.js';
 import {
   parseResults, bindOverlay, overlayValue, AGGREGATIONS, extent,
@@ -34,7 +34,7 @@ import {
   valueWithUnit, NO_VALUE, recomputeDomain, readNumber, clearOverlayCache,
   readingText, offScale, tailIsOdd, NORMAL_BEYOND_2SD, receivedFlow,
 } from '../js/results.js';
-import { drawnAs, layout, padOf, PLAN_PITCH, planSize, RACK_W, scaleBar, U_PX } from '../js/layout.js';
+import { drawnAs, layout, padOf, PLAN_PITCH, planSize, RACK_W, scaleBar, tileAisles, U_PX } from '../js/layout.js';
 import { routesBetween } from '../js/paths.js';
 import {
   Renderer, capacityWidth, changeColor, labelFigure, LOAD_COLORS, linkSummary, loadColor, sharesLineage, spliceSummary,
@@ -2289,6 +2289,234 @@ const segsOf = (cache, net) => {
   ok(referenceSnippets().some((s) => /\btile=600mm\b/.test(s)) && referenceSnippets().some((s) => /\bfootprint=1x2\b/.test(s)),
      'and the Syntax panel shows both');
   ok(!offer('dc D\n  room H\n#~detail D/H foo=1 ').some((t) => /^(tile|footprint)=/.test(t)), 'and never on a details line');
+}
+
+// ----------------------------------------- facing, and hot and cold aisles (DV-023)
+// facing= says which side of a rack its front is on, from above: on the rack,
+// or on a row (or any container) for every rack beneath it that does not say.
+// North is the top of the page as drawn, whatever corner tile_start= names.
+// From above, each rack's front is a bar on that edge, and an empty line of
+// tiles between two lines of racks is a cold aisle where the fronts on both
+// sides face it, a hot one where the backs do, and left unmarked otherwise.
+{
+  const tileRoom = (lines, room = 'room H layout=tiles') => parseLayout(['dc D', `  ${room}`, ...lines.map((l) => `    ${l}`)].join('\n'));
+  const plan = (m, isVisible) => layout(m.root, isVisible, { plan: true });
+  const facings = (m) => m.all.filter((el) => el.kind === 'rack').map((el) => `${el.id}:${el.facing || '-'}`).join(' ');
+  // Each aisle as along, its lines and its kind: xB:cold is row B, across the page, cold.
+  const aislesOf = (m, isVisible) => {
+    plan(m, isVisible);
+    return m.byKey.get('D/H').tileView.aisles.map((a) => `${a.along}${a.lines.join('')}:${a.kind || '-'}`).join(' ');
+  };
+  const allBoxes = (m) => JSON.stringify(m.all.map((el) => [el.key, el.box]));
+
+  // The words: the compass, or the page.
+  eq(['north', 'South', ' EAST ', 'west', 'up', 'Down', 'right', 'LEFT'].map(facingSide),
+     ['north', 'south', 'east', 'west', 'north', 'south', 'east', 'west'],
+     'facing= reads north, south, east and west, and up, down, right and left on the page, in any case');
+  eq(['', 'n', 'front', 'rear', 'sideways', 'north-east', 'constructor', '__proto__', 'toString', undefined, null].map(facingSide),
+     Array(11).fill(null), 'and nothing else, however it is spelt');
+  eq(FACINGS, ['north', 'south', 'east', 'west'], 'the four sides, for the editor');
+
+  // On a row, for every rack in it; a rack's own wins; one that cannot be
+  // read is reported on its line and passed over, as if not written.
+  const m = tileRoom([
+    'row A facing=south',
+    '  rack a1 grid=A1',
+    '  rack a2 grid=A2 facing=north',
+    '  rack a3 grid=A3 facing=sideways',
+    'row B facing=nowhere',
+    '  rack b1 grid=C1',
+    'row C',
+    '  rack c1 grid=E1 facing=Left',
+    '  rack [2..3] grid=E{id} facing=bogus',
+  ]);
+  const bad = 'is not north, south, east or west (or up, down, right or left on the page) -- ignored, as if it were not written';
+  eq(m.warnings, [`line 6: "a3": facing=sideways ${bad}`, `line 7: "B": facing=nowhere ${bad}`, `line 11: "[2..3]": facing=bogus ${bad}`],
+     'each facing= that is not a direction is reported once, on its line');
+  eq(facings(m), 'a1:south a2:north a3:south b1:- c1:west 2:- 3:-',
+     'a row\'s facing= is every rack\'s in it; a rack\'s own wins, and one ignored leaves its row\'s');
+  const a3 = facingOf(m.byKey.get('D/H/A/a3'));
+  eq([a3.side, a3.from.key, facingOf(m.byKey.get('D/H/A/a2')).from.key, facingOf(m.byKey.get('D/H/B/b1'))],
+     ['south', 'D/H/A', 'D/H/A/a2', null], 'facingOf says which way, and which line says so');
+  eq(m.byKey.get('D/H/A/a1').attrsEff.facing, 'south', 'facing= is inherited, as an ordinary attribute is');
+  const high = tileRoom(['rack a grid=A1', 'row R', '  rack b grid=A2', '  rack c grid=A3 facing=down'], 'room H layout=tiles facing=east');
+  eq([high.warnings, facings(high)], [[], 'a:east b:east c:south'], 'from the room, or anything above, down to every rack');
+  const modelled = parseLayout(['model deep facing=up', 'model odd facing=out', 'dc D', '  room H layout=tiles', '    rack r grid=A1 model=deep'].join('\n'));
+  eq([modelled.warnings, facings(modelled)], [[`line 2: model "odd": facing=out ${bad}`], 'r:north'],
+     'a model line can give a rack its facing, and is checked on its own line');
+  const detailed = parseLayout(['dc D', '  room H layout=tiles', '    row A facing=south', '      rack r grid=A1', '#~detail D/H/A/r facing=north serial=SN1'].join('\n'));
+  eq([detailed.warnings, facings(detailed)],
+     [['line 5: #~detail D/H/A/r: facing= shapes the floor plan, so it belongs on the element’s own line, not in the details -- ignored'], 'r:south'],
+     'a details line may not set it: it shapes the floor plan');
+  ok(DETAIL_REFUSED.has('facing') && STANDARD_KEYS.has('facing'), 'it is a key a details line may not set, and one dccompact keeps on its line');
+  const outside = parseLayout(['dc D', '  room H', '    row R facing=south', '      rack r u=42'].join('\n'));
+  eq([outside.warnings, facings(outside)], [[], 'r:south'], 'outside a tile room it is read, and draws nothing');
+
+  // The aisles: B between A (fronts down, to it) and C (fronts up, to it) is
+  // cold; D between C (backs down, to it) and E (backs up) hot; F, where
+  // row G's racks face both ways, neither.
+  const hall = (start) => tileRoom([
+    'row A facing=south', '  rack a1 grid=A1', '  rack a2 grid=A2',
+    'row C facing=north', '  rack c1 grid=C1', '  rack c2 grid=C2',
+    'row E facing=south', '  rack e1 grid=E1', '  rack e2 grid=E2',
+    'row G', '  rack g1 grid=G1 facing=north', '  rack g2 grid=G2 facing=south',
+  ], `room H layout=tiles tile_start=${start}`);
+  const tl = hall('top-left');
+  eq(tl.warnings, [], 'a hall of facing rows parses clean');
+  eq(aislesOf(tl), 'xB:cold xD:hot xF:-', 'fronts both towards it: cold; backs both: hot; mixed: unmarked');
+  // North is the top of the page as drawn: from a bottom corner row A is at
+  // the bottom, so the same racks face the other way across each aisle.
+  eq(TILE_STARTS.map((s) => aislesOf(hall(s))),
+     TILE_STARTS.map((s) => (s.startsWith('bottom') ? 'xF:- xD:cold xB:hot' : 'xB:cold xD:hot xF:-')),
+     'under every tile_start= corner, the aisles are read as the page is drawn');
+
+  // Unmarked: a side that says nothing, or faces along the aisle.
+  eq(aislesOf(tileRoom(['rack a grid=A1 facing=south', 'rack c grid=C1'])), 'xB:-', 'a rack that does not say which way it faces leaves its aisle unmarked');
+  eq(aislesOf(tileRoom(['rack a grid=A1 facing=east', 'rack c grid=C1 facing=north'])), 'xB:-', 'and so does one facing along it');
+  eq(aislesOf(tileRoom(['rack a1 grid=A1 facing=south', 'rack a2 grid=A2 facing=south', 'rack a3 grid=A3', 'rack c grid=C1 facing=north'])), 'xB:-',
+     'every rack along it counts, not only those opposite one another');
+  eq(aislesOf(tileRoom(['rack a grid=A1 facing=south', 'rack d grid=D1 facing=north'])), 'xBC:cold', 'two empty lines side by side are one aisle');
+  eq(aislesOf(tileRoom(['rack a grid=A1 facing=south', 'rack b grid=B1 facing=south'])), '', 'no empty line, no aisle');
+  eq(aislesOf(tileRoom(['rack a grid=A1 facing=south', 'rack a3 grid=A3 facing=north'])), 'y2:-', 'an empty column between racks facing up and down is neither');
+
+  // Down the page: an empty column of tiles between racks facing east and west.
+  const cols = (start) => tileRoom(['rack a1 grid=A1 facing=east', 'rack b1 grid=B1 facing=right', 'rack a3 grid=A3 facing=west', 'rack b3 grid=B3 facing=left'],
+    `room H layout=tiles tile_start=${start}`);
+  eq(TILE_STARTS.map((s) => aislesOf(cols(s))), TILE_STARTS.map((s) => (s.endsWith('right') ? 'y2:hot' : 'y2:cold')),
+     'an aisle down the page, from every corner: tile 1 on the right turns the same racks\' backs to it');
+
+  // A footprint counts every tile it covers: the 1x2 rack on A1 reaches row B,
+  // so its front is what faces the aisle in row C, and a2's does not.
+  const deep = tileRoom(['rack a1 grid=A1 facing=south footprint=1x2', 'rack a2 grid=A2 facing=north', 'rack d1 grid=D1 facing=north', 'rack d2 grid=D2 facing=north']);
+  eq(aislesOf(deep), 'xC:cold', 'a footprint counts every tile it covers');
+  const deepAisle = deep.byKey.get('D/H').tileView.aisles[0];
+  eq([deepAisle.from, deepAisle.to, deepAisle.start, deepAisle.end], [2, 2, 0, 1], 'the aisle runs as far along as the racks either side of it');
+  eq(tileAisles({ racks: [], flipX: false, flipY: false }), [], 'a room with no rack on a tile has no aisle');
+
+  // Nothing moves when something is hidden: the aisles are the floor's.
+  const shown = aislesOf(tl);
+  eq(aislesOf(tl, (el) => el.id !== 'c1' && el.id !== 'g2'), shown, 'a rack the filter hides still counts');
+  tl.byKey.get('D/H/C').collapsed = true;
+  eq(aislesOf(tl), shown, 'and a closed row\'s racks still count');
+  tl.byKey.get('D/H/C').collapsed = false;
+
+  // Where each is drawn: between the racks either side, as far along as they
+  // reach, with room for its name clear of the rows' frames.
+  plan(tl);
+  const room = tl.byKey.get('D/H');
+  const [b] = room.tileView.aisles;
+  const box = (k) => tl.byKey.get(`D/H/${k}`).box;
+  eq([room.box.x + b.box.x, room.box.y + b.box.y, room.box.x + b.box.x + b.box.w, room.box.y + b.box.y + b.box.h],
+     [box('A/a1').x, box('A/a1').y + box('A/a1').h, box('A/a2').x + box('A/a2').w, box('C/c1').y],
+     'from the bottom of row A\'s racks to the top of row C\'s, from the first rack to the last');
+  ok(b.name.y > b.box.y && b.name.y + b.name.h <= box('C').y - room.box.y && b.name.h > 20,
+     `its name in the aisle, above row C's band  (${JSON.stringify(b.name)}, row C at ${box('C').y - room.box.y})`);
+  const turned = cols('top-left');
+  plan(turned);
+  const down = turned.byKey.get('D/H').tileView.aisles[0];
+  const tbox = (k) => turned.byKey.get(`D/H/${k}`).box;
+  const troom = turned.byKey.get('D/H').box;
+  eq([troom.x + down.box.x, troom.y + down.box.y, troom.x + down.box.x + down.box.w, troom.y + down.box.y + down.box.h],
+     [tbox('a1').x + tbox('a1').w, tbox('a1').y, tbox('a3').x, tbox('b3').y + tbox('b3').h], 'and one down the page between the columns of racks');
+
+  // From the front nothing changes: no aisles, and every box where it was.
+  layout(tl.root);
+  eq(room.tileView.aisles, [], 'from the front there are no aisles');
+  const bare = tileRoom(['row A', '  rack a1 grid=A1', '  rack a2 grid=A2', 'row C', '  rack c1 grid=C1', '  rack c2 grid=C2',
+    'row E', '  rack e1 grid=E1', '  rack e2 grid=E2', 'row G', '  rack g1 grid=G1', '  rack g2 grid=G2']);
+  layout(bare.root);
+  eq(allBoxes(tl), allBoxes(bare), 'from the front a hall with facing= draws exactly as one without');
+  plan(tl);
+  plan(bare);
+  eq(allBoxes(tl), allBoxes(bare), 'and from above every box is where it was too');
+  eq(aislesOf(bare), 'xB:- xD:- xF:-', 'without facing= no aisle is marked');
+
+  // The renderer: a bar on each rack's front edge, and the aisles tinted and
+  // named; without facing=, neither.
+  const rendered = (model) => {
+    plan(model);
+    const draw = new Renderer({ getContext: () => null }, { ...viewOf(model), activeOverlays: [], dimUnmatched: false });
+    const filled = [];
+    const printed = [];
+    const sink = new Proxy({}, {
+      get: (t, k) => (k in t ? t[k] : k === 'measureText' ? () => ({ width: 1 }) : () => {}),
+      set: (t, k, v) => { t[k] = v; return true; },
+    });
+    sink.fillRect = (...r) => filled.push([sink.fillStyle, ...r]);
+    sink.fillText = (text) => printed.push(text);
+    draw.ctx = sink;
+    draw.camera.scale = 2;
+    draw.view = { x0: -1e6, y0: -1e6, x1: 1e6, y1: 1e6 };
+    draw.stats = { drawn: 0 };
+    const fronts = [];
+    const aisles = [];
+    const front = draw.drawFront.bind(draw);
+    const aisle = draw.drawAisle.bind(draw);
+    draw.drawFront = (side, bx, ...rest) => { fronts.push([side, bx]); front(side, bx, ...rest); };
+    draw.drawAisle = (r, a) => { aisles.push(a.kind); aisle(r, a); };
+    draw.drawElement(model.root);
+    return { filled, printed, fronts, aisles };
+  };
+  const seen = rendered(tl);
+  eq(seen.fronts.length, 8, 'every rack that faces somewhere has its front drawn');
+  eq(seen.aisles, ['cold', 'hot'], 'the cold aisle and the hot one are drawn, the mixed one is not');
+  ok(seen.printed.includes('cold aisle') && seen.printed.includes('hot aisle'), `and named  (${seen.printed.join(', ')})`);
+  // The bars filled inside a rack's square, by the edge each lies on.
+  const near = (p, q) => Math.abs(p - q) < 1e-6;
+  const bar = (k) => {
+    const bx = box(k);
+    return seen.filled.filter(([, x, y, w, h]) => (near(w, bx.w) || near(h, bx.h)) && (w < bx.w - 1e-6 || h < bx.h - 1e-6)
+      && x >= bx.x - 1e-6 && y >= bx.y - 1e-6 && x + w <= bx.x + bx.w + 1e-6 && y + h <= bx.y + bx.h + 1e-6)
+      .map(([, x, y, w, h]) => (h < bx.h - 1e-6
+        ? (near(y, bx.y) ? 'top' : near(y + h, bx.y + bx.h) ? 'bottom' : '?')
+        : (near(x, bx.x) ? 'left' : near(x + w, bx.x + bx.w) ? 'right' : '?')));
+  };
+  eq([bar('A/a1'), bar('C/c1'), bar('E/e2'), bar('G/g1'), bar('G/g2')], [['bottom'], ['top'], ['bottom'], ['top'], ['bottom']],
+     'south is the bottom edge of the square and north the top');
+  const tc = rendered(turned);
+  eq([tc.aisles, tc.fronts.map(([side]) => side).join(' ')], [['cold'], 'east east west west'], 'an aisle down the page is drawn too');
+  const plain = rendered(bare);
+  eq([plain.fronts.length, plain.aisles.length], [0, 0], 'without facing= no front and no aisle is drawn');
+  const front = rendered(tl);
+  layout(tl.root);
+  const fromFront = new Renderer({ getContext: () => null }, { ...viewOf(tl), activeOverlays: [], dimUnmatched: false });
+  let frontsDrawn = 0;
+  fromFront.drawFront = () => { frontsDrawn++; };
+  fromFront.ctx = new Proxy({}, { get: (t, k) => (k in t ? t[k] : k === 'measureText' ? () => ({ width: 1 }) : () => {}), set: (t, k, v) => { t[k] = v; return true; } });
+  fromFront.camera.scale = 2;
+  fromFront.view = { x0: -1e6, y0: -1e6, x1: 1e6, y1: 1e6 };
+  fromFront.stats = { drawn: 0 };
+  fromFront.drawElement(tl.root);
+  eq([front.fronts.length, frontsDrawn], [8, 0], 'and from the front no rack has a front bar: it is seen from the front');
+
+  // The example hall: rows R and T face each other across row S.
+  const ex = parseLayout(readFileSync(join(root, 'examples/tiles.dc'), 'utf8'));
+  eq(ex.warnings, [], 'examples/tiles.dc loads clean with facing=');
+  const exRacks = ex.all.filter((el) => el.kind === 'rack');
+  eq(['P', 'Q', 'R', 'T'].map((r) => [...new Set(exRacks.filter((el) => el.parent.id === r && !el.span).map((el) => el.facing || '-'))].join()),
+     ['-', '-', 'south', 'north'], 'rows R and T face each other; P and Q say nothing');
+  eq(exRacks.filter((el) => el.span).map((el) => el.facing), ['south', 'south'], 'the spines in row Q face south on their own lines');
+  layout(ex.root, undefined, { plan: true });
+  const exHall = ex.all.find((el) => el.tileView);
+  eq(exHall.tileView.aisles.map((a) => `${a.along}${a.lines.join('')}:${a.kind}`), ['xS:cold'], 'and row S between them is a cold aisle');
+
+  // dccompact keeps facing= on its lines and draws the same.
+  const text = ['dc D', '  room H layout=tiles', '    row A facing=south',
+    ...[1, 2, 3, 4].map((n) => `      rack a${n} u=42 serial=SN${n} grid=A${n}`), '    row C facing=north',
+    ...[1, 2, 3, 4].map((n) => `      rack c${n} u=42 serial=SN${n + 4} grid=C${n}${n === 4 ? ' facing=south' : ''}`)].join('\n');
+  const short = compactLayout(text).text;
+  eq(sameDrawing(short, text), null, 'dccompact on a hall with facing= draws the same');
+  ok(short.split('\n').filter((l) => /^\s*#~detail/.test(l)).every((l) => !/\bfacing=/.test(l)), 'and moves no facing= into the details part');
+  eq(facings(parseLayout(short)), facings(parseLayout(text)), 'and every rack faces the way it did');
+
+  // The editor offers it, with the four sides, and the Syntax panel shows it.
+  const offer = (t) => (suggestionsFor(t, t.length) || { options: [] }).options.map((o) => o.text);
+  ok(offer('dc D\n  room H layout=tiles\n    row R fac').includes('facing='), 'the editor offers facing= on a row line');
+  ok(offer('dc D\n  room H layout=tiles\n    rack r fac').includes('facing='), 'and on a rack line');
+  eq(offer('dc D\n  room H layout=tiles\n    rack r facing='), ['facing=north', 'facing=south', 'facing=east', 'facing=west'], 'with the four sides');
+  ok(referenceSnippets().some((s) => /\bfacing=south\b/.test(s)) && referenceSnippets().some((s) => /\bfacing=north\b/.test(s)),
+     'and the Syntax panel shows it');
+  ok(!offer('dc D\n  room H\n#~detail D/H foo=1 ').some((t) => /^facing=/.test(t)), 'and never on a details line');
 }
 
 // ------------------------------------------------------- named cells (DV-017)

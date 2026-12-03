@@ -43,6 +43,12 @@ const THEMES = {
     emptyFill: 'rgba(255,255,255,0.04)',
     // The tiles of a hall seen from above (DV-021), under its racks.
     tileLine: 'rgba(255,255,255,0.07)',
+    // From above (DV-023): the bar on a rack's front edge, and its aisles.
+    front: '#e6edf3',
+    coldFill: 'rgba(79,163,255,0.17)',
+    coldInk: '#79c0ff',
+    hotFill: 'rgba(255,123,114,0.17)',
+    hotInk: '#ffa198',
   },
   light: {
     bg: '#f6f8fa',
@@ -64,6 +70,11 @@ const THEMES = {
     match: '#0969da',
     emptyFill: 'rgba(0,0,0,0.04)',
     tileLine: 'rgba(0,0,0,0.09)',
+    front: '#1f2328',
+    coldFill: 'rgba(9,105,218,0.13)',
+    coldInk: '#0550ae',
+    hotFill: 'rgba(207,34,46,0.12)',
+    hotInk: '#a40e26',
   },
 };
 const THEME = { ...THEMES.dark };
@@ -373,6 +384,7 @@ export class Renderer {
         this.ctx.lineWidth = 0.6 / scale;
         this.ctx.strokeRect(b.x, b.y, b.w, b.h);
       }
+      if (el.footprint && el.facing) this.drawFront(el.facing, b, sw, sh);
       this.drawLeafName(el, b, sw, sh);
     } else {
       this.ctx.fillStyle = KIND_TINT[el.kind] || THEME.containerFill;
@@ -411,10 +423,66 @@ export class Renderer {
    */
   drawTiles(room, tiles) {
     if (tiles.grid.plan) this.drawTileFloor(room, tiles.grid);
+    for (const aisle of tiles.aisles || []) if (aisle.kind) this.drawAisle(room, aisle);
     this.drawTileAxes(room, tiles);
     if (tiles.scale) this.drawScaleBar(room, tiles.scale);
     for (const level of tiles.levels) this.drawElement(level, true);
     for (const item of tiles.items) this.drawElement(item);
+  }
+
+  /**
+   * A rack's front seen from above (DV-023): a bar along the edge of its
+   * square that its facing= names -- the top edge for north -- so which way
+   * it faces reads at a glance, over its readings as well as its plain fill.
+   */
+  drawFront(side, b, sw, sh) {
+    if (sw < 6 || sh < 6) return;
+    const short = Math.min(b.w, b.h);
+    const t = Math.min(short * 0.25, Math.max(1.5 / this.camera.scale, short * 0.1));
+    const ctx = this.ctx;
+    ctx.fillStyle = THEME.front;
+    if (side === 'north') ctx.fillRect(b.x, b.y, b.w, t);
+    else if (side === 'south') ctx.fillRect(b.x, b.y + b.h - t, b.w, t);
+    else if (side === 'west') ctx.fillRect(b.x, b.y, t, b.h);
+    else ctx.fillRect(b.x + b.w - t, b.y, t, b.h);
+  }
+
+  /**
+   * A hot or cold aisle seen from above (DV-023): the floor between the two
+   * lines of racks either side of it tinted, and its name in it, across the
+   * aisle or, for one that runs down the page, along it.
+   */
+  drawAisle(room, aisle) {
+    const scale = this.camera.scale;
+    const b = { x: room.box.x + aisle.box.x, y: room.box.y + aisle.box.y, w: aisle.box.w, h: aisle.box.h };
+    if (!this.intersects(b) || b.w * scale < 3 || b.h * scale < 3) return;
+    const ctx = this.ctx;
+    const cold = aisle.kind === 'cold';
+    ctx.fillStyle = cold ? THEME.coldFill : THEME.hotFill;
+    ctx.fillRect(b.x, b.y, b.w, b.h);
+    const n = aisle.name;
+    const across = aisle.along === 'x';
+    // The name is as tall as the aisle leaves room for, and no taller than
+    // any other label.
+    const space = (across ? n.h : n.w) * scale;
+    const px = Math.min(TEXT_MAX, space * 0.6);
+    if (px < 7) return;
+    ctx.font = `${px / scale}px ui-sans-serif, system-ui, -apple-system, Segoe UI, sans-serif`;
+    const text = this.fitText(`${cold ? 'cold' : 'hot'} aisle`, (across ? n.w : n.h) * 0.9);
+    if (!text) return;
+    ctx.fillStyle = cold ? THEME.coldInk : THEME.hotInk;
+    ctx.textAlign = 'center';
+    const cx = room.box.x + n.x + n.w / 2;
+    const cy = room.box.y + n.y + n.h / 2;
+    if (across) {
+      ctx.fillText(text, cx, cy);
+      return;
+    }
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.rotate(-Math.PI / 2);
+    ctx.fillText(text, 0, 0);
+    ctx.restore();
   }
 
   /**
