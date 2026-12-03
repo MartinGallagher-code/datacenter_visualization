@@ -19,7 +19,7 @@ hostnames on request.
 
 No build step, no dependencies, no server-side anything. Static files only.
 
-Current version **1.72.0** — see [CHANGELOG.md](CHANGELOG.md). One number
+Current version **1.73.0** — see [CHANGELOG.md](CHANGELOG.md). One number
 covers the viewer, the file formats and the tools; the formats are the
 compatibility promise, so a file that loads today loads on every later 1.x
 ([how a release is cut](docs/releasing.md)).
@@ -495,7 +495,10 @@ well, the two written out win: where they name a different tile than
   [the plan view](#from-above-the-plan-view)): one row of tiles is a
   line of rack faces, and the next row of tiles the next line down the page.
   An empty tile is a gap one rack wide, and an empty row of tiles a gap as
-  tall as a line of racks, so the drawing is true to the floor.
+  tall as a line of racks, so the drawing is true to the floor. Where racks
+  say which way they face, an aisle between them is
+  [marked hot or cold](#which-way-racks-face-facing-and-hot-and-cold-aisles)
+  in its gap, as from above.
 - **Rows of tiles are letters, repeated past Z:** A to Z, then AA, BB … ZZ,
   then AAA … — rows 1 to 26, 27 to 52, 53 to 78. Case does not matter. No
   letter is skipped in the count: a letter no rack names, I and O included,
@@ -568,7 +571,8 @@ instead, as a floor plan:
   taken-out marks land on its square; selecting a server in the Structure
   tree outlines its rack. A rack that says which way it faces
   ([`facing=`](#which-way-racks-face-facing-and-hot-and-cold-aisles)) has a
-  bar along its front edge, and its aisles are marked hot or cold. A
+  bar along its front edge, and its aisles are marked hot or cold (as they
+  are from the front). A
   [device on the floor](#equipment-on-the-floor-a-device-at-its-tile) is a block on its tiles the same way.
 - **The floor itself is drawn under them** where the room's line describes
   it ([`extent=`, `outline=`, `columns=`, `doors=` and `nogo=`](#the-floor-itself-extent-outline-columns-doors-and-nogo)):
@@ -687,7 +691,7 @@ into. `facing=` says it, on a rack or once on its row:
   has no bar.
 - **An aisle is a run of whole lines of tiles with no rack on them, between
   two lines of racks** — an empty row of tiles across the page, or an empty
-  column down it. From above it is marked:
+  column down it. In both views it is marked:
   - a **cold aisle**, tinted blue and named, where every rack along both
     sides of it has its **front** towards it;
   - a **hot aisle**, tinted red and named, where every one has its **back**
@@ -698,18 +702,27 @@ into. `facing=` says it, on a rack or once on its row:
   never changes an aisle; a footprint counts every tile it covers, so a rack
   two tiles deep borders the aisle beyond its second tile. Two or more empty
   lines side by side are one aisle.
+- **From the front the same aisles are marked**, hot, cold or neither as
+  from above, in the gap where their empty lines are drawn: an empty row of
+  tiles is a band as tall as a line of racks between the rows' frames either
+  side, and an empty column a band one rack wide, as tall as the lines of
+  racks along it. From the front a rack stands only on its own tile, so the
+  band reaches as far along as the racks either side stand, not as far as
+  their footprints; which aisle is hot and which cold is still the floor's,
+  footprints and all.
 - **The inspector shows a rack's front**: `front  south: its bottom edge
   from above · from row R`, naming the line it takes it from when that is
   not its own.
-- **The front view does not change**, and a file without `facing=` draws
-  exactly as before, from either side. Outside a tile room `facing=` is read
-  and shown in the inspector, and draws nothing.
+- **From the front no rack has a front bar**: it is seen from its front.
+  A file without `facing=` draws exactly as before, from either side.
+  Outside a tile room `facing=` is read and shown in the inspector, and
+  draws nothing.
 - A value that is not one of the eight is reported on its line and ignored,
   as if it were not written: the rack takes its row's instead. A `#~detail`
   line may not set it, since it changes the plan; `dccompact` keeps it on its
   line; a [`model`](#device-models-a-datasheet-written-once) line may give it.
 - In `examples/tiles.dc` rows R and T face each other across the empty row S,
-  which the plan view marks as a cold aisle.
+  which both views mark as a cold aisle.
 
 #### The floor itself: `extent=`, `outline=`, `columns=`, `doors=` and `nogo=`
 

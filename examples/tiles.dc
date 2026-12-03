@@ -24,9 +24,9 @@
 #
 # facing= says which side of a rack its front is on, from above: north is the
 # top of the page. Row R faces south and row T north, so their fronts face
-# each other across the empty row S, which the plan view marks as a cold
-# aisle. The spines say facing=south on their own lines: they stand in row Q,
-# which says nothing, and reach down to the aisle with row R. Rows P and Q say
+# each other across the empty row S, which both views mark as a cold aisle.
+# The spines say facing=south on their own lines: they stand in row Q, which
+# says nothing, and reach down to the aisle with row R. Rows P and Q say
 # nothing, so no front is drawn on their racks.
 #
 # The room line also says what the floor itself is. outline= is the hall's

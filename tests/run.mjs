@@ -2420,13 +2420,88 @@ const segsOf = (cache, net) => {
   eq([troom.x + down.box.x, troom.y + down.box.y, troom.x + down.box.x + down.box.w, troom.y + down.box.y + down.box.h],
      [tbox('a1').x + tbox('a1').w, tbox('a1').y, tbox('a3').x, tbox('b3').y + tbox('b3').h], 'and one down the page between the columns of racks');
 
-  // From the front nothing changes: no aisles, and every box where it was.
+  // From the front (DV-026) the same aisles are marked, each in the gap where
+  // its empty lines are drawn, a line of racks tall.
+  const front = (m, isVisible) => {
+    layout(m.root, isVisible);
+    return m.byKey.get('D/H').tileView.aisles;
+  };
+  const aislesFront = (m, isVisible) => front(m, isVisible).map((a) => `${a.along}${a.lines.join('')}:${a.kind || '-'}`).join(' ');
+  eq(TILE_STARTS.map((s) => aislesFront(hall(s))), TILE_STARTS.map((s) => aislesOf(hall(s))),
+     'from the front, the same aisles as from above, hot, cold or neither, under every tile_start= corner');
+  eq(TILE_STARTS.map((s) => aislesFront(cols(s))), TILE_STARTS.map((s) => aislesOf(cols(s))), 'and the same down the page');
+  eq(aislesFront(tl, (el) => el.id !== 'c1' && el.id !== 'g2'), aislesFront(tl), 'a rack the filter hides still counts from the front too');
+  const [fb] = front(tl);
+  eq([room.box.x + fb.box.x, room.box.y + fb.box.y, room.box.x + fb.box.x + fb.box.w, room.box.y + fb.box.y + fb.box.h],
+     [box('A/a1').x, box('A').y + box('A').h, box('A/a2').x + box('A/a2').w, box('C').y],
+     'from the front, from the foot of row A\'s frame to the top of row C\'s, from the first rack to the last');
+  ok(fb.name.y >= fb.box.y && fb.name.y + fb.name.h <= fb.box.y + fb.box.h && fb.name.h > box('A/a1').h,
+     `its name in the empty line, as tall as a line of racks  (${JSON.stringify(fb.name)}, a rack ${box('A/a1').h} tall)`);
+  const [fdown] = front(turned);
+  const froom = turned.byKey.get('D/H').box;
+  eq([froom.x + fdown.box.x, froom.x + fdown.box.x + fdown.box.w], [tbox('a1').x + tbox('a1').w, tbox('a3').x],
+     'one down the page fills the gap between the columns of racks');
+  ok(froom.y + fdown.box.y <= tbox('a1').y && froom.y + fdown.box.y + fdown.box.h >= tbox('b3').y + tbox('b3').h,
+     'and is as tall as the lines of racks along it');
+  // From the front a rack stands on its own tile, so a footprint reaching past
+  // the racks' last line and column makes the front's grid smaller than the
+  // plan's. The aisle stays between the racks either side, as wide as their
+  // own tiles, from every corner -- including those that count from the far
+  // end of the grid.
+  for (const s of TILE_STARTS) {
+    const m2 = tileRoom(['rack a grid=A1 facing=south', 'rack c grid=C1 facing=north footprint=2x2'], `room H layout=tiles tile_start=${s}`);
+    plan(m2);
+    const [pa] = m2.byKey.get('D/H').tileView.aisles;
+    const [fa] = front(m2);
+    const r2 = m2.byKey.get('D/H').box;
+    const [ra, rc] = ['a', 'c'].map((k) => m2.byKey.get(`D/H/${k}`).box);
+    const [upper, lower] = ra.y < rc.y ? [ra, rc] : [rc, ra];
+    const top = r2.y + fa.box.y;
+    const bottom = top + fa.box.h;
+    eq([m2.warnings, `${fa.lines.join('')}:${fa.kind}`, r2.x + fa.box.x, fa.box.w, pa.box.w > 1.5 * RACK_W],
+       [[], `B:${s.startsWith('bottom') ? 'hot' : 'cold'}`, ra.x, RACK_W, true],
+       `from ${s}, a footprint two tiles across leaves the aisle from the front as wide as the racks' own tiles (from above, as wide as the footprint)`);
+    ok(top >= upper.y + upper.h && bottom <= lower.y && top - (upper.y + upper.h) < 40 && lower.y - bottom < 40,
+       `and fills the gap between the racks either side  (${s}: aisle ${top}..${bottom}, racks end ${upper.y + upper.h} and start ${lower.y})`);
+  }
+  // A grid bigger than its racks (DV-024): an extent= past them on every
+  // side and a CRAH on the floor. The aisle from the front is still the one
+  // from above, in the gap between the racks either side, from every corner:
+  // across the page, and down it.
+  for (const s of TILE_STARTS) {
+    const roomLine = `room H layout=tiles tile_start=${s} extent=A1..H7`;
+    const across = tileRoom(['rack a grid=C3 facing=south', 'rack c grid=E3 facing=north footprint=2x2', 'crah K u=40 grid=G6'], roomLine);
+    const down = tileRoom(['rack w grid=C2 facing=east', 'rack e grid=C4 facing=west footprint=2x2', 'crah K u=40 grid=G6'], roomLine);
+    for (const [m2, keys, line] of [[across, ['a', 'c'], 'D'], [down, ['w', 'e'], '3']]) {
+      plan(m2);
+      const [pa] = m2.byKey.get('D/H').tileView.aisles;
+      const [fa] = front(m2);
+      const r2 = m2.byKey.get('D/H').box;
+      const [r0, r1] = keys.map((k) => m2.byKey.get(`D/H/${k}`).box);
+      const [x0, y0, x1, y1] = [r2.x + fa.box.x, r2.y + fa.box.y, r2.x + fa.box.x + fa.box.w, r2.y + fa.box.y + fa.box.h];
+      eq([m2.warnings, fa.lines.join(''), !!fa.kind, fa.kind], [[], line, true, pa.kind],
+         `from ${s}, with an extent= and a CRAH past the racks, the aisle from the front is ${line}, ${pa.kind} as from above`);
+      if (line === 'D') {
+        const [upper, lower] = r0.y < r1.y ? [r0, r1] : [r1, r0];
+        ok(x0 === r0.x && fa.box.w === RACK_W && y0 >= upper.y + upper.h && y1 <= lower.y
+           && y0 - (upper.y + upper.h) < 40 && lower.y - y1 < 40,
+           `and lies between the racks either side, under them alone  (${s}: aisle ${x0},${y0}..${y1}, racks at x ${r0.x}, end ${upper.y + upper.h} and start ${lower.y})`);
+      } else {
+        const [left, right] = r0.x < r1.x ? [r0, r1] : [r1, r0];
+        ok(x0 >= left.x + left.w && x1 <= right.x && x0 - (left.x + left.w) < 40 && right.x - x1 < 40
+           && y0 <= r0.y && y1 >= r0.y + r0.h && y1 - y0 < 2 * r0.h,
+           `and lies between the columns of racks either side, a line of racks tall  (${s}: aisle ${x0}..${x1}, ${y0}..${y1}; racks end ${left.x + left.w} and start ${right.x}, at y ${r0.y})`);
+      }
+    }
+  }
+
+  // And every box is where it was.
   layout(tl.root);
-  eq(room.tileView.aisles, [], 'from the front there are no aisles');
   const bare = tileRoom(['row A', '  rack a1 grid=A1', '  rack a2 grid=A2', 'row C', '  rack c1 grid=C1', '  rack c2 grid=C2',
     'row E', '  rack e1 grid=E1', '  rack e2 grid=E2', 'row G', '  rack g1 grid=G1', '  rack g2 grid=G2']);
   layout(bare.root);
   eq(allBoxes(tl), allBoxes(bare), 'from the front a hall with facing= draws exactly as one without');
+  eq(aislesFront(bare), 'xB:- xD:- xF:-', 'and without facing= no aisle is marked from the front either');
   plan(tl);
   plan(bare);
   eq(allBoxes(tl), allBoxes(bare), 'and from above every box is where it was too');
@@ -2478,17 +2553,24 @@ const segsOf = (cache, net) => {
   eq([tc.aisles, tc.fronts.map(([side]) => side).join(' ')], [['cold'], 'east east west west'], 'an aisle down the page is drawn too');
   const plain = rendered(bare);
   eq([plain.fronts.length, plain.aisles.length], [0, 0], 'without facing= no front and no aisle is drawn');
-  const front = rendered(tl);
+  const seenAgain = rendered(tl);
   layout(tl.root);
   const fromFront = new Renderer({ getContext: () => null }, { ...viewOf(tl), activeOverlays: [], dimUnmatched: false });
   let frontsDrawn = 0;
   fromFront.drawFront = () => { frontsDrawn++; };
+  const frontAisles = [];
+  const frontPrinted = [];
+  const frontAisle = fromFront.drawAisle.bind(fromFront);
+  fromFront.drawAisle = (r, a) => { frontAisles.push(a.kind); frontAisle(r, a); };
   fromFront.ctx = new Proxy({}, { get: (t, k) => (k in t ? t[k] : k === 'measureText' ? () => ({ width: 1 }) : () => {}), set: (t, k, v) => { t[k] = v; return true; } });
   fromFront.camera.scale = 2;
   fromFront.view = { x0: -1e6, y0: -1e6, x1: 1e6, y1: 1e6 };
   fromFront.stats = { drawn: 0 };
+  fromFront.ctx.fillText = (text) => frontPrinted.push(text);
   fromFront.drawElement(tl.root);
-  eq([front.fronts.length, frontsDrawn], [8, 0], 'and from the front no rack has a front bar: it is seen from the front');
+  eq([seenAgain.fronts.length, frontsDrawn], [8, 0], 'and from the front no rack has a front bar: it is seen from the front');
+  eq(frontAisles, ['cold', 'hot'], 'but its cold aisle and its hot one are drawn from the front too, and the mixed one is not');
+  ok(frontPrinted.includes('cold aisle') && frontPrinted.includes('hot aisle'), `and named  (${frontPrinted.join(', ')})`);
 
   // The example hall: rows R and T face each other across row S.
   const ex = parseLayout(readFileSync(join(root, 'examples/tiles.dc'), 'utf8'));
@@ -2500,6 +2582,11 @@ const segsOf = (cache, net) => {
   layout(ex.root, undefined, { plan: true });
   const exHall = ex.all.find((el) => el.tileView);
   eq(exHall.tileView.aisles.map((a) => `${a.along}${a.lines.join('')}:${a.kind}`), ['xS:cold'], 'and row S between them is a cold aisle');
+  layout(ex.root);
+  const exRow = (r) => ex.all.find((el) => el.kind === 'row' && el.id === r).box;
+  const [exS] = exHall.tileView.aisles;
+  eq([`${exS.along}${exS.lines.join('')}:${exS.kind}`, exHall.box.y + exS.box.y, exHall.box.y + exS.box.y + exS.box.h],
+     ['xS:cold', exRow('R').y + exRow('R').h, exRow('T').y], 'from the front too, between the frames of rows R and T');
 
   // dccompact keeps facing= on its lines and draws the same.
   const text = ['dc D', '  room H layout=tiles', '    row A facing=south',

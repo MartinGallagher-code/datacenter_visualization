@@ -4144,6 +4144,54 @@ await test('the floor itself: an outline, a column and CRAH units, from above', 
   eq(await inspected(x.centre('D/H/x8')), 'x8', 'and the page draws x8 where its line says');
 }, { url: '?layout=examples/tiles.dc&view=plan' });
 
+// Hot and cold aisles from the front (DV-026): the same aisles as from above,
+// tinted in the gaps where their empty rows of tiles are drawn, a line of
+// racks tall. Where each is drawn is worked out with the viewer's own modules
+// and the page's own fit, then read off the canvas: the middle of five spots
+// along each, so a cable crossing one of them does not decide it.
+await test('facing=: hot and cold aisles from the front', async () => {
+  eq(await planButton(), { text: 'Plan view', disabled: false, pressed: 'false' }, 'the example hall opens from the front');
+  await key('0');
+  await page.waitForTimeout(300);
+  const blue = (p) => p[2] - p[0];
+  const tintOf = async (g, room, a) => {
+    const spots = [];
+    for (const k of [1, 2, 3, 4, 5]) {
+      spots.push(blue(await pixelAt(g.toScreen(room.x + a.name.x + (a.name.w * k) / 6, room.y + a.name.y + a.name.h * 0.15))));
+    }
+    return spots.sort((p, q) => p - q)[2];
+  };
+  const floorOf = async (g, room) => blue(await pixelAt(g.toScreen(room.x + 4, room.y + room.h - 4)));
+
+  const ex = await geometryOf(readFileSync(join(root, 'examples/tiles.dc'), 'utf8'), false);
+  const exHall = ex.model.all.find((el) => el.tileView);
+  const [s] = exHall.tileView.aisles;
+  eq([s.lines, s.kind], [['S'], 'cold'], 'worked out with the modules, its row S is a cold aisle from the front too');
+  const exCold = await tintOf(ex, exHall.box, s);
+  const exFloor = await floorOf(ex, exHall.box);
+  ok(exCold - exFloor > 12, `and the page tints it blue  (${exCold} in it, ${exFloor} on the room's floor)`);
+
+  // A hall of its own: B cold, D hot, F neither.
+  await openLayout(FACING_HALL);
+  eq(await page.evaluate(() => document.querySelector('#editor-warnings').textContent), '', 'a hall of facing rows loads with no warning');
+  eq((await planButton()).text, 'Plan view', 'still from the front');
+  await key('0');
+  await page.waitForTimeout(300);
+  const g = await geometryOf(FACING_HALL, false);
+  const room = g.boxOf('D/H');
+  const aisles = g.model.byKey.get('D/H').tileView.aisles;
+  eq(aisles.map((a) => `${a.lines.join('')}:${a.kind || '-'}`), ['B:cold', 'D:hot', 'F:-'], 'worked out with the modules: B cold, D hot, F neither');
+  const [cold, hot, mixed] = [await tintOf(g, room, aisles[0]), await tintOf(g, room, aisles[1]), await tintOf(g, room, aisles[2])];
+  const floor = await floorOf(g, room);
+  ok(cold - floor > 12, `the cold aisle is tinted blue  (${cold}, the floor ${floor})`);
+  ok(floor - hot > 12, `the hot aisle red  (${hot})`);
+  ok(Math.abs(mixed - floor) < 12, `and the one between racks facing both ways is left as floor  (${mixed})`);
+  const rowA = g.boxOf('D/H/A');
+  const rowC = g.boxOf('D/H/C');
+  eq([room.y + aisles[0].box.y, room.y + aisles[0].box.y + aisles[0].box.h], [rowA.y + rowA.h, rowC.y],
+     'the cold aisle fills the gap between rows A and C');
+}, { url: '?layout=examples/tiles.dc&view=front' });
+
 // ------------------------------------------------------------------ done
 
 await finish();
