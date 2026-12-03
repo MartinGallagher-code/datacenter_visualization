@@ -12,6 +12,44 @@ command-line tools**. A file that loads today loads on every later 1.x. The
 JavaScript modules are internal: they are read, forked and patched freely, but
 their shapes are not a promise.
 
+## 1.75.0 — 2026-12-03
+
+The floor plan drawing, second round (DV-025, the same pull request as
+1.74.0): the title block filled in from the file, every room on a sheet
+from one export, and the DXF checked in LibreCAD.
+
+- **The title block's fields come from the `.dc`**: `company=`, `project=`,
+  `drawing_title=`, `drawing_no=`, `drawing_rev=`, `drawing_date=`,
+  `drawn_by=`, `checked_by=` and `approved_by=`, attributes like any other,
+  so they go on the `dc` line, a zone or the room, the nearest winning. The
+  title block has a box for each, with the site, the room or rooms, scale,
+  paper, SHEET 1 OF 3, the source file and the version; a box the file
+  leaves empty is left empty to write in, and the drawing's title is FLOOR
+  PLAN unless the file gives one. `drawing_date=` stands instead of today;
+  `dcplan --date` over both. The editor completes the nine, and the Syntax
+  panel shows them under "Title block".
+- **One export draws every tile room, on as many sheets as it takes.** Each
+  room is drawn at the largest of 1:50, 1:100, 1:200, 1:500 ... at which it
+  fits on its own, instead of every room at the scale the biggest needs.
+  Rooms share a sheet when their scale matches, their title blocks agree
+  and they fit, left to right and then a row below, in file order; any
+  other room takes another sheet. The DXF holds every sheet side by side
+  in model space, each frame at its scale; an SVG holds one, so Export plan
+  saves `NAME-floor-plan-1.svg`, `-2.svg` ... and its report says which
+  rooms are on which sheet, and `dcplan -o hall.svg` writes `hall-1.svg`,
+  `hall-2.svg` ... (SVG sheets to standard output are a mistake, exit 2,
+  unless `--room` makes it one).
+- **The DXF prints at scale in LibreCAD with nothing to set**: it gives its
+  paper (the first sheet's) and print scale (that sheet's) in its header,
+  so `librecad dxf2pdf hall.dxf` is A3 at 1:50. Dashed lines dash at
+  each sheet's scale (`DASHED`, `DASHED-100` ...).
+- **Text fits in a CAD program's font**, which is wider than the sheet's: a
+  rack's name stays one searchable piece of text in the DXF, made narrower
+  (to 70% at the least) and then smaller until it fits inside the rack, and
+  a title-block field likewise inside its box. Notes wrap for that width.
+- The scale bar is in feet only where every room on its sheet has its tile
+  in inches or feet.
+
 ## 1.74.0 — 2026-12-03
 
 The floor plan as a drawing (DV-025): the tile rooms saved as a DXF for a

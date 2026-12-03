@@ -4235,6 +4235,33 @@ await test('Export plan: the tile rooms as a DXF and an SVG sheet', async () => 
   ok((await exportPlan('dxf')).text === dxf.text && (await exportPlan('svg')).text === svg.text,
      'and the files are the same as before');
 
+  // Rooms that need two sheets: one DXF holding both, two SVGs, and the
+  // report says which room is on which.
+  await openLayout(['dc D', '  room H1 layout=tiles', '    rack a grid=A1', '    rack b grid=B4',
+    '  room BIG layout=tiles extent=A1..Z60', '    rack z grid=Z60'].join('\n'));
+  const grab = async (format, wait) => {
+    const got = [];
+    const onSave = (d) => got.push(d);
+    page.on('download', onSave);
+    await page.selectOption('#btn-export', format);
+    await page.waitForTimeout(wait);
+    page.off('download', onSave);
+    return Promise.all(got.map(async (d) => ({ name: d.suggestedFilename(), text: readFileSync(await d.path(), 'utf8') })));
+  };
+  const two = await grab('dxf', 600);
+  eq([two.map((f) => f.name), ['1 OF 2', '2 OF 2'].every((t) => two[0].text.includes(`\n${t}\n`))],
+     [['D-floor-plan.dxf'], true], 'two sheets: one DXF, holding both');
+  const chip = await page.evaluate(() => document.querySelector('#notices-btn').hidden);
+  await page.click('#notices-btn');                  // a note, not a warning: the report waits to be opened
+  const notices = await page.evaluate(() => document.querySelector('#notices').innerText);
+  await page.click('#notices-btn');
+  eq(chip, false, 'the chip shows there is a report');
+  ok(/Export plan: 2 sheets of A3, side by side in one DXF/.test(notices) && /sheet 2: BIG at 1:100/.test(notices),
+     `and the report says so, sheet by sheet  (${notices.slice(0, 200).replace(/\n/g, ' | ')})`);
+  const pages = await grab('svg', 1500);
+  eq(pages.map((f) => [f.name, /<title>Floor plan: [^<]*, sheet (\d) of 2<\/title>/.exec(f.text)?.[1]]),
+     [['D-floor-plan-1.svg', '1'], ['D-floor-plan-2.svg', '2']], 'and an SVG a sheet, numbered');
+
   // A tile room with nothing on its floor: reported, nothing saved.
   await openLayout('dc E\n  room H layout=tiles\n    row A\n');
   let saved = false;

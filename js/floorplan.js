@@ -2,9 +2,11 @@
 // SPDX-FileCopyrightText: 2026 Martin J. Gallagher
 
 // The floor plan as a drawing (DV-025): every layout=tiles room seen from
-// above, at its real size in millimetres, laid out on a drawing sheet, and
-// written as DXF (which CAD programs open) or as an SVG sheet (which prints
-// to scale).
+// above, at its real size in millimetres, laid out on drawing sheets, and
+// written as DXF (which CAD programs open) or as SVG sheets (which print to
+// scale). Each room is drawn at the largest scale it fits its sheet at;
+// rooms share a sheet when they fit on it at the same scale and the title
+// block says the same of them, and otherwise take a sheet each.
 //
 // It is a drawing pass of its own, not a copy of the canvas. The canvas
 // draws in world units -- a tile is 66 of them, with a 2-unit gap between
@@ -49,12 +51,26 @@ function* scaleSteps() {
 const MARGIN = 10;        // the paper's edge to the frame
 const INSET = 5;          // the frame to the drawing
 const TB_W = 180;         // the title block, in the frame's bottom right corner
-const TB_H = 40;
+const TB_H = 52;
 const ROOM_GAP = 20;      // between two rooms on one sheet
 
 // Text heights on paper, in mm.
 const H = { name: 2.5, label: 2.0, dim: 2.5, room: 4.0, note: 2.0, aisle: 2.5, field: 3.0, fieldLabel: 1.6, heading: 5.0 };
 const CHAR_W = 0.62;      // a character's width, as a share of its height: Helvetica's, near enough
+// A CAD program draws text in a font of its own, wider than Helvetica:
+// LibreCAD's standard font is 0.86 of its height to a character, and
+// AutoCAD's txt about the same. So text that has to fit a space -- a rack's
+// name inside the rack -- is made smaller in the DXF where it would run out
+// of it, and the notes are cut into lines at this width in both formats.
+export const CAD_CHAR_W = 0.9;
+
+/**
+ * What a .dc may say for the title block (DV-025), as attributes like any
+ * other: on the dc line for the whole site, or on a line above a tile room
+ * or on the room line itself, the nearest one winning, as attributes do.
+ * An older viewer reads them as plain attributes and draws nothing new.
+ */
+export const TITLE_FIELDS = ['company', 'project', 'drawing_title', 'drawing_no', 'drawing_rev', 'drawing_date', 'drawn_by', 'checked_by', 'approved_by'];
 const LABEL_GAP = 1.5;    // the grid's edge to its letters and numbers
 const DIM_GAP = 5;        // those to the dimension line
 
@@ -183,17 +199,86 @@ function labelStep(pitch, need) {
 
 // ------------------------------------------------------------ the drawing
 
+/** A room's title-block fields: what its own line says, or the nearest line above it. */
+function fieldsOf(room) {
+  const out = {};
+  for (const key of TITLE_FIELDS) {
+    const v = room.attrsEff[key];
+    out[key] = v == null ? '' : String(v).replace(/\s+/g, ' ').trim();
+  }
+  return out;
+}
+
+/** How a set of rooms is measured: in mm, in feet and inches, or some of each. */
+const unitsOf = (list) => (list.every((d) => d.imperial) ? 'imperial' : list.some((d) => d.imperial) ? 'mixed' : 'metric');
+
 /**
- * The floor plan of a layout's tile rooms as a drawing: a list of shapes in
- * world mm on named layers, laid out on a sheet with a title block. What
- * toDXF and toSVG write.
+ * Blocks laid out in shelves, in order: left to right along a shelf while
+ * they fit `width`, then a new shelf under it. Where each block goes, from
+ * the top left, and how big the whole is.
+ */
+export function shelve(blocks, width) {
+  const at = [];
+  let x = 0;
+  let y = 0;
+  let shelf = 0;
+  let w = 0;
+  for (const b of blocks) {
+    if (x > 0 && x + ROOM_GAP + b.w > width) {
+      y += shelf + ROOM_GAP;
+      x = 0;
+      shelf = 0;
+    }
+    const bx = x > 0 ? x + ROOM_GAP : 0;
+    at.push({ x: bx, y });
+    x = bx + b.w;
+    shelf = Math.max(shelf, b.h);
+    w = Math.max(w, x);
+  }
+  return { at, w, h: y + shelf };
+}
+
+/** What a sheet says in its notes about the rooms on it. */
+function notesOf(drawn, empty, paper) {
+  const units = unitsOf(drawn);
+  const notes = [units === 'imperial' ? 'Dimensions in feet and inches.'
+    : units === 'mixed' ? 'Dimensions in millimetres, or feet and inches where a room gives its tile in inches or feet.'
+      : 'Dimensions in millimetres.'];
+  for (const d of drawn) {
+    const size = d.room.tiles.size;
+    notes.push(size ? `${called(d.room)}: tiles ${size.text} square.`
+      : `${called(d.room)} gives no tile=, so its tiles are drawn ${TILE_MM} mm square, the standard raised-floor tile.`);
+  }
+  for (const d of drawn) {
+    const missing = notOnFloor(d.room);
+    if (!missing.length) continue;
+    const shown = missing.slice(0, 12).map((el) => el.name || el.id);
+    const more = missing.length > shown.length ? `, and ${missing.length - shown.length} more` : '';
+    notes.push(`Not drawn in ${called(d.room)}, having no tile: ${shown.join(', ')}${more}.`);
+  }
+  for (const room of empty) notes.push(`${called(room)} is not drawn: nothing stands on a tile in it.`);
+  for (const d of drawn) if (d.runsOff) notes.push(`At 1:${d.scale} ${called(d.room)} does not fit the ${paper} sheet.`);
+  return notes;
+}
+
+/**
+ * The floor plan of a layout's tile rooms as a drawing: sheets of shapes in
+ * world mm on named layers, each with its frame and title block. What toDXF
+ * and toSVG write.
+ *
+ * Every room is drawn at the largest of 1:50, 1:100, 1:200, 1:500 ... at
+ * which it fits the sheet on its own (or at the scale asked for). Rooms go
+ * onto sheets in file order: each onto the first sheet at its scale whose
+ * title block says the same of it and that it still fits on, laid out in
+ * shelves, or else onto a new sheet. So no room is drawn smaller to share a
+ * sheet, and one export draws them all.
  *
  * @param model  a parsed layout (parse.js's parseLayout)
  * @param opts.paper  'A3' (the default), 'A2', 'A1' or 'A0', landscape
- * @param opts.scale  the scale's N (100 for 1:100), or null for the largest
- *   of 1:50, 1:100, 1:200, 1:500 ... that fits the sheet
+ * @param opts.scale  the scale's N (100 for 1:100), or null for each room's largest that fits
  * @param opts.room   one room's id, name or path, or null for every tile room
- * @param opts.date   the date in the title block, as written ('' for none)
+ * @param opts.date   the date in the title block where the file gives no drawing_date= ('' for none)
+ * @param opts.dateWins  true: opts.date even where the file gives one (dcplan --date)
  * @param opts.file   the layout's file name, for the title block
  * @param opts.version  the viewer's version, for the title block
  * @throws Error, saying why, when there is nothing to draw
@@ -217,12 +302,18 @@ export function floorPlan(model, opts = {}) {
     }
     rooms = [match[0]];
   }
+  const given = opts.date == null ? '' : String(opts.date);
   const empty = [];
   const drawn = [];
   for (const room of rooms) {
     const grid = roomGrid(room);
-    if (grid) drawn.push({ room, grid, T: room.tiles.mm, imperial: !!(room.tiles.size && room.tiles.size.imperial) });
-    else empty.push(room);
+    if (!grid) {
+      empty.push(room);
+      continue;
+    }
+    const fields = fieldsOf(room);
+    fields.date = opts.dateWins ? given : fields.drawing_date || given;
+    drawn.push({ room, grid, T: room.tiles.mm, imperial: !!(room.tiles.size && room.tiles.size.imperial), fields });
   }
   if (!drawn.length) {
     throw new Error(`nothing stands on a tile in ${rooms.length === 1 ? `room ${rooms[0].id}` : 'any tile room'}, `
@@ -232,6 +323,8 @@ export function floorPlan(model, opts = {}) {
   const [pw, ph] = PAPERS[paper];
   const frame = { x0: MARGIN, y0: MARGIN, x1: pw - MARGIN, y1: ph - MARGIN };
   const area = { x0: frame.x0 + INSET, y0: frame.y0 + INSET, x1: frame.x1 - INSET, y1: frame.y1 - TB_H - INSET };
+  const areaW = area.x1 - area.x0;
+  const areaH = area.y1 - area.y0;
 
   // Each room's block on paper: its grid at the scale, and round it the
   // letters and numbers, the dimensions and its name, which do not scale.
@@ -251,75 +344,68 @@ export function floorPlan(model, opts = {}) {
     w: (d.grid.cols * d.T) / n + d.margin.left + d.margin.right,
     h: (d.grid.rows * d.T) / n + d.margin.top + d.margin.bottom,
   });
-  const arrange = (n) => {
-    const blocks = drawn.map((d) => blockOf(d, n));
-    const sum = (key) => blocks.reduce((s, b) => s + b[key], 0) + ROOM_GAP * (blocks.length - 1);
-    const most = (key) => blocks.reduce((m, b) => Math.max(m, b[key]), 0);
-    const across = { w: sum('w'), h: most('h'), way: 'across' };
-    const down = { w: most('w'), h: sum('h'), way: 'down' };
-    const fits = (a) => a.w <= area.x1 - area.x0 && a.h <= area.y1 - area.y0;
-    return { blocks, fit: fits(across) ? across : fits(down) ? down : null, across, down };
+  const fitsAlone = (d, n) => {
+    const b = blockOf(d, n);
+    return b.w <= areaW && b.h <= areaH;
   };
-  let n = forced;
-  let arranged = null;
-  if (n === null) {
-    for (const step of scaleSteps()) {
-      arranged = arrange(step);
-      n = step;
-      if (arranged.fit || step >= 1e6) break;
+
+  // Each room's scale: the one asked for, or the largest it fits the sheet at.
+  for (const d of drawn) {
+    if (forced !== null) d.scale = forced;
+    else {
+      for (const step of scaleSteps()) {
+        d.scale = step;
+        if (fitsAlone(d, step) || step >= 1e6) break;
+      }
     }
-  } else {
-    arranged = arrange(n);
+    d.runsOff = !fitsAlone(d, d.scale);
   }
-  const fit = arranged.fit || (arranged.across.w <= arranged.down.w ? arranged.across : arranged.down);
-  const runsOff = !arranged.fit;
 
-  const plan = {
-    paper, sheet: { w: pw * n, h: ph * n, pw, ph }, scale: n, items: [], rooms: drawn.map((d) => d.room),
-    notes: [], version: opts.version || VERSION,
-    grids: [],   // where each room's grid is: { key, x, y, w, h, tile }, in world mm
-  };
-  const add = (item) => plan.items.push(item);
-  const P = (mm) => mm * n;   // paper mm, in world mm
+  // The sheets, first fit in file order. A room that runs off its sheet has
+  // that sheet to itself.
+  const agree = (a, b) => [...TITLE_FIELDS, 'date'].every((key) => a.fields[key] === b.fields[key]);
+  const groups = [];
+  for (const d of drawn) {
+    const home = d.runsOff ? null : groups.find((g) => g.scale === d.scale && !g.runsOff && agree(g.drawn[0], d)
+      && shelve([...g.drawn, d].map((x) => blockOf(x, g.scale)), areaW).h <= areaH);
+    if (home) home.drawn.push(d);
+    else groups.push({ scale: d.scale, runsOff: d.runsOff, drawn: [d] });
+  }
 
-  // The rooms, centred in the drawing area, side by side or one under another.
-  let px = area.x0 + Math.max(0, (area.x1 - area.x0 - fit.w) / 2);
-  let py = area.y0 + Math.max(0, (area.y1 - area.y0 - fit.h) / 2);
-  drawn.forEach((d, k) => {
-    const b = arranged.blocks[k];
-    // The grid's top left corner, in whole world mm, so every rack's corner
-    // and size comes out as exact as its tiles.
-    const ox = Math.round(P(px + d.margin.left));
-    const oy = Math.round(P(py + d.margin.top));
-    drawRoom(d, ox, oy, n, add);
-    plan.grids.push({ key: d.room.key, x: ox, y: oy, w: d.grid.cols * d.T, h: d.grid.rows * d.T, tile: d.T });
-    if (fit.way === 'across') px += b.w + ROOM_GAP;
-    else py += b.h + ROOM_GAP;
+  const plan = { paper, version: opts.version || VERSION, rooms: drawn.map((d) => d.room), notes: notesOf(drawn, empty, paper), sheets: [] };
+
+  // In the DXF the sheets stand side by side, edge to edge, their bottoms
+  // level: x and y are where each sheet's top left corner is, in world mm
+  // with y down, as everything is built.
+  const tallest = groups.reduce((most, g) => Math.max(most, ph * g.scale), 0);
+  let left = 0;
+  groups.forEach((g, k) => {
+    const n = g.scale;
+    const sheet = {
+      number: k + 1, of: groups.length, scale: n, pw, ph, w: pw * n, h: ph * n, x: left, y: tallest - ph * n,
+      rooms: g.drawn.map((d) => d.room), fields: g.drawn[0].fields, units: unitsOf(g.drawn),
+      notes: notesOf(g.drawn, k === 0 ? empty : [], paper), items: [], grids: [],
+    };
+    left += sheet.w;
+    const add = (item) => sheet.items.push(item);
+    const P = (mm) => mm * n;   // paper mm, in world mm
+
+    // The rooms in shelves, the whole centred in the drawing area.
+    const packed = shelve(g.drawn.map((d) => blockOf(d, n)), areaW);
+    const x0 = area.x0 + Math.max(0, (areaW - packed.w) / 2);
+    const y0 = area.y0 + Math.max(0, (areaH - packed.h) / 2);
+    g.drawn.forEach((d, j) => {
+      // The grid's top left corner, in whole world mm, so every rack's corner
+      // and size comes out as exact as its tiles.
+      const ox = Math.round(P(x0 + packed.at[j].x + d.margin.left));
+      const oy = Math.round(P(y0 + packed.at[j].y + d.margin.top));
+      drawRoom(d, ox, oy, n, add);
+      sheet.grids.push({ key: d.room.key, x: ox, y: oy, w: d.grid.cols * d.T, h: d.grid.rows * d.T, tile: d.T });
+    });
+    drawSheet(sheet, plan, { frame, opts }, add);
+    plan.sheets.push(sheet);
   });
-
-  // What the sheet says round the drawing.
-  const units = drawn.every((d) => d.imperial) ? 'imperial' : drawn.some((d) => d.imperial) ? 'mixed' : 'metric';
-  const notes = [];
-  notes.push(units === 'imperial' ? 'Dimensions in feet and inches.'
-    : units === 'mixed' ? 'Dimensions in millimetres, or feet and inches where a room gives its tile in inches or feet.'
-      : 'Dimensions in millimetres.');
-  for (const d of drawn) {
-    const size = d.room.tiles.size;
-    notes.push(size ? `${called(d.room)}: tiles ${size.text} square.`
-      : `${called(d.room)} gives no tile=, so its tiles are drawn ${TILE_MM} mm square, the standard raised-floor tile.`);
-  }
-  for (const d of drawn) {
-    const missing = notOnFloor(d.room);
-    if (!missing.length) continue;
-    const shown = missing.slice(0, 12).map((el) => el.name || el.id);
-    const more = missing.length > shown.length ? `, and ${missing.length - shown.length} more` : '';
-    notes.push(`Not drawn in ${called(d.room)}, having no tile: ${shown.join(', ')}${more}.`);
-  }
-  for (const room of empty) notes.push(`${called(room)} is not drawn: nothing stands on a tile in it.`);
-  if (runsOff) notes.push(`At 1:${n} the plan does not fit the ${paper} sheet.`);
-  plan.notes = notes;
-
-  drawSheet(plan, { frame, units, drawn, opts, notes }, add);
+  plan.model = { w: left, h: tallest };
   return plan;
 }
 
@@ -380,7 +466,7 @@ function drawRoom(d, ox, oy, n, add) {
     const along = a.along === 'x' ? inner.w : inner.h;
     const width = a.along === 'x' ? inner.h : inner.w;
     const h = fitHeight(text, along * 0.8, width * 0.5, P(H.aisle));
-    add({ t: 'text', layer, x: box.x + box.w / 2, y: box.y + box.h / 2, h, s: text, align: 'center', valign: 'middle', rot: a.along === 'x' ? 0 : 90 });
+    add({ t: 'text', layer, x: box.x + box.w / 2, y: box.y + box.h / 2, h, s: text, align: 'center', valign: 'middle', rot: a.along === 'x' ? 0 : 90, fit: along * 0.8 });
   }
 
   if (floor) {
@@ -392,7 +478,7 @@ function drawRoom(d, ox, oy, n, add) {
       const h = fitHeight('NO-GO', b.w * 0.8, b.h * 0.6, P(H.label));
       const tw = textWidth('NO-GO', h);
       add({ t: 'poly', layer: 'NOGO', pts: rect({ x: b.x + b.w / 2 - tw / 2 - h * 0.3, y: b.y + b.h / 2 - h * 0.7, w: tw + h * 0.6, h: h * 1.4 }), closed: true, mask: true });
-      add({ t: 'text', layer: 'NOGO', x: b.x + b.w / 2, y: b.y + b.h / 2, h, s: 'NO-GO', align: 'center', valign: 'middle', rot: 0 });
+      add({ t: 'text', layer: 'NOGO', x: b.x + b.w / 2, y: b.y + b.h / 2, h, s: 'NO-GO', align: 'center', valign: 'middle', rot: 0, fit: b.w * 0.8 });
     }
     // The building's columns: a square with a cross through it.
     for (const area of floor.columns) {
@@ -421,10 +507,11 @@ function drawRoom(d, ox, oy, n, add) {
     const turned = fitHeight(s, b.h * 0.88, b.w * (second ? 0.45 : 0.8), most);
     const rot = turned > across * 1.15 ? 90 : 0;
     const h = rot ? turned : across;
+    const fit = (rot ? b.h : b.w) * 0.88;
     const cx = b.x + b.w / 2;
     const cy = b.y + b.h / 2;
     if (!second) {
-      const item = { t: 'text', layer, x: cx, y: cy, h, s, align: 'center', valign: 'middle', rot };
+      const item = { t: 'text', layer, x: cx, y: cy, h, s, align: 'center', valign: 'middle', rot, fit };
       // On paper, a long name cut in two where it has a break -- AI_HC_42_ /
       // P150_56 -- can be two or three times the size, and read at all. The
       // DXF keeps it whole, one TEXT a CAD program can find.
@@ -443,8 +530,8 @@ function drawRoom(d, ox, oy, n, add) {
     const h2 = Math.min(h * 0.8, fitHeight(second, (rot ? b.h : b.w) * 0.88, (rot ? b.w : b.h) * 0.3, most));
     const off = (h + h2) * 0.6;
     const [dx, dy] = rot ? [-off / 2, 0] : [0, -off / 2];
-    add({ t: 'text', layer, x: cx + dx, y: cy + dy, h, s, align: 'center', valign: 'middle', rot });
-    add({ t: 'text', layer, x: cx - dx, y: cy - dy, h: h2, s: second, align: 'center', valign: 'middle', rot });
+    add({ t: 'text', layer, x: cx + dx, y: cy + dy, h, s, align: 'center', valign: 'middle', rot, fit });
+    add({ t: 'text', layer, x: cx - dx, y: cy - dy, h: h2, s: second, align: 'center', valign: 'middle', rot, fit });
   };
   for (const rack of t.racks) {
     const b = footprint(rack);
@@ -510,7 +597,7 @@ function drawRoom(d, ox, oy, n, add) {
       if (!found) {
         const b = boxOf(p);
         add({ t: 'poly', layer: 'DOORS', pts: rect(b), closed: true, w: W.fine, dash: true });
-        add({ t: 'text', layer: 'DOORS', x: b.x + b.w / 2, y: b.y + b.h / 2, h: fitHeight('DOOR', b.w * 0.8, b.h * 0.5, P(H.label)), s: 'DOOR', align: 'center', valign: 'middle', rot: 0 });
+        add({ t: 'text', layer: 'DOORS', x: b.x + b.w / 2, y: b.y + b.h / 2, h: fitHeight('DOOR', b.w * 0.8, b.h * 0.5, P(H.label)), s: 'DOOR', align: 'center', valign: 'middle', rot: 0, fit: b.w * 0.8 });
       }
     }
     for (const w of walls) {
@@ -688,13 +775,15 @@ function dimension({ x1, y1, x2, y2, from, text, n }, add) {
 
 // ------------------------------------------------------- frame and title block
 
-/** The frame, the north arrow, the scale bar, the notes and the title block. */
-function drawSheet(plan, { frame, units, drawn, opts, notes }, add) {
-  const n = plan.scale;
+/** A sheet's frame, its north arrow, its scale bar, its notes and its title block. */
+function drawSheet(sheet, plan, { frame, opts }, add) {
+  const n = sheet.scale;
   const P = (mm) => mm * n;
   const box = (layer, x0, y0, x1, y1, w) => add({ t: 'poly', layer, pts: [[P(x0), P(y0)], [P(x1), P(y0)], [P(x1), P(y1)], [P(x0), P(y1)]], closed: true, w });
   const line = (layer, x1, y1, x2, y2, w) => add({ t: 'line', layer, x1: P(x1), y1: P(y1), x2: P(x2), y2: P(y2), w });
-  const text = (layer, x, y, h, s, align = 'left', valign = 'baseline', rot = 0) => add({ t: 'text', layer, x: P(x), y: P(y), h: P(h), s, align, valign, rot });
+  const text = (layer, x, y, h, s, align = 'left', valign = 'baseline', rot = 0, fit = 0) => add({
+    t: 'text', layer, x: P(x), y: P(y), h: P(h), s, align, valign, rot, ...(fit ? { fit: P(fit) } : {}),
+  });
 
   box('SHEET', frame.x0, frame.y0, frame.x1, frame.y1, W.heavy);
 
@@ -712,8 +801,8 @@ function drawSheet(plan, { frame, units, drawn, opts, notes }, add) {
   text('SCALE', nx, ny - r - 1.5, 3, 'N', 'center', 'baseline');
 
   // The scale bar: a round length, in metres, or in feet where every room
-  // gives its tile in inches or feet.
-  const feet = units === 'imperial';
+  // on the sheet gives its tile in inches or feet.
+  const feet = sheet.units === 'imperial';
   const unit = feet ? 304.8 : 1000;
   const longest = 70;   // mm on paper
   let value = feet ? 1 : 0.5;
@@ -725,7 +814,7 @@ function drawSheet(plan, { frame, units, drawn, opts, notes }, add) {
   const parts = lead === 2 ? 4 : 5;
   const len = (value * unit) / n;
   const bx = frame.x0 + 28;
-  const by = bandTop + 15;
+  const by = bandTop + TB_H / 2 - 5;
   const bh = 2;
   for (let k = 0; k < parts; k++) {
     const x0 = bx + (len * k) / parts;
@@ -736,45 +825,61 @@ function drawSheet(plan, { frame, units, drawn, opts, notes }, add) {
   text('SCALE', bx + len, by - 1, H.label, `${value} ${feet ? 'ft' : 'm'}`, 'center', 'baseline');
   text('SCALE', bx, by + bh + 5, H.field, `SCALE 1:${n} AT ${plan.paper}`, 'left', 'baseline');
 
-  // The notes, wrapped to the space left of the title block.
+  // The notes, cut into lines that fit the space left of the title block in
+  // a CAD program's wider font as well as on the sheet.
   const notesX = bx + Math.max(len, 50) + 8;
   const notesW = frame.x1 - TB_W - notesX - 3;
   const lines = [];
-  for (const note of notes) for (const line of wrap(note, notesW, H.note)) lines.push(line);
+  for (const note of sheet.notes) for (const l of wrap(note, notesW, H.note)) lines.push(l);
   const room = Math.floor((TB_H - 8) / (H.note * 1.45));
   const shown = lines.length > room ? [...lines.slice(0, room - 1), '…'] : lines;
   text('NOTES', notesX, bandTop + 5, H.fieldLabel, 'NOTES');
   shown.forEach((s, k) => text('NOTES', notesX, bandTop + 9 + k * H.note * 1.45, H.note, s));
 
-  // The title block: what the drawing is of, at what scale, from what.
+  // The title block: who it is for, what it is of, at what scale, who drew
+  // and checked it, and what it was made from. Its fields come from the .dc
+  // (company=, project=, drawing_title=, ... on the dc line or above the
+  // room); one the file does not give is left empty, as on a paper form.
+  const f = sheet.fields;
   const tx0 = frame.x1 - TB_W;
   const ty0 = frame.y1 - TB_H;
   box('TITLE', tx0, ty0, frame.x1, frame.y1, W.heavy);
-  const sites = [...new Set(drawn.map((d) => siteOf(d.room)).filter(Boolean))];
-  const roomsText = drawn.map((d) => called(d.room)).join(', ');
-  const rowsY = [ty0, ty0 + 8, ty0 + 16, ty0 + 26, ty0 + 33, frame.y1];
-  for (const y of rowsY.slice(1, -1)) line('TITLE', tx0, y, frame.x1, y, W.med);
-  const cols1 = [tx0, tx0 + 40, tx0 + 80, frame.x1];
-  for (const x of cols1.slice(1, -1)) line('TITLE', x, rowsY[3], x, rowsY[4], W.med);
-  line('TITLE', tx0 + 110, rowsY[4], tx0 + 110, rowsY[5], W.med);
-  const field = (x0, y0, x1, y1, label, value, most = H.field) => {
-    text('TITLE', x0 + 1.5, y0 + 2.2, H.fieldLabel, label);
-    const h = fitHeight(value, x1 - x0 - 3, y1 - y0 - 3.5, most);
-    text('TITLE', x0 + 1.5, y1 - 1.6, h, value);
-  };
-  field(tx0, rowsY[0], frame.x1, rowsY[1], 'SITE', sites.length ? sites.map(called).join(', ') : '—');
-  field(tx0, rowsY[1], frame.x1, rowsY[2], drawn.length > 1 ? 'ROOMS' : 'ROOM', roomsText);
-  field(tx0, rowsY[2], frame.x1, rowsY[3], 'DRAWING', 'FLOOR PLAN', H.heading);
-  field(cols1[0], rowsY[3], cols1[1], rowsY[4], 'SCALE', `1:${n}`);
-  field(cols1[1], rowsY[3], cols1[2], rowsY[4], 'SHEET', `${plan.paper} landscape`);
-  field(cols1[2], rowsY[3], cols1[3], rowsY[4], 'DATE', opts.date || '—');
-  field(tx0, rowsY[4], tx0 + 110, rowsY[5], 'FROM', opts.file || '—', 2.5);
-  field(tx0 + 110, rowsY[4], frame.x1, rowsY[5], 'DRAWN BY', `datacenter_visualization ${plan.version}`, 2.5);
+  const sites = [...new Set(sheet.rooms.map(siteOf).filter(Boolean))];
+  // Each row: its height, and its cells, as [width, label, value, the largest text].
+  const rows = [
+    [7, [[90, 'COMPANY', f.company], [90, 'PROJECT', f.project]]],
+    [7, [[180, 'SITE', sites.length ? sites.map(called).join(', ') : '']]],
+    [7, [[180, sheet.rooms.length > 1 ? 'ROOMS' : 'ROOM', sheet.rooms.map(called).join(', ')]]],
+    [9, [[180, 'DRAWING', f.drawing_title || 'FLOOR PLAN', H.heading]]],
+    [7, [[50, 'DRAWING NO.', f.drawing_no], [18, 'REV', f.drawing_rev], [30, 'SCALE', `1:${n}`], [42, 'PAPER', `${plan.paper} landscape`], [40, 'SHEET', `${sheet.number} OF ${sheet.of}`]]],
+    [7, [[45, 'DRAWN', f.drawn_by], [45, 'CHECKED', f.checked_by], [45, 'APPROVED', f.approved_by], [45, 'DATE', f.date]]],
+    [8, [[110, 'FROM', opts.file || '', 2.5], [70, 'SOFTWARE', `datacenter_visualization ${plan.version}`, 2.5]]],
+  ];
+  let y0 = ty0;
+  rows.forEach(([rh, cells], k) => {
+    const y1 = y0 + rh;
+    if (k) line('TITLE', tx0, y0, frame.x1, y0, W.med);
+    let x0 = tx0;
+    cells.forEach(([cw, label, value, most = H.field], j) => {
+      const x1 = x0 + cw;
+      if (j) line('TITLE', x0, y0, x0, y1, W.med);
+      // The label small in the corner, the value under it: no taller than
+      // leaves it clear of the label in a CAD font, whose letters stand the
+      // whole text height above the line.
+      text('TITLE', x0 + 1.5, y0 + 2.0, H.fieldLabel, label);
+      if (value) {
+        const h = fitHeight(value, x1 - x0 - 3, y1 - y0 - 3.9, most);
+        text('TITLE', x0 + 1.5, y1 - 1.2, h, value, 'left', 'baseline', 0, x1 - x0 - 3);
+      }
+      x0 = x1;
+    });
+    y0 = y1;
+  });
 }
 
-/** A note cut into lines that fit `w` mm at height `h`. */
+/** A note cut into lines that fit `w` mm at height `h`, in a CAD program's font. */
 function wrap(s, w, h) {
-  const most = Math.max(10, Math.floor(w / (CHAR_W * h)));
+  const most = Math.max(10, Math.floor(w / (CAD_CHAR_W * h)));
   const out = [];
   let line = '';
   for (const word of String(s).split(/\s+/)) {
@@ -823,48 +928,94 @@ export function dxfText(s) {
   return out.slice(0, 250);
 }
 
+/** A number as a header writes a ratio such as 1/2000: as many decimals as it takes. */
+function ratio(v) {
+  const s = String(Number(v.toPrecision(9)));
+  return s.includes('.') || s.includes('e') ? s : `${s}.0`;
+}
+
+// Below this a name in the DXF is made smaller rather than narrower.
+const MIN_WIDTH_FACTOR = 0.7;
+
+/**
+ * How big a piece of text is in the DXF. Text that has to fit a space (a
+ * rack's name, a title-block field) is drawn narrower where a CAD program's
+ * font would run it out of that space -- down to 0.7 of its width, as CAD
+ * drawings do -- and smaller only past that. Its height, and its width
+ * factor (1 for none).
+ */
+export function dxfTextSize(item) {
+  if (!item.fit) return { h: item.h, wf: 1 };
+  const per = Math.max(1, [...String(item.s)].length) * CAD_CHAR_W;   // its width, as a share of its height
+  const wf = Math.min(1, item.fit / (per * item.h));
+  if (wf >= MIN_WIDTH_FACTOR) return { h: item.h, wf };
+  return { h: item.fit / (per * MIN_WIDTH_FACTOR), wf: MIN_WIDTH_FACTOR };
+}
+
+/** The linetype a sheet's dashes use: DASHED on the first sheet's scale, and one of their own on any other. */
+const dashedFor = (n, first) => (n === first ? 'DASHED' : `DASHED-${String(n).replace(/[^\w]/g, '_')}`);
+
 /**
  * The drawing as a DXF file: AutoCAD R12 (AC1009) ASCII, the version every
- * CAD program reads, in millimetres, each shape on its layer. Text heights
- * and dashes are sized for plotting at the drawing's scale.
+ * CAD program reads, in millimetres, each shape on its layer, and every sheet
+ * side by side in model space, each with its frame and title block. Text
+ * heights and dashes are sized for plotting each sheet at its scale; the
+ * paper and the print scale in the header are the first sheet's, so
+ * LibreCAD prints it on its paper at its scale as it opens.
  */
 export function toDXF(plan) {
   const out = [];
   const g = (code, value) => out.push(String(code), String(value));
-  const n = plan.scale;
-  const top = plan.sheet.h;
-  const Y = (y) => top - y;
-  g(999, `Floor plan, 1:${n} on ${plan.paper}, written by datacenter_visualization ${plan.version}`);
+  const first = plan.sheets[0];
+  const n0 = first.scale;
+  const top = plan.model.h;
+  const scales = [...new Set(plan.sheets.map((s) => s.scale))];
+  g(999, plan.sheets.length === 1
+    ? `Floor plan, 1:${n0} on ${plan.paper}, written by datacenter_visualization ${plan.version}`
+    : `Floor plan, ${plan.sheets.length} sheets of ${plan.paper} (${plan.sheets.map((s) => `1:${s.scale}`).join(', ')}), `
+      + `side by side, written by datacenter_visualization ${plan.version}`);
 
   g(0, 'SECTION'); g(2, 'HEADER');
   g(9, '$ACADVER'); g(1, 'AC1009');
   g(9, '$DWGCODEPAGE'); g(3, 'ANSI_1252');
   g(9, '$INSBASE'); g(10, '0.0'); g(20, '0.0'); g(30, '0.0');
   g(9, '$EXTMIN'); g(10, '0.0'); g(20, '0.0'); g(30, '0.0');
-  g(9, '$EXTMAX'); g(10, num(plan.sheet.w)); g(20, num(plan.sheet.h)); g(30, '0.0');
+  g(9, '$EXTMAX'); g(10, num(plan.model.w)); g(20, num(plan.model.h)); g(30, '0.0');
   g(9, '$LIMMIN'); g(10, '0.0'); g(20, '0.0');
-  g(9, '$LIMMAX'); g(10, num(plan.sheet.w)); g(20, num(plan.sheet.h));
-  g(9, '$LTSCALE'); g(40, num(n));
-  g(9, '$TEXTSIZE'); g(40, num(H.name * n));
+  g(9, '$LIMMAX'); g(10, num(plan.model.w)); g(20, num(plan.model.h));
+  // The paper, and the scale to print at: the first sheet's.
+  g(9, '$PINSBASE'); g(10, '0.0'); g(20, '0.0'); g(30, '0.0');
+  g(9, '$PLIMMIN'); g(10, '0.0'); g(20, '0.0');
+  g(9, '$PLIMMAX'); g(10, num(first.pw)); g(20, num(first.ph));
+  g(9, '$PSVPSCALE'); g(40, ratio(1 / n0));
+  g(9, '$LTSCALE'); g(40, num(n0));
+  g(9, '$TEXTSIZE'); g(40, num(H.name * n0));
   g(9, '$INSUNITS'); g(70, 4);
   g(9, '$MEASUREMENT'); g(70, 1);
   g(0, 'ENDSEC');
 
   g(0, 'SECTION'); g(2, 'TABLES');
-  // The view a program opens on: the whole sheet.
+  // The view a program opens on: every sheet.
+  const aspect = first.pw / first.ph;
   g(0, 'TABLE'); g(2, 'VPORT'); g(70, 1);
   g(0, 'VPORT'); g(2, '*ACTIVE'); g(70, 0);
   g(10, '0.0'); g(20, '0.0'); g(11, '1.0'); g(21, '1.0');
-  g(12, num(plan.sheet.w / 2)); g(22, num(plan.sheet.h / 2));
+  g(12, num(plan.model.w / 2)); g(22, num(plan.model.h / 2));
   g(13, '0.0'); g(23, '0.0'); g(14, '10.0'); g(24, '10.0'); g(15, '10.0'); g(25, '10.0');
   g(16, '0.0'); g(26, '0.0'); g(36, '1.0'); g(17, '0.0'); g(27, '0.0'); g(37, '0.0');
-  g(40, num(plan.sheet.h * 1.05)); g(41, num(plan.sheet.pw / plan.sheet.ph));
+  g(40, num(Math.max(plan.model.h, plan.model.w / aspect) * 1.05)); g(41, num(aspect));
   g(42, '50.0'); g(43, '0.0'); g(44, '0.0'); g(50, '0.0'); g(51, '0.0');
   g(71, 0); g(72, 100); g(73, 1); g(74, 3); g(75, 0); g(76, 0); g(77, 0); g(78, 0);
   g(0, 'ENDTAB');
-  g(0, 'TABLE'); g(2, 'LTYPE'); g(70, 2);
+  // Dashes 1.5 mm long on paper: $LTSCALE makes DASHED so on the first
+  // sheet, and a sheet at another scale has a DASHED of its own.
+  g(0, 'TABLE'); g(2, 'LTYPE'); g(70, 1 + scales.length);
   g(0, 'LTYPE'); g(2, 'CONTINUOUS'); g(70, 0); g(3, 'Solid line'); g(72, 65); g(73, 0); g(40, '0.0');
-  g(0, 'LTYPE'); g(2, 'DASHED'); g(70, 0); g(3, 'Dashed __ __ __'); g(72, 65); g(73, 2); g(40, '1.5'); g(49, '1.0'); g(49, '-0.5');
+  for (const n of scales) {
+    const k = n / n0;
+    g(0, 'LTYPE'); g(2, dashedFor(n, n0)); g(70, 0); g(3, 'Dashed __ __ __'); g(72, 65); g(73, 2);
+    g(40, ratio(1.5 * k)); g(49, ratio(1.0 * k)); g(49, ratio(-0.5 * k));
+  }
   g(0, 'ENDTAB');
   g(0, 'TABLE'); g(2, 'LAYER'); g(70, LAYERS.length + 1);
   g(0, 'LAYER'); g(2, '0'); g(70, 0); g(62, 7); g(6, 'CONTINUOUS');
@@ -873,7 +1024,7 @@ export function toDXF(plan) {
   }
   g(0, 'ENDTAB');
   g(0, 'TABLE'); g(2, 'STYLE'); g(70, 1);
-  g(0, 'STYLE'); g(2, 'STANDARD'); g(70, 0); g(40, '0.0'); g(41, '1.0'); g(50, '0.0'); g(71, 0); g(42, num(H.name * n)); g(3, 'txt'); g(4, '');
+  g(0, 'STYLE'); g(2, 'STANDARD'); g(70, 0); g(40, '0.0'); g(41, '1.0'); g(50, '0.0'); g(71, 0); g(42, num(H.name * n0)); g(3, 'txt'); g(4, '');
   g(0, 'ENDTAB');
   g(0, 'TABLE'); g(2, 'VIEW'); g(70, 0); g(0, 'ENDTAB');
   g(0, 'TABLE'); g(2, 'UCS'); g(70, 0); g(0, 'ENDTAB');
@@ -887,49 +1038,57 @@ export function toDXF(plan) {
 
   g(0, 'SECTION'); g(2, 'ENTITIES');
   for (const layer of LAYERS) {
-    for (const item of plan.items) {
-      if (item.layer !== layer.name || item.mask) continue;
-      const head = (type) => {
-        g(0, type);
-        g(8, item.layer);
-        if (item.dash) g(6, 'DASHED');
-      };
-      if (item.t === 'line') {
-        head('LINE');
-        g(10, num(item.x1)); g(20, num(Y(item.y1))); g(30, '0.0');
-        g(11, num(item.x2)); g(21, num(Y(item.y2))); g(31, '0.0');
-      } else if (item.t === 'poly') {
-        // A filled shape of three or four corners is a SOLID, whose corners
-        // go first, second, fourth, third: it is drawn as two triangles.
-        if (item.fill === 'black' && item.pts.length <= 4) {
-          const [a, b, c, d = c] = item.pts;
-          head('SOLID');
-          [a, b, d, c].forEach(([x, y], k) => { g(10 + k, num(x)); g(20 + k, num(Y(y))); g(30 + k, '0.0'); });
+    for (const sheet of plan.sheets) {
+      // Each sheet's own corner in model space; y turned round, as DXF's runs up.
+      const X = (x) => sheet.x + x;
+      const Y = (y) => top - (sheet.y + y);
+      const dashed = dashedFor(sheet.scale, n0);
+      for (const item of sheet.items) {
+        if (item.layer !== layer.name || item.mask) continue;
+        const head = (type) => {
+          g(0, type);
+          g(8, item.layer);
+          if (item.dash) g(6, dashed);
+        };
+        if (item.t === 'line') {
+          head('LINE');
+          g(10, num(X(item.x1))); g(20, num(Y(item.y1))); g(30, '0.0');
+          g(11, num(X(item.x2))); g(21, num(Y(item.y2))); g(31, '0.0');
+        } else if (item.t === 'poly') {
+          // A filled shape of three or four corners is a SOLID, whose corners
+          // go first, second, fourth, third: it is drawn as two triangles.
+          if (item.fill === 'black' && item.pts.length <= 4) {
+            const [a, b, c, d = c] = item.pts;
+            head('SOLID');
+            [a, b, d, c].forEach(([x, y], k) => { g(10 + k, num(X(x))); g(20 + k, num(Y(y))); g(30 + k, '0.0'); });
+          }
+          head('POLYLINE');
+          g(66, 1); g(10, '0.0'); g(20, '0.0'); g(30, '0.0'); g(70, item.closed ? 1 : 0);
+          for (const [x, y] of item.pts) {
+            g(0, 'VERTEX'); g(8, item.layer); g(10, num(X(x))); g(20, num(Y(y))); g(30, '0.0');
+          }
+          g(0, 'SEQEND'); g(8, item.layer);
+        } else if (item.t === 'text') {
+          const { h, wf } = dxfTextSize(item);
+          head('TEXT');
+          g(10, num(X(item.x))); g(20, num(Y(item.y))); g(30, '0.0');
+          g(40, num(h)); g(1, dxfText(item.s));
+          if (item.rot) g(50, num(item.rot));
+          if (wf < 1) g(41, num(wf));
+          const hj = { left: 0, center: 1, right: 2 }[item.align] || 0;
+          const vj = { baseline: 0, bottom: 1, middle: 2, top: 3 }[item.valign] || 0;
+          if (hj) g(72, hj);
+          if (hj || vj) { g(11, num(X(item.x))); g(21, num(Y(item.y))); g(31, '0.0'); }
+          if (vj) g(73, vj);
+        } else if (item.t === 'arc') {
+          // Turned over, as y is: the angles run the other way.
+          head('ARC');
+          g(10, num(X(item.cx))); g(20, num(Y(item.cy))); g(30, '0.0'); g(40, num(item.r));
+          g(50, num(((-item.a1 % 360) + 360) % 360)); g(51, num(((-item.a0 % 360) + 360) % 360));
+        } else if (item.t === 'circle') {
+          head('CIRCLE');
+          g(10, num(X(item.cx))); g(20, num(Y(item.cy))); g(30, '0.0'); g(40, num(item.r));
         }
-        head('POLYLINE');
-        g(66, 1); g(10, '0.0'); g(20, '0.0'); g(30, '0.0'); g(70, item.closed ? 1 : 0);
-        for (const [x, y] of item.pts) {
-          g(0, 'VERTEX'); g(8, item.layer); g(10, num(x)); g(20, num(Y(y))); g(30, '0.0');
-        }
-        g(0, 'SEQEND'); g(8, item.layer);
-      } else if (item.t === 'text') {
-        head('TEXT');
-        g(10, num(item.x)); g(20, num(Y(item.y))); g(30, '0.0');
-        g(40, num(item.h)); g(1, dxfText(item.s));
-        if (item.rot) g(50, num(item.rot));
-        const hj = { left: 0, center: 1, right: 2 }[item.align] || 0;
-        const vj = { baseline: 0, bottom: 1, middle: 2, top: 3 }[item.valign] || 0;
-        if (hj) g(72, hj);
-        if (hj || vj) { g(11, num(item.x)); g(21, num(Y(item.y))); g(31, '0.0'); }
-        if (vj) g(73, vj);
-      } else if (item.t === 'arc') {
-        // Turned over, as y is: the angles run the other way.
-        head('ARC');
-        g(10, num(item.cx)); g(20, num(Y(item.cy))); g(30, '0.0'); g(40, num(item.r));
-        g(50, num(((-item.a1 % 360) + 360) % 360)); g(51, num(((-item.a0 % 360) + 360) % 360));
-      } else if (item.t === 'circle') {
-        head('CIRCLE');
-        g(10, num(item.cx)); g(20, num(Y(item.cy))); g(30, '0.0'); g(40, num(item.r));
       }
     }
   }
@@ -954,25 +1113,32 @@ const mm = (v) => {
 const FILLS = { white: '#fff', black: '#000', grey: '#d4d4d4' };
 
 /**
- * The drawing as an SVG drawing sheet, sized in millimetres for its paper:
- * printed at 100% (or to PDF) it is at the scale its title block states.
- * Each layer is a group, which Inkscape shows as a layer.
+ * One sheet of the drawing as an SVG drawing sheet, sized in millimetres for
+ * its paper: printed at 100% (or to PDF) it is at the scale its title block
+ * states. Each layer is a group, which Inkscape shows as a layer. An SVG
+ * holds one page, so a drawing of several sheets is several files.
+ *
+ * @param plan  what floorPlan drew
+ * @param k     which sheet, from 0 (the first, which is all there is of most drawings)
  */
-export function toSVG(plan) {
-  const n = plan.scale;
-  const { pw, ph } = plan.sheet;
+export function toSVG(plan, k = 0) {
+  const sheet = plan.sheets[k];
+  if (!sheet) throw new Error(`there is no sheet ${k + 1}: the drawing is ${plan.sheets.length} ${plan.sheets.length === 1 ? 'sheet' : 'sheets'}`);
+  const n = sheet.scale;
+  const { pw, ph } = sheet;
   const P = (v) => mm(v / n);
-  const title = `Floor plan: ${plan.rooms.map(called).join(', ')}`;
+  const of = plan.sheets.length > 1 ? `, sheet ${sheet.number} of ${sheet.of}` : '';
+  const title = `Floor plan: ${sheet.rooms.map(called).join(', ')}${of}`;
   const out = [
     '<?xml version="1.0" encoding="UTF-8"?>',
-    `<!-- ${xmlText(`Floor plan, 1:${n} on ${plan.paper}, written by datacenter_visualization ${plan.version}`).replace(/--/g, '- -')} -->`,
+    `<!-- ${xmlText(`Floor plan, 1:${n} on ${plan.paper}${of}, written by datacenter_visualization ${plan.version}`).replace(/--/g, '- -')} -->`,
     `<svg xmlns="http://www.w3.org/2000/svg" xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape" `
       + `width="${pw}mm" height="${ph}mm" viewBox="0 0 ${pw} ${ph}" font-family="Helvetica, Arial, sans-serif">`,
     `<title>${xmlText(title)}</title>`,
     `<rect width="${pw}" height="${ph}" fill="#fff"/>`,
   ];
   for (const layer of LAYERS) {
-    const items = plan.items.filter((it) => it.layer === layer.name);
+    const items = sheet.items.filter((it) => it.layer === layer.name);
     if (!items.length) continue;
     out.push(`<g id="${layer.name.toLowerCase()}" inkscape:groupmode="layer" inkscape:label="${layer.name}" `
       + `stroke="${layer.stroke}" fill="none" stroke-linecap="square">`);
@@ -1026,10 +1192,15 @@ export function toSVG(plan) {
 
 // --------------------------------------------------------------- file names
 
-/** The name to save a drawing under: its room's id, or the layout's title for several. */
-export function planFileName(plan, model, ext) {
+/**
+ * The name to save a drawing under: its room's id, or the layout's title for
+ * several rooms; and for one sheet of several (an SVG holds one), the
+ * sheet's number after it: hall-floor-plan-2.svg.
+ */
+export function planFileName(plan, model, ext, k = null) {
   const base = plan.rooms.length === 1 ? plan.rooms[0].id : (model.title || 'layout');
-  return `${String(base).replace(/[^\w.-]+/g, '_')}-floor-plan.${ext}`;
+  const sheet = k !== null && plan.sheets.length > 1 ? `-${k + 1}` : '';
+  return `${String(base).replace(/[^\w.-]+/g, '_')}-floor-plan${sheet}.${ext}`;
 }
 
 /** Today's date as the title block writes it: YYYY-MM-DD, local time. */

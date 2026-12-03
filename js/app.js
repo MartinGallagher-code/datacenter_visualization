@@ -3638,10 +3638,13 @@ $('editor-download').addEventListener('click', () => {
   saveText(`${(state.model.title || 'layout').replace(/[^\w.-]+/g, '_')}.dc`, text);
 });
 
-// Export plan (DV-025): the tile rooms as a drawing, DXF or an SVG sheet,
+// Export plan (DV-025): the tile rooms as a drawing, DXF or SVG sheets,
 // made by floorplan.js from the layout alone -- what is loaded on top of it,
 // filtered, closed or picked changes nothing -- exactly as tools/dcplan
-// makes it. The menu goes back to its title once the file is handed over.
+// makes it. The menu goes back to its title once the files are handed over.
+// A drawing of several sheets is one DXF, and one SVG a sheet (an SVG holds
+// one page), handed over a moment apart, as a browser takes several
+// downloads; the report says how many there are.
 $('btn-export').addEventListener('change', (e) => {
   const menu = e.target;
   const format = menu.value;
@@ -3649,8 +3652,19 @@ $('btn-export').addEventListener('change', (e) => {
   if (format !== 'dxf' && format !== 'svg') return;
   try {
     const plan = floorPlan(state.model, { date: today(), file: state.layoutName || '' });
-    const text = format === 'dxf' ? toDXF(plan) : toSVG(plan);
-    saveText(planFileName(plan, state.model, format), text, format === 'dxf' ? 'application/dxf' : 'image/svg+xml');
+    const files = format === 'dxf'
+      ? [[planFileName(plan, state.model, 'dxf'), toDXF(plan), 'application/dxf']]
+      : plan.sheets.map((_, k) => [planFileName(plan, state.model, 'svg', k), toSVG(plan, k), 'image/svg+xml']);
+    files.forEach(([name, text, type], k) => {
+      if (k) setTimeout(() => saveText(name, text, type), k * 400);
+      else saveText(name, text, type);
+    });
+    if (plan.sheets.length > 1) {
+      note('note', `Export plan: ${plan.sheets.length} sheets of ${plan.paper}, `
+        + (format === 'dxf' ? 'side by side in one DXF' : `one SVG each: ${files.map(([name]) => name).join(', ')}`),
+      plan.sheets.map((s) => `sheet ${s.number}: ${s.rooms.map((r) => r.id).join(', ')} at 1:${s.scale}`));
+      showWarnings({ open: false });
+    }
   } catch (err) {
     note('warn', `Export plan: ${err.message}`);
     showWarnings();

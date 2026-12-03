@@ -67,7 +67,10 @@ import {
   AREA_PORT_STEP, bindProblem, buildIperf, buildMx, buildNetmesh, hostConnections, hostToken, mergeAreas, mxSizes, mxWorkers, rateGroups, runPairs, runProblem, runScript, runTar, runWhy, scriptName, tagged, tarball, tarName, tcpPayloadShare,
 } from '../js/runfiles.js';
 import { asFile, layoutSha, modelBlock, readStamp, runStamp, sha256 } from '../js/stamp.js';
-import { dxfText, floorPlan, LAYERS, lengthText, planFileName, splitName, toDXF, toSVG, xmlText } from '../js/floorplan.js';
+import {
+  CAD_CHAR_W, dxfText, dxfTextSize, floorPlan, LAYERS, lengthText, planFileName, shelve, splitName, TITLE_FIELDS, toDXF, toSVG, xmlText,
+} from '../js/floorplan.js';
+import { sheetFile } from '../js/dcplan.mjs';
 import { PROBE_SCRIPT, PROBE_TAR, probeFiles, probeSummary, TOOL_PORTS } from '../js/probe.js';
 import {
   AGENT_PEGGED, PROBE_BYTES, agentCeiling, areaTags, areaTarget, compareNow, compareSummary, filePairs, isRoundTrip, livePairs, loadOf, mergeRuns,
@@ -3018,7 +3021,7 @@ const segsOf = (cache, net) => {
   const D = dxfRead(dxf);
 
   // The example hall, at 1:50 on A3: every rack its footprint in mm, touching its neighbours.
-  eq([plan.paper, plan.scale, plan.sheet.w, plan.sheet.h], ['A3', 50, 420 * 50, 297 * 50], 'tiles.dc: A3, at 1:50, the largest scale it fits');
+  eq([plan.paper, plan.sheets.length, plan.sheets[0].scale, plan.sheets[0].w, plan.sheets[0].h], ['A3', 1, 50, 420 * 50, 297 * 50], 'tiles.dc: one A3 sheet, at 1:50, the largest scale it fits');
   const racks = new Map(D.entities.filter((e) => e.type === 'POLYLINE' && e.codes['8'] === 'RACKS').map((e, k) => [hall.byKey.get('B42/HC42').tiles.racks[k].id, boxOf(e)]));
   eq(racks.size, hall.byKey.get('B42/HC42').tiles.racks.length, 'one outline for every rack on a tile');
   const p150 = racks.get('AI_HC_42_P150_56');
@@ -3028,8 +3031,8 @@ const segsOf = (cache, net) => {
      'a rack is a 600 mm tile, and racks on neighbouring tiles touch, along a row and across one (DXF y runs up)');
   eq(['AI_HC_42_Q157_68', 'AI_HC_42_Q158_69'].map((id) => [racks.get(id).w, racks.get(id).h]), [[600, 1200], [600, 1200]],
      'footprint=1x2 and footprint=600x1200mm are both 600 x 1200');
-  const grid = plan.grids[0];
-  const top = plan.sheet.h;
+  const grid = plan.sheets[0].grids[0];
+  const top = plan.model.h;
   eq([p150.x - grid.x, top - (p150.y + p150.h) - grid.y], [600, 600], 'P150 is one tile in from the grid\'s corner at O149, both ways');
   eq([grid.w, grid.h, grid.tile], [11 * 600, 7 * 600, 600], 'the grid: tiles 149 to 159 across, rows O to U down');
   ok(D.entities.some((e) => e.type === 'TEXT' && e.codes['8'] === 'DIMENSIONS' && e.codes['1'] === '6600')
@@ -3084,15 +3087,15 @@ const segsOf = (cache, net) => {
   const cornerOf = (start) => {
     const m = parseLayout(['dc D', `  room H layout=tiles tile_start=${start}`, '    rack a grid=A1 footprint=2x1 facing=north', '    rack c grid=C4'].join('\n'));
     const p = floorPlan(m, { date: DATE });
-    const g = p.grids[0];
-    const [a] = p.items.filter((it) => it.key === 'D/H/a').map((it) => ({ x: it.pts[0][0] - g.x, y: it.pts[0][1] - g.y, w: it.pts[1][0] - it.pts[0][0], h: it.pts[2][1] - it.pts[1][1] }));
+    const g = p.sheets[0].grids[0];
+    const [a] = p.sheets[0].items.filter((it) => it.key === 'D/H/a').map((it) => ({ x: it.pts[0][0] - g.x, y: it.pts[0][1] - g.y, w: it.pts[1][0] - it.pts[0][0], h: it.pts[2][1] - it.pts[1][1] }));
     return [a.x, a.y, a.w, a.h, g.w, g.h];
   };
   eq(TILE_STARTS.map(cornerOf), [
     [0, 0, 1200, 600, 2400, 1800], [1200, 0, 1200, 600, 2400, 1800], [0, 1200, 1200, 600, 2400, 1800], [1200, 1200, 1200, 600, 2400, 1800],
   ], 'A1 at each corner tile_start= names, its footprint running from it along the numbers (y down the sheet here)');
   const front = (start) => floorPlan(parseLayout(['dc D', `  room H layout=tiles tile_start=${start}`, '    rack a grid=A1 facing=north', '    rack c grid=B2'].join('\n')), { date: DATE })
-    .items.filter((it) => it.layer === 'RACK-FRONTS').map((it) => [it.y1 === it.y2, it.y1 < it.y2 + 1]);
+    .sheets[0].items.filter((it) => it.layer === 'RACK-FRONTS').map((it) => [it.y1 === it.y2, it.y1 < it.y2 + 1]);
   eq(TILE_STARTS.map(front), Array(4).fill([[true, true]]), 'facing=north is a line along the top edge, whichever corner A1 is in');
 
   // Real sizes, and a room without tile=.
@@ -3101,21 +3104,21 @@ const segsOf = (cache, net) => {
     const p = floorPlan(m, { date: DATE });
     const box = boxOf(dxfRead(toDXF(p)).entities.find((e) => e.type === 'POLYLINE' && e.codes['8'] === 'RACKS'));
     const r = (v) => Math.round(v * 1000) / 1000;
-    return [r(box.w), r(box.h), r(p.grids[0].tile), p.notes[1]];
+    return [r(box.w), r(box.h), r(p.sheets[0].grids[0].tile), p.notes[1]];
   };
   eq(sized('tile=600mm', 'footprint=800x1200mm'), [800, 1200, 600, 'H: tiles 600 mm square.'], 'footprint=800x1200mm measures 800 x 1200');
   eq(sized('', 'footprint=800x1200mm'), [800, 1200, 600, 'H gives no tile=, so its tiles are drawn 600 mm square, the standard raised-floor tile.'],
      'a room with no tile= is drawn on 600 mm tiles, and the sheet says so');
   eq(sized('tile=24in', ''), [609.6, 609.6, 609.6, 'H: tiles 24 in square.'], 'a 24 in tile is 609.6 mm');
   const feet = floorPlan(parseLayout(['dc D', '  room H layout=tiles tile=2ft', '    rack a grid=A1', '    rack b grid=A10'].join('\n')), { date: DATE });
-  ok(feet.items.some((it) => it.layer === 'DIMENSIONS' && it.s === '20\'-0"') && feet.items.some((it) => it.layer === 'SCALE' && / ft$/.test(it.s || '')),
+  ok(feet.sheets[0].items.some((it) => it.layer === 'DIMENSIONS' && it.s === '20\'-0"') && feet.sheets[0].items.some((it) => it.layer === 'SCALE' && / ft$/.test(it.s || '')),
      'a room whose tile is in feet is dimensioned in feet and inches, with a scale bar in feet');
   eq([lengthText(6600, false), lengthText(609.6, false), lengthText(6096, true), lengthText(7366, true)], ['6600', '609.6', '20\'-0"', '24\'-2"'], 'lengths as the drawing writes them');
 
   // What has no tile is never drawn at a false place: the notes name it.
   const loose = parseLayout(['dc D', '  room H layout=tiles', '    rack a grid=A1', '    rack b grid=A1', '    rack c', '    node d', '    row R', '      rack e'].join('\n'));
   const lp = floorPlan(loose, { date: DATE });
-  eq(lp.items.filter((it) => it.layer === 'RACKS').map((it) => it.key), ['D/H/a'], 'only the rack on a tile is drawn');
+  eq(lp.sheets[0].items.filter((it) => it.layer === 'RACKS').map((it) => it.key), ['D/H/a'], 'only the rack on a tile is drawn');
   eq(lp.notes[2], 'Not drawn in H, having no tile: b, c, d, e.', 'the rest are named in the notes');
   ok(toSVG(lp).includes('Not drawn in H, having no tile: b, c, d, e.'), 'on the sheet');
 
@@ -3174,7 +3177,8 @@ const segsOf = (cache, net) => {
   // Several rooms on one sheet, one of them chosen, and the errors.
   const two = parseLayout(['dc D', '  room H1 layout=tiles', '    rack a grid=A1', '  room H2 layout=tiles name="Hall 2"', '    rack b grid=B2', '  room H3 layout=tiles', '  room F', '    rack f'].join('\n'));
   const tp = floorPlan(two, { date: DATE });
-  eq([tp.rooms.map((r) => r.id), tp.grids.length, tp.notes.at(-1)], [['H1', 'H2'], 2, 'H3 is not drawn: nothing stands on a tile in it.'], 'every tile room with something on its floor, on one sheet');
+  eq([tp.rooms.map((r) => r.id), tp.sheets.length, tp.sheets[0].grids.length, tp.notes.at(-1)], [['H1', 'H2'], 1, 2, 'H3 is not drawn: nothing stands on a tile in it.'],
+     'every tile room with something on its floor, two small ones on one sheet');
   eq(floorPlan(two, { room: 'Hall 2' }).rooms.map((r) => r.id), ['H2'], 'or one, by name');
   eq(floorPlan(two, { room: 'd/h1' }).rooms.map((r) => r.id), ['H1'], 'or by path, in any case');
   const thrown = (fn) => { try { fn(); return null; } catch (err) { return err.message; } };
@@ -3183,8 +3187,8 @@ const segsOf = (cache, net) => {
   eq(thrown(() => floorPlan(two, { room: 'H3' })), 'nothing stands on a tile in room H3, and no extent= or outline= says how big the floor is -- there is nothing to draw', 'an empty one too');
   eq(thrown(() => floorPlan(two, { room: 'nope' })), 'no layout=tiles room is called "nope" -- the tile rooms are H1, H2, H3', 'and a room that is not there');
   eq(thrown(() => floorPlan(two, { paper: 'B5' })), 'no paper called B5 -- the sheet is A3, A2, A1, A0', 'and a paper there is none of');
-  eq([floorPlan(hall, { scale: 200 }).scale, floorPlan(hall, { paper: 'a1' }).paper], [200, 'A1'], 'a scale and a paper can be chosen');
-  ok(floorPlan(hall, { scale: 5 }).notes.at(-1) === 'At 1:5 the plan does not fit the A3 sheet.', 'and a scale too large for the sheet is noted');
+  eq(floorPlan(hall, { scale: 5 }).notes.at(-1), 'At 1:5 Hall HC (HC42) does not fit the A3 sheet.', 'and a scale too large for the sheet is noted');
+  eq([floorPlan(hall, { scale: 200 }).sheets[0].scale, floorPlan(hall, { paper: 'a1' }).paper], [200, 'A1'], 'a scale and a paper can be chosen');
   eq([planFileName(plan, hall, 'dxf'), planFileName(tp, two, 'svg')], ['HC42-floor-plan.dxf', 'D-floor-plan.svg'], 'a file named for its room, or for the layout');
 
   // Facing rows, an outline, a column and a CRAH: each on its own layer, in both formats.
@@ -3199,7 +3203,7 @@ const segsOf = (cache, net) => {
   ok(kd.entities.some((e) => e.type === 'TEXT' && e.codes['8'] === 'EQUIPMENT-NAMES' && e.codes['1'] === 'CRAH'), 'the CRAH named as one');
   ok(kd.entities.some((e) => e.type === 'TEXT' && e.codes['8'] === 'AISLES-COLD' && e.codes['1'] === 'COLD AISLE'), 'the rows facing each other make a cold aisle');
   const hot = floorPlan(parseLayout(['dc D', '  room H layout=tiles', '    row B facing=north', '      rack b1 grid=B2', '    row D facing=south', '      rack d1 grid=D2'].join('\n')), { date: DATE });
-  ok(hot.items.some((it) => it.layer === 'AISLES-HOT' && it.s === 'HOT AISLE'), 'and backs to each other a hot one');
+  ok(hot.sheets[0].items.some((it) => it.layer === 'AISLES-HOT' && it.s === 'HOT AISLE'), 'and backs to each other a hot one');
 
   // A 2,000-rack hall: drawn in well under a few seconds, at a scale that fits.
   const big = ['dc D', '  room H layout=tiles tile=600mm'];
@@ -3210,9 +3214,128 @@ const segsOf = (cache, net) => {
   const bigDxf = toDXF(bp);
   const bigSvg = toSVG(bp);
   const took = Date.now() - t0;
-  eq([bp.items.filter((it) => it.layer === 'RACKS').length, bp.scale], [2000, 200], 'a 2,000-rack hall: every rack, at 1:200');
+  eq([bp.sheets[0].items.filter((it) => it.layer === 'RACKS').length, bp.sheets[0].scale], [2000, 200], 'a 2,000-rack hall: every rack, at 1:200');
   ok(took < 3000, `in ${took} ms`);
   ok(dxfRead(bigDxf).entities.length > 4000 && wellFormed(bigSvg) === null, 'both files whole');
+
+  // ---- Round 2: the title block's fields from the .dc, and several sheets.
+
+  // The fields are attributes like any other: on the dc line for the site,
+  // above the room, or on its own line, the nearest one winning.
+  const titledText = ['dc S name="Site" company="Acme & Co" project="Fit-out <2027>" drawn_by="M. Gallagher" checked_by="J. Doe" approved_by="A. Lee"',
+    '  zone Z drawing_rev=A drawing_no=FP-000',
+    '    room H layout=tiles drawing_no=FP-042 drawing_title="HALL C, GROUND FLOOR" drawing_date=2026-11-30',
+    '      rack r1 grid=A1', '      rack r2 grid=A2'].join('\n');
+  const titledHall = parseLayout(titledText);
+  eq(titledHall.warnings, [], 'the title-block fields are attributes like any other: nothing to warn of');
+  const tdp = floorPlan(titledHall, { date: DATE, file: 'site.dc' });
+  const tbOf = (p) => dxfRead(toDXF(p)).entities.filter((e) => e.type === 'TEXT' && e.codes['8'] === 'TITLE').map((e) => e.codes['1']);
+  const tb = tbOf(tdp);
+  eq(['Acme & Co', 'Fit-out <2027>', 'HALL C, GROUND FLOOR', 'FP-042', 'A', 'M. Gallagher', 'J. Doe', 'A. Lee', '2026-11-30', '1 OF 1', '1:50', 'A3 landscape', 'site.dc', 'Site (S)', 'H']
+    .filter((v) => !tb.includes(v)), [], 'the title block: company, project, title, number, revision, drawn, checked, approved, date, sheet, scale, paper, file, site and room');
+  ok(!tb.includes('FP-000') && !tb.includes('FLOOR PLAN') && !tb.includes(DATE),
+     'the room line\'s drawing_no= over the zone\'s, drawing_title= over FLOOR PLAN, drawing_date= over today');
+  eq(['COMPANY', 'PROJECT', 'SITE', 'ROOM', 'DRAWING', 'DRAWING NO.', 'REV', 'SCALE', 'PAPER', 'SHEET', 'DRAWN', 'CHECKED', 'APPROVED', 'DATE', 'FROM', 'SOFTWARE']
+    .filter((l) => !tb.includes(l)), [], 'every field labelled');
+  eq(floorPlan(titledHall, { date: DATE, dateWins: true }).sheets[0].fields.date, DATE, 'dcplan --date wins over drawing_date=');
+  const tsv = toSVG(tdp);
+  ok(tsv.includes('>Acme &amp; Co</text>') && tsv.includes('>Fit-out &lt;2027&gt;</text>') && wellFormed(tsv) === null, 'the sheet holds them, escaped');
+  // A file that gives none: the labels, FLOOR PLAN, and no empty text.
+  ok(titled.includes('FLOOR PLAN') && titled.includes('COMPANY') && !titled.includes(''), 'a file with no fields: FLOOR PLAN, the labels, the empty boxes left empty');
+  ok(D.entities.every((e) => e.type !== 'TEXT' || /\S/.test(e.codes['1'])), 'and no TEXT with nothing in it');
+  // The editor offers them, and the Syntax panel shows each (the suite's
+  // check that it teaches every key offered covers them too).
+  {
+    const offer = (t) => (suggestionsFor(t, t.length) || { options: [] }).options.map((o) => o.text);
+    eq(TITLE_FIELDS.filter((k) => !offer('dc D ').includes(`${k}=`)), [], 'the editor offers the nine title-block fields on the dc line');
+    eq(TITLE_FIELDS.filter((k) => !offer('dc D\n  room H layout=tiles ').includes(`${k}=`)), [], 'and on a room line');
+    eq(TITLE_FIELDS.filter((k) => !referenceSnippets().some((s) => new RegExp(`\\b${k}=\\S`).test(s))), [], 'the Syntax panel shows each with a value');
+  }
+
+  // Text that has to fit -- a rack's name in its rack, a field in its box --
+  // fits in a CAD program's wider font too: narrower first, then smaller.
+  {
+    const fitted = plan.sheets[0].items.filter((it) => it.t === 'text' && it.fit);
+    const over = fitted.filter((it) => {
+      const { h, wf } = dxfTextSize(it);
+      return [...it.s].length * CAD_CHAR_W * h * wf > it.fit + 1e-6 || wf < 0.7 || h > it.h + 1e-9;
+    });
+    eq([fitted.length > 30, over.map((it) => it.s)], [true, []], 'every fitted name and field stays inside its space in the DXF');
+    const name = D.entities.find((e) => e.type === 'TEXT' && e.codes['1'] === 'AI_HC_42_P150_56');
+    const item = fitted.find((it) => it.s === 'AI_HC_42_P150_56');
+    eq([name.codes['41'], Number(name.codes['40']) < item.h], ['0.7', true], 'a long rack name: 0.7 wide, and smaller than on the sheet, which cuts it in two');
+    eq(dxfTextSize({ s: 'a', h: 100, fit: 500 }), { h: 100, wf: 1 }, 'a short one as it is');
+  }
+
+  // Several sheets: each room at the largest scale it fits; rooms share a
+  // sheet where they fit at the same scale and their title blocks agree,
+  // first fit in file order; otherwise a sheet each.
+  const sheetsText = ['dc D', '  room H1 layout=tiles', '    rack a grid=A1', '    rack b grid=B4', '  room H2 layout=tiles', '    rack c grid=C2',
+    '  room BIG layout=tiles extent=A1..Z60', '    rack z grid=Z60', '  room H3 layout=tiles', '    rack d grid=A1',
+    '  room H4 layout=tiles drawing_no=FP-2', '    rack e grid=A1', '  room H5 layout=tiles'].join('\n');
+  const sheetsModel = parseLayout(sheetsText);
+  const sp = floorPlan(sheetsModel, { date: DATE, file: 'sheets.dc' });
+  eq(sp.sheets.map((s) => [s.number, s.of, s.scale, s.rooms.map((r) => r.id)]), [[1, 3, 50, ['H1', 'H2', 'H3']], [2, 3, 100, ['BIG']], [3, 3, 50, ['H4']]],
+     'small rooms share a sheet at 1:50; the big one has one of its own at 1:100; one whose title block differs, its own');
+  eq([sp.sheets[0].notes.at(-1), sp.sheets[1].notes.some((n) => /H5/.test(n)), sp.notes.at(-1)],
+     ['H5 is not drawn: nothing stands on a tile in it.', false, 'H5 is not drawn: nothing stands on a tile in it.'], 'an empty room is noted on the first sheet');
+  const spd = dxfRead(toDXF(sp));
+  const frames = spd.entities.filter((e) => e.type === 'POLYLINE' && e.codes['8'] === 'SHEET').map(boxOf);
+  eq(frames.map((b) => [b.x, b.y, b.w, b.h]), [[500, 500, 400 * 50, 277 * 50], [21000 + 1000, 1000, 400 * 100, 277 * 100], [21000 + 42000 + 500, 500, 400 * 50, 277 * 50]],
+     'the DXF: every sheet in model space, side by side, edge to edge, bottoms level, each its own frame at its scale');
+  eq(['1 OF 3', '2 OF 3', '3 OF 3'].map((s) => spd.entities.filter((e) => e.type === 'TEXT' && e.codes['1'] === s).length), [1, 1, 1], 'SHEET 1 OF 3, 2 OF 3 and 3 OF 3');
+  const spText = toDXF(sp);
+  ok(spText.startsWith('999\nFloor plan, 3 sheets of A3 (1:50, 1:100, 1:50), side by side,') && spText.includes('\n$EXTMAX\n10\n84000.0\n20\n29700.0\n'),
+     'it says so at the top, and its extent is all three');
+  ok(spText.includes('\n$PLIMMAX\n10\n420.0\n20\n297.0\n') && spText.includes('\n$PSVPSCALE\n40\n0.02\n'), 'the paper and the print scale: the first sheet\'s');
+  eq(spd.layers.length, LAYERS.length + 1, 'the same layers');
+  ok(/\nLTYPE\n2\nDASHED-100\n70\n0\n3\nDashed __ __ __\n72\n65\n73\n2\n40\n3\.0\n49\n2\.0\n49\n-1\.0\n/.test(spText), 'a sheet at 1:100 dashes with a DASHED of its own, twice as long');
+  const svgs = sp.sheets.map((_, k) => toSVG(sp, k));
+  ok(svgs.every((x) => wellFormed(x) === null) && /SCALE 1:100 AT A3/.test(svgs[1]) && svgs[1].includes('>2 OF 3</text>') && svgs[1].includes('<title>Floor plan: BIG, sheet 2 of 3</title>'),
+     'the SVG: a sheet a file, each at its own scale');
+  eq((() => { try { toSVG(sp, 3); return null; } catch (err) { return err.message; } })(), 'there is no sheet 4: the drawing is 3 sheets', 'and a sheet there is none of says so');
+  eq([planFileName(sp, sheetsModel, 'dxf'), planFileName(sp, sheetsModel, 'svg', 1), planFileName(plan, hall, 'svg', 0)],
+     ['D-floor-plan.dxf', 'D-floor-plan-2.svg', 'HC42-floor-plan.svg'], 'file names: one DXF; an SVG a sheet, numbered where there are several');
+  ok(floorPlan(sheetsModel, { scale: 100 }).sheets.every((s) => s.scale === 100), 'a scale asked for is every room\'s');
+  const offSheet = floorPlan(sheetsModel, { scale: 20 });
+  eq([offSheet.sheets.find((s) => s.rooms[0].id === 'BIG').rooms.length, offSheet.notes.at(-1)], [1, 'At 1:20 BIG does not fit the A3 sheet.'], 'a room too big for it at that scale has its sheet to itself, and the notes say so');
+
+  // Shelves: eight rooms of 6 x 1.8 m fill two shelves of two on an A3 at 1:50, and then a second sheet.
+  const eight = parseLayout(['dc D', ...Array.from({ length: 8 }, (_, k) => [`  room R${k + 1} layout=tiles`, `    rack a${k + 1} grid=A1`, `    rack b${k + 1} grid=C10`]).flat()].join('\n'));
+  const ep = floorPlan(eight, { date: DATE });
+  eq(ep.sheets.map((s) => s.rooms.length), [4, 4], 'eight rooms: four to a sheet');
+  const g4 = ep.sheets[0].grids;
+  eq([new Set(g4.map((g) => g.x)).size, new Set(g4.map((g) => g.y)).size, g4[0].y === g4[1].y, g4[0].x === g4[2].x], [2, 2, true, true], 'two on a shelf, two shelves');
+  ok(g4.every((a, i) => g4.every((b, j) => i === j || a.x + a.w <= b.x || b.x + b.w <= a.x || a.y + a.h <= b.y || b.y + b.h <= a.y)), 'and none over another');
+  eq(shelve([{ w: 100, h: 10 }, { w: 100, h: 30 }, { w: 100, h: 10 }], 230), { at: [{ x: 0, y: 0 }, { x: 120, y: 0 }, { x: 0, y: 50 }], w: 220, h: 60 }, 'shelve: along, then down');
+
+  // dcplan: one run draws every sheet; SVG sheets are numbered files; its date wins.
+  {
+    const tool = (args, input) => spawnSync(process.execPath, [join(root, 'tools', 'dcplan'), ...args], { encoding: 'utf8', input });
+    const dir = mkdtempSync(join(tmpdir(), 'dcplan-'));
+    try {
+      writeFileSync(join(dir, 'sheets.dc'), sheetsText);
+      writeFileSync(join(dir, 'site.dc'), titledText);
+      const run = tool([join(dir, 'sheets.dc'), '-o', join(dir, 'out.svg'), '--date', DATE]);
+      eq([run.status, run.stderr.split('\n').slice(0, 4)], [0, [
+        `dcplan: ${join(dir, 'sheets.dc')}: rooms H1, H2, BIG, H3, H4 on 3 sheets of A3, SVG written to ${[1, 2, 3].map((k) => join(dir, `out-${k}.svg`)).join(', ')}`,
+        '  sheet 1: H1, H2, H3 at 1:50', '  sheet 2: BIG at 1:100', '  sheet 3: H4 at 1:50']], 'dcplan -o out.svg: out-1.svg, out-2.svg and out-3.svg, and which rooms are on each');
+      const want = floorPlan(sheetsModel, { date: DATE, dateWins: true, file: 'sheets.dc' });
+      eq([1, 2, 3].map((k) => readFileSync(join(dir, `out-${k}.svg`), 'utf8') === toSVG(want, k - 1)), [true, true, true], 'each the module\'s sheet');
+      const one = tool([join(dir, 'sheets.dc'), '-o', join(dir, 'out.dxf'), '--date', DATE, '-q']);
+      ok(one.status === 0 && readFileSync(join(dir, 'out.dxf'), 'utf8') === toDXF(want), 'and -o out.dxf one DXF with every sheet');
+      const piped = tool(['-f', 'svg', join(dir, 'sheets.dc')]);
+      ok(piped.status === 2 && piped.stdout === '' && piped.stderr.includes('draws on 3 sheets, and an SVG holds one: give -o FILE.svg'), 'SVG sheets to standard output: exit 2, asking for -o');
+      ok(tool(['-f', 'svg', '-q', '--room', 'BIG', join(dir, 'sheets.dc')]).status === 0, 'one room to standard output is one sheet, and fine');
+      const dated = tool(['-f', 'dxf', '-q', join(dir, 'site.dc')]);
+      const redated = tool(['-f', 'dxf', '-q', '--date', DATE, join(dir, 'site.dc')]);
+      ok(dated.stdout.includes('\n2026-11-30\n') && !redated.stdout.includes('\n2026-11-30\n') && redated.stdout.includes(`\n${DATE}\n`),
+         'the file\'s drawing_date=, unless --date gives another');
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+    eq([sheetFile('hall.svg', 2), sheetFile('a.b/hall.v2.svg', 1), sheetFile('a.b/hall', 3)], ['hall-2.svg', 'a.b/hall.v2-1.svg', 'a.b/hall-3'], 'the sheets\' file names');
+  }
 }
 
 // ------------------------------------------------------- named cells (DV-017)
