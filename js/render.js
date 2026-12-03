@@ -10,7 +10,7 @@
 // by the topology version so cable geometry is only recomputed when the shape
 // of the view actually changes.
 
-import { labelOf, padOf, RACK_W } from './layout.js';
+import { labelOf, padOf, PLAN_PITCH, RACK_W } from './layout.js';
 import { tileRowLetters } from './parse.js';
 import { colorFor, contrastInk, ramp } from './palette.js';
 import { formatValue, isStandardized, overlayValue, zRangeOf, zScore } from './results.js';
@@ -49,6 +49,16 @@ const THEMES = {
     coldInk: '#79c0ff',
     hotFill: 'rgba(255,123,114,0.17)',
     hotInk: '#ffa198',
+    // The floor itself (DV-024): its walls, the building's columns, its
+    // doors, and the tiles kept clear.
+    wall: 'rgba(230,237,243,0.62)',
+    column: '#6e7681',
+    columnLine: 'rgba(13,17,23,0.55)',
+    doorFill: 'rgba(63,185,80,0.16)',
+    door: '#3fb950',
+    nogoFill: 'rgba(255,166,87,0.07)',
+    nogoLine: 'rgba(255,166,87,0.38)',
+    nogoInk: '#ffa657',
   },
   light: {
     bg: '#f6f8fa',
@@ -75,6 +85,14 @@ const THEMES = {
     coldInk: '#0550ae',
     hotFill: 'rgba(207,34,46,0.12)',
     hotInk: '#a40e26',
+    wall: 'rgba(31,35,40,0.62)',
+    column: '#8c959f',
+    columnLine: 'rgba(246,248,250,0.7)',
+    doorFill: 'rgba(26,127,55,0.12)',
+    door: '#1a7f37',
+    nogoFill: 'rgba(188,76,0,0.06)',
+    nogoLine: 'rgba(188,76,0,0.36)',
+    nogoInk: '#953800',
   },
 };
 const THEME = { ...THEMES.dark };
@@ -422,8 +440,9 @@ export class Renderer {
    * first, so no rack is ever painted over.
    */
   drawTiles(room, tiles) {
-    if (tiles.grid.plan) this.drawTileFloor(room, tiles.grid);
+    if (tiles.grid.plan) this.drawTileFloor(room, tiles.grid, tiles.floor ? tiles.floor.shape : null);
     for (const aisle of tiles.aisles || []) if (aisle.kind) this.drawAisle(room, aisle);
+    if (tiles.floor) this.drawFloorMarks(room, tiles.floor);
     this.drawTileAxes(room, tiles);
     if (tiles.scale) this.drawScaleBar(room, tiles.scale);
     for (const level of tiles.levels) this.drawElement(level, true);
@@ -521,11 +540,121 @@ export class Renderer {
   }
 
   /**
-   * The floor of a tile room seen from above: an outline for each tile in
-   * view, so an empty tile reads as floor and the racks as standing on it.
-   * Only once a tile is big enough on screen to be worth a line.
+   * What a tile room's line says is on its floor, seen from above (DV-024):
+   * the tiles kept clear, hatched; its doors, tinted, each with its opening
+   * in the wall; the building's columns, solid; and the walls round its
+   * outline (or its extent), over all of them but the openings. Racks and
+   * devices are drawn over the lot.
    */
-  drawTileFloor(room, grid) {
+  drawFloorMarks(room, floor) {
+    const scale = this.camera.scale;
+    const ctx = this.ctx;
+    const font = (px) => `${px / scale}px ui-sans-serif, system-ui, -apple-system, Segoe UI, sans-serif`;
+    const at = (b) => ({ x: room.box.x + b.x, y: room.box.y + b.y, w: b.w, h: b.h });
+    // A word in the middle of a box, once there is room to read it.
+    const name = (text, b, ink) => {
+      const px = Math.min(TEXT_MAX, Math.min(b.h * scale * 0.4, 13));
+      if (px < 7) return;
+      ctx.font = font(px);
+      const fitted = this.fitText(text, b.w * 0.9);
+      if (!fitted) return;
+      ctx.fillStyle = ink;
+      ctx.textAlign = 'center';
+      ctx.fillText(fitted, b.x + b.w / 2, b.y + b.h / 2);
+    };
+    for (const area of floor.nogo) {
+      const b = at(area);
+      if (!this.intersects(b)) continue;
+      ctx.fillStyle = THEME.nogoFill;
+      ctx.fillRect(b.x, b.y, b.w, b.h);
+      // Hatched at 45 degrees, every quarter of a tile, inside the area: only
+      // the part in view, and only while the lines stand apart on screen.
+      const step = PLAN_PITCH / 4;
+      if (step * scale >= 3) {
+        const v = this.view;
+        const x0 = Math.max(b.x, v.x0);
+        const y0 = Math.max(b.y, v.y0);
+        const x1 = Math.min(b.x + b.w, v.x1);
+        const y1 = Math.min(b.y + b.h, v.y1);
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(b.x, b.y, b.w, b.h);
+        ctx.clip();
+        ctx.beginPath();
+        // Each line is where x + y is the same; these are the ones that cross the part in view.
+        const from = Math.max(1, Math.ceil((x0 + y0 - b.x - b.y) / step));
+        for (let k = from, d = k * step; d < x1 + y1 - b.x - b.y; d = ++k * step) {
+          ctx.moveTo(b.x + d, b.y);
+          ctx.lineTo(b.x + d - b.h, b.y + b.h);
+        }
+        ctx.strokeStyle = THEME.nogoLine;
+        ctx.lineWidth = 1 / scale;
+        ctx.stroke();
+        ctx.restore();
+      }
+      ctx.strokeStyle = THEME.nogoLine;
+      ctx.lineWidth = 1 / scale;
+      ctx.strokeRect(b.x, b.y, b.w, b.h);
+      name('no-go', b, THEME.nogoInk);
+    }
+    for (const door of floor.doors) {
+      const b = at(door.box);
+      if (!this.intersects(b)) continue;
+      ctx.fillStyle = THEME.doorFill;
+      ctx.fillRect(b.x, b.y, b.w, b.h);
+      name('door', b, THEME.door);
+    }
+    // A column solid, with a cross through it, as a plan draws one: it reads
+    // as the building, never as a rack without a name.
+    for (const area of floor.columns) {
+      const b = at(area);
+      if (!this.intersects(b)) continue;
+      ctx.fillStyle = THEME.column;
+      ctx.fillRect(b.x, b.y, b.w, b.h);
+      if (b.w * scale < 6 || b.h * scale < 6) continue;
+      ctx.beginPath();
+      ctx.moveTo(b.x, b.y);
+      ctx.lineTo(b.x + b.w, b.y + b.h);
+      ctx.moveTo(b.x + b.w, b.y);
+      ctx.lineTo(b.x, b.y + b.h);
+      ctx.strokeStyle = THEME.columnLine;
+      ctx.lineWidth = 1.5 / scale;
+      ctx.stroke();
+    }
+    // The walls: at least a pixel and a half on screen, and as thick as the
+    // gap between two tiles once that is more.
+    const thick = Math.max(1.5 / scale, (PLAN_PITCH - RACK_W) * 1.25);
+    const line = (w) => {
+      ctx.moveTo(room.box.x + w.x0, room.box.y + w.y0);
+      ctx.lineTo(room.box.x + w.x1, room.box.y + w.y1);
+    };
+    if (floor.walls.length) {
+      ctx.beginPath();
+      for (const w of floor.walls) line(w);
+      ctx.strokeStyle = THEME.wall;
+      ctx.lineWidth = thick;
+      ctx.lineCap = 'square';
+      ctx.stroke();
+      ctx.lineCap = 'butt';
+    }
+    // Each door is an opening in its wall, in the door's own colour.
+    const openings = floor.doors.flatMap((d) => d.openings);
+    if (openings.length) {
+      ctx.beginPath();
+      for (const w of openings) line(w);
+      ctx.strokeStyle = THEME.door;
+      ctx.lineWidth = thick;
+      ctx.stroke();
+    }
+  }
+
+  /**
+   * The floor of a tile room seen from above: an outline for each tile in
+   * view, so an empty tile reads as floor and the racks as standing on it --
+   * only those inside its outline (or its extent) where its line gives one
+   * (DV-024). Only once a tile is big enough on screen to be worth a line.
+   */
+  drawTileFloor(room, grid, shape = null) {
     if (!grid.rows || !grid.cols || grid.colPitch * this.camera.scale < 6) return;
     const v = this.view;
     const gx = room.box.x + grid.x;
@@ -539,9 +668,21 @@ export class Renderer {
     if (c0 > c1 || r0 > r1) return;
     const ctx = this.ctx;
     const size = RACK_W;
+    const pieces = shape ? [...shape].sort((a, b) => a.j0 - b.j0) : null;
     ctx.beginPath();
     for (let r = r0; r <= r1; r++) {
-      for (let c = c0; c <= c1; c++) ctx.rect(gx + c * grid.colPitch, gy + r * grid.rowPitch, size, size);
+      if (!pieces) {
+        for (let c = c0; c <= c1; c++) ctx.rect(gx + c * grid.colPitch, gy + r * grid.rowPitch, size, size);
+        continue;
+      }
+      // Each tile of this line inside the floor once, however many of its
+      // rectangles cover it.
+      let from = c0;
+      for (const p of pieces) {
+        if (r < p.i0 || r > p.i1) continue;
+        for (let c = Math.max(from, p.j0); c <= Math.min(c1, p.j1); c++) ctx.rect(gx + c * grid.colPitch, gy + r * grid.rowPitch, size, size);
+        from = Math.max(from, p.j1 + 1);
+      }
     }
     ctx.strokeStyle = THEME.tileLine;
     ctx.lineWidth = 1 / this.camera.scale;

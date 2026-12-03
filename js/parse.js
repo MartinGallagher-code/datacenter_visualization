@@ -54,15 +54,16 @@ const DEFAULT_CAP = 2000000;
 // gbps= on an element is a switch's own forwarding capacity, so a rack's
 // would say nothing about its servers.
 // A rack's tile_row= and tile_col= are where that rack stands, its
-// footprint= how much floor it covers, and a room's layout=, tile_start= and
-// tile= how that room is drawn: none of them says anything about what is
-// inside. Nor does cell=, the cell an element takes in its parent's grid:
-// inherited, a room's cell=3 would put every row and rack in it at cell 3 of
-// their own grids.
+// footprint= how much floor it covers, and a room's layout=, tile_start=,
+// tile= and floor (extent=, outline=, columns=, doors=, nogo=) how that room
+// is drawn: none of them says anything about what is inside. Nor does cell=,
+// the cell an element takes in its parent's grid: inherited, a room's cell=3
+// would put every row and rack in it at cell 3 of their own grids.
 const NON_INHERITED = new Set([
   'id', 'name', 'at', 'u', 'w', 'cols', 'dir', 'gap', 'label', 'size', 'seq', 'align', 'cables', 'if', 'gbps', 'pps',
   'buffer', 'ports', 'breakout', 'latency', 'stream', 'cpugbps', 'rxcost', 'busy', 'cores', 'addr',
   'layout', 'tile_start', 'tile_row', 'tile_col', 'grid', 'cell', 'tile', 'footprint',
+  'extent', 'outline', 'columns', 'doors', 'nogo',
 ]);
 
 const DEFAULT_NET_COLORS = ['#4fa3ff', '#ff9f43', '#4dd4ac', '#c986ff', '#ff6b8b', '#f5d442'];
@@ -598,6 +599,184 @@ function checkFacing(attrs, what, model, line) {
   }
 }
 
+// The floor of a tile room itself (DV-024), on its line: how big it is --
+// extent=, one rectangle of tiles -- its shape where that is not a rectangle
+// -- outline=, the rectangles it is made of -- and what is on it that is not
+// a rack: the building's columns, its doors, and the tiles kept clear
+// (nogo=). Each takes tiles as grid= writes one, a range of them as its two
+// corners (A1..Z40, or A1:Z40), and several with commas between.
+export const FLOOR_KEYS = ['extent', 'outline', 'columns', 'doors', 'nogo'];
+// The three that mark tiles of the floor, and what a rack on one is told.
+const FLOOR_MARKS = { columns: 'where columns= puts a column', nogo: 'which nogo= keeps clear', doors: 'where doors= puts a door' };
+
+/** A tile as the floor's messages name it: C5. */
+const tileName = (row, col) => `${tileRowLetters(row)}${col}`;
+
+/**
+ * One tile -- C5 -- or a rectangle of them from one corner to the other --
+ * A1..Z40, or A1:Z40, either corner first -- as { r0, c0, r1, c1 }, the rows
+ * and tile numbers it runs between, lowest first. Returns 'range' for a tile
+ * outside those a room can have (more than ten letters, or a number outside
+ * 1..10000), or null for anything that is not one tile or two.
+ */
+export function readTileArea(raw) {
+  const parts = String(raw ?? '').split(/\.\.|:/);
+  if (parts.length > 2) return null;
+  const tiles = [];
+  for (const part of parts) {
+    const g = tileGrid(part);
+    if (!g) return null;
+    const row = tileRowNumber(g.row);
+    const col = tileColNumber(g.col);
+    if (row === null || col === null) return null;
+    if (row === 'range' || col === 'range') return 'range';
+    tiles.push({ row, col });
+  }
+  const [a, b = a] = tiles;
+  return { r0: Math.min(a.row, b.row), c0: Math.min(a.col, b.col), r1: Math.max(a.row, b.row), c1: Math.max(a.col, b.col) };
+}
+
+/** The part of two areas both cover, or null. */
+function areaOverlap(a, b) {
+  const r0 = Math.max(a.r0, b.r0);
+  const r1 = Math.min(a.r1, b.r1);
+  const c0 = Math.max(a.c0, b.c0);
+  const c1 = Math.min(a.c1, b.c1);
+  return r0 <= r1 && c0 <= c1 ? { r0, c0, r1, c1 } : null;
+}
+
+/** The first of some areas' tiles -- lowest row, then lowest number -- or null when there are none. */
+function firstTile(areas) {
+  let first = null;
+  for (const a of areas) if (a && (!first || a.r0 < first.row || (a.r0 === first.row && a.c0 < first.col))) first = { row: a.r0, col: a.c0 };
+  return first;
+}
+
+/**
+ * The first tile of `area` -- lowest row, then lowest number -- that none of
+ * `shape`'s areas covers, or null when they cover all of it. It cuts whole
+ * rectangles, never counts tiles, so a hall of a million tiles costs what one
+ * of four does.
+ */
+export function tileOutside(area, shape) {
+  let left = [area];
+  for (const s of shape) {
+    const next = [];
+    for (const a of left) {
+      const o = areaOverlap(a, s);
+      if (!o) {
+        next.push(a);
+        continue;
+      }
+      // What is left of it around the overlap: above, below, then either side.
+      if (a.r0 < o.r0) next.push({ r0: a.r0, c0: a.c0, r1: o.r0 - 1, c1: a.c1 });
+      if (o.r1 < a.r1) next.push({ r0: o.r1 + 1, c0: a.c0, r1: a.r1, c1: a.c1 });
+      if (a.c0 < o.c0) next.push({ r0: o.r0, c0: a.c0, r1: o.r1, c1: o.c0 - 1 });
+      if (o.c1 < a.c1) next.push({ r0: o.r0, c0: o.c1 + 1, r1: o.r1, c1: a.c1 });
+    }
+    left = next;
+    if (!left.length) return null;
+  }
+  return firstTile(left);
+}
+
+/**
+ * Reads what a layout=tiles room line says about its floor (DV-024), as
+ * { extent, outline, columns, doors, nogo, shape }: the extent one area or
+ * null, the rest lists of areas, each with the text it was written as, and
+ * shape the floor the room is -- its outline, or its extent, or null when it
+ * says neither. Null when the line says nothing about its floor, so a room
+ * that does not is laid out exactly as before. What cannot be read is
+ * reported and left out.
+ */
+function readFloor(attrs, what, model, line) {
+  if (!FLOOR_KEYS.some((key) => attrs[key] !== undefined)) return null;
+  const floor = { extent: null, outline: [], columns: [], doors: [], nogo: [], shape: null };
+  const how = 'write a tile as C5, or a range of tiles as its two corners, A1..Z40';
+  for (const key of FLOOR_KEYS) {
+    const raw = attrs[key];
+    if (raw === undefined) continue;
+    const items = String(raw).split(',').map((s) => s.trim()).filter(Boolean);
+    const ignored = key === 'extent' ? 'ignored, so the room is as big as what stands in it'
+      : key === 'outline' ? 'left out of the outline' : 'left out';
+    const tag = (item) => `floor\u0000${line}\u0000${key}\u0000${item}`;
+    if (!items.length) {
+      warnOnce(model, tag(''), `line ${line}: ${what}: ${key}= names no tile -- ${how}; ignored`);
+      continue;
+    }
+    if (key === 'extent' && items.length > 1) {
+      warnOnce(model, tag(raw), `line ${line}: ${what}: extent=${raw} is more than one rectangle of tiles -- write a floor `
+        + `that is not one rectangle as outline=, such as outline=A1..Z20,A21..M40; ${ignored}`);
+      continue;
+    }
+    const said = (item) => (items.length > 1 ? `${item} in ${key}=${raw}` : `${key}=${raw}`);
+    for (const item of items) {
+      const area = readTileArea(item);
+      if (area === null) {
+        warnOnce(model, tag(item), `line ${line}: ${what}: ${said(item)} is not a tile or a range of tiles -- ${how}; ${ignored}`);
+      } else if (area === 'range') {
+        warnOnce(model, tag(item), `line ${line}: ${what}: ${said(item)} is outside the tiles a room can have `
+          + `(A1 to ${tileName(TILE_ROW_LETTERS * 26, TILE_COL_MAX)}) -- ${ignored}`);
+      } else {
+        area.text = item;
+        area.said = said(item);
+        if (key === 'extent') floor.extent = area;
+        else floor[key].push(area);
+      }
+    }
+  }
+  floor.shape = floor.outline.length ? floor.outline : floor.extent ? [floor.extent] : null;
+  // An outline past the extent: the room is drawn as big as both, which is
+  // seldom what either meant.
+  if (floor.extent && floor.outline.length) {
+    for (const a of floor.outline) {
+      const t = tileOutside(a, [floor.extent]);
+      if (t) {
+        warnOnce(model, `floorx\u0000${line}\u0000${a.text}`, `line ${line}: ${what}: ${a.said} reaches past `
+          + `extent=${floor.extent.text}, to tile ${tileName(t.row, t.col)} -- the room is drawn as big as both`);
+      }
+    }
+  }
+  // A column, door or tile kept clear off the floor the room says it is.
+  if (floor.shape) {
+    const edge = floor.outline.length ? 'outline' : 'extent';
+    for (const key of Object.keys(FLOOR_MARKS)) {
+      for (const a of floor[key]) {
+        const t = tileOutside(a, floor.shape);
+        if (!t) continue;
+        const where = a.r0 === a.r1 && a.c0 === a.c1 ? `is outside the room's ${edge}`
+          : `reaches outside the room's ${edge}, at tile ${tileName(t.row, t.col)}`;
+        warnOnce(model, `floorx\u0000${line}\u0000${key}\u0000${a.text}`, `line ${line}: ${what}: ${a.said} ${where} -- drawn there all the same`);
+      }
+    }
+  }
+  return floor;
+}
+
+/**
+ * What a rack or a device standing on `area` stands where it should not:
+ * off the room's floor, or on a column, a tile kept clear or a door (DV-024).
+ * Reported once, the first such tile, and drawn there all the same: the
+ * file says it is there.
+ */
+function checkFloor(el, area, floor, where, model, line) {
+  let found = null;
+  if (floor.shape) {
+    const t = tileOutside(area, floor.shape);
+    if (t) found = [t, `which is outside its ${floor.outline.length ? 'outline' : 'extent'}`];
+  }
+  for (const key of Object.keys(FLOOR_MARKS)) {
+    if (found) break;
+    const t = firstTile(floor[key].map((a) => areaOverlap(area, a)));
+    if (t) found = [t, FLOOR_MARKS[key]];
+  }
+  if (!found) return;
+  const [t, why] = found;
+  const mine = t.row === area.r0 && t.col === area.c0 ? 'is on' : 'covers';
+  warnOnce(model, `tfloor\u0000${line}\u0000${t.row}\u0000${t.col}`, `line ${line}: ${el.kind} "${el.id}" ${mine} tile `
+    + `${tileName(t.row, t.col)} in ${where}, ${why} -- drawn there all the same`);
+}
+
 /** How many tiles a length covers: whole tiles, letting off FOOTPRINT_SLACK of the last. */
 export const tilesCovered = (mm, tile) => Math.max(1, Math.ceil(mm / tile - FOOTPRINT_SLACK));
 
@@ -634,7 +813,7 @@ function readTileSize(raw, what, model, line) {
  */
 function readSpan(el, raw, room, what, model, line) {
   const f = readFootprint(raw);
-  const at = `line ${line}: rack ${what}: footprint=${raw}`;
+  const at = `line ${line}: ${el.kind} ${what}: footprint=${raw}`;
   const tag = `foot\u0000${line}\u0000${raw}`;
   const one = '-- ignored, so it covers one tile';
   if (!f) {
@@ -705,9 +884,20 @@ function readTileRoom(el, attrs, what, model, line) {
         size,                 // tile=, read: { mm, text, imperial }, or null when the room gives none
         mm: size ? size.mm : TILE_MM,
         racks: [],            // the racks that stand on a tile, in the order they were listed
-        taken: new Map(),     // row * (TILE_COL_MAX + 1) + col -> the rack on that tile, or covering it
+        devices: [],          // and the devices outside any rack that do (DV-024)
+        taken: new Map(),     // row * (TILE_COL_MAX + 1) + col -> the rack or device on that tile, or covering it
+        floor: readFloor(attrs, what, model, line),   // its extent, outline, columns, doors and nogo, or null
       };
       return;
+    }
+  }
+  // The floor keys describe a tile room's floor, and a room without
+  // layout=tiles has none to describe.
+  if (el.kind === 'room') {
+    for (const key of FLOOR_KEYS) {
+      if (attrs[key] === undefined) continue;
+      warnOnce(model, `floor\u0000${line}\u0000${key}`, `line ${line}: ${what}: ${key}= is part of the floor of a room `
+        + 'with layout=tiles, and this line has none -- ignored');
     }
   }
   if (attrs.tile_start !== undefined) {
@@ -722,18 +912,30 @@ function readTileRoom(el, attrs, what, model, line) {
   }
 }
 
+// The kinds that hold what stands on the floor, and never stand on it themselves.
+const FLOOR_HOLDERS = new Set(['dc', 'room', 'row']);
+
 /**
  * Stands a rack in a tile room at its tile, or says why it cannot. A rack
  * with no tile, or one already taken, is drawn beside the grid: the first
- * rack listed on a tile keeps it. Anything other than a rack carrying the two
- * values is reported, since they place racks and nothing else.
+ * rack listed on a tile keeps it. A device outside every rack -- a CRAH, a
+ * PDU, a UPS -- stands on the floor the same way when its line gives it a
+ * tile (DV-024), and is drawn beside the grid, as it always was, when it
+ * gives none. A device is a node, or a line of any kind of its own (crah,
+ * pdu, ups) with nothing under it: `leaf` says whether the line has lines
+ * under it. Anything else carrying the values is reported, since they place
+ * what stands on the floor and nothing else.
  */
-function placeOnTile(el, attrs, what, model, line) {
+function placeOnTile(el, attrs, what, model, line, leaf = true) {
   let hasRow = attrs.tile_row !== undefined;
   let hasCol = attrs.tile_col !== undefined;
   const hasGrid = attrs.grid !== undefined;
   let room = null;
-  for (let p = el; p; p = p.parent) if (p.kind === 'room') { room = p; break; }
+  let inRack = null;
+  for (let p = el; p; p = p.parent) {
+    if (p !== el && p.kind === 'rack' && !inRack) inRack = p;
+    if (p.kind === 'room') { room = p; break; }
+  }
   if (!room || !room.tiles) return;
   const where = `room "${room.id}" (layout=tiles)`;
   // A length in tile= below the room's line was meant for the room: a note
@@ -742,23 +944,41 @@ function placeOnTile(el, attrs, what, model, line) {
     warnOnce(model, `tsize\u0000${line}`, `line ${line}: ${what}: tile=${attrs.tile} is the size of the floor tiles, `
       + `and goes on the line of ${where} -- ignored here`);
   }
-  if (el.kind !== 'rack') {
+  // So was anything about the floor itself.
+  if (el !== room) {
+    for (const key of FLOOR_KEYS) {
+      if (attrs[key] === undefined) continue;
+      warnOnce(model, `floor\u0000${line}\u0000${key}`, `line ${line}: ${what}: ${key}= is part of the floor of a room, `
+        + `and goes on the line of ${where} -- ignored here`);
+    }
+  }
+  const device = !inRack && el.kind !== 'rack' && (el.kind === 'node' || (leaf && !FLOOR_HOLDERS.has(el.kind)));
+  if (el.kind !== 'rack' && !device) {
+    const which = 'a rack, or a device outside any rack,';
+    const isnt = inRack ? `and this ${el.kind} is in rack "${inRack.id}", which stands on the floor for it -- ignored`
+      : FLOOR_HOLDERS.has(el.kind) ? `and this is a ${el.kind} -- ignored; `
+        : `and this ${el.kind} has lines under it, so it holds what stands on the floor -- ignored; `;
+    const goes = (they) => (inRack ? '' : `${they} on the line of each rack or device in it`);
     if (hasRow || hasCol) {
-      warnOnce(model, `tnot\u0000${line}`, `line ${line}: ${what}: tile_row= and tile_col= stand a rack at its tile, `
-        + `and this is a ${el.kind} -- ignored; they go on each rack's own line`);
+      warnOnce(model, `tnot\u0000${line}`, `line ${line}: ${what}: tile_row= and tile_col= stand ${which} at its tile, `
+        + `${isnt}${goes('they go')}`);
     }
     if (hasGrid) {
-      warnOnce(model, `gnot\u0000${line}`, `line ${line}: ${what}: grid= stands a rack at its tile, `
-        + `and this is a ${el.kind} -- ignored; it goes on each rack's own line`);
+      warnOnce(model, `gnot\u0000${line}`, `line ${line}: ${what}: grid= stands ${which} at its tile, `
+        + `${isnt}${goes('it goes')}`);
     }
     if (attrs.footprint !== undefined) {
-      warnOnce(model, `fnot\u0000${line}`, `line ${line}: ${what}: footprint= is the floor a rack covers, `
-        + `and this is a ${el.kind} -- ignored; it goes on each rack's own line`);
+      warnOnce(model, `fnot\u0000${line}`, `line ${line}: ${what}: footprint= is the floor ${which} covers, `
+        + `${isnt}${goes('it goes')}`);
     }
     return;
   }
-  // Read whether or not the rack has a tile: one drawn beside the grid is
-  // drawn at its footprint there too.
+  // A device that says nothing of a tile is drawn beside the grid, as it
+  // always was, and nothing is said about it.
+  if (device && !hasRow && !hasCol && !hasGrid && attrs.footprint === undefined) return;
+  const kind = el.kind;
+  // Read whether or not it has a tile: one drawn beside the grid is drawn
+  // at its footprint there too.
   if (attrs.footprint !== undefined) readSpan(el, attrs.footprint, room, what, model, line);
   const beside = '-- drawn beside the grid';
   // grid= is the two values in one: its letters are tile_row= and its number
@@ -771,7 +991,7 @@ function placeOnTile(el, attrs, what, model, line) {
   if (hasGrid) {
     const g = tileGrid(attrs.grid);
     if (!g) {
-      warnOnce(model, `grid\u0000${line}\u0000${attrs.grid}`, `line ${line}: rack ${what}: grid=${attrs.grid} is not `
+      warnOnce(model, `grid\u0000${line}\u0000${attrs.grid}`, `line ${line}: ${kind} ${what}: grid=${attrs.grid} is not `
         + 'a floor tile -- write its row letters and then its tile number, such as grid=R154'
         + (hasRow && hasCol ? `; tile_row= and tile_col= are used` : ` ${beside}`));
       if (!hasRow || !hasCol) return;
@@ -780,7 +1000,7 @@ function placeOnTile(el, attrs, what, model, line) {
       if (hasRow && tileRowNumber(attrs.tile_row) !== tileRowNumber(g.row)) differs.push(`tile_row=${attrs.tile_row}`);
       if (hasCol && tileColNumber(attrs.tile_col) !== tileColNumber(g.col)) differs.push(`tile_col=${attrs.tile_col}`);
       if (differs.length) {
-        warnOnce(model, `gdiff\u0000${line}`, `line ${line}: rack ${what}: grid=${attrs.grid} and `
+        warnOnce(model, `gdiff\u0000${line}`, `line ${line}: ${kind} ${what}: grid=${attrs.grid} and `
           + `${differs.join(' and ')} name different tiles -- ${differs.length === 2 ? 'tile_row= and tile_col= are' : `${differs[0].split('=')[0]}= is`} used`);
       }
       if (!hasRow) {
@@ -798,20 +1018,20 @@ function placeOnTile(el, attrs, what, model, line) {
   if (!hasRow || !hasCol) {
     const has = hasRow ? `has tile_row=${attrs.tile_row} and no tile_col=`
       : hasCol ? `has tile_col=${attrs.tile_col} and no tile_row=` : 'has no tile_row= or tile_col=';
-    warnOnce(model, `tnone\u0000${line}`, `line ${line}: rack ${what} in ${where} ${has} ${beside}`);
+    warnOnce(model, `tnone\u0000${line}`, `line ${line}: ${kind} ${what} in ${where} ${has} ${beside}`);
     return;
   }
   const row = tileRowNumber(rowRaw);
   const col = tileColNumber(colRaw);
   let bad = false;
   if (row === null || row === 'range') {
-    warnOnce(model, `trow\u0000${line}\u0000${rowRaw}`, `line ${line}: rack ${what}: ${rowSaid} `
+    warnOnce(model, `trow\u0000${line}\u0000${rowRaw}`, `line ${line}: ${kind} ${what}: ${rowSaid} `
       + (row === null ? 'is not a row of tiles -- write one letter, or one letter repeated (A to Z, then AA to ZZ, AAA ...)'
         : `is more than ${TILE_ROW_LETTERS} letters`) + ` ${beside}`);
     bad = true;
   }
   if (col === null || col === 'range') {
-    warnOnce(model, `tcol\u0000${line}\u0000${colRaw}`, `line ${line}: rack ${what}: ${colSaid} `
+    warnOnce(model, `tcol\u0000${line}\u0000${colRaw}`, `line ${line}: ${kind} ${what}: ${colSaid} `
       + (col === null ? 'is not a tile number -- write a whole number from 1' : `is outside 1..${TILE_COL_MAX}`)
       + ` ${beside}`);
     bad = true;
@@ -820,16 +1040,16 @@ function placeOnTile(el, attrs, what, model, line) {
   // A footprint runs from the rack's own tile along the numbers and the
   // letters; one that would run off the end of either is not used.
   if (el.span && (col + el.span.cols - 1 > TILE_COL_MAX || row + el.span.rows - 1 > TILE_ROW_LETTERS * 26)) {
-    warnOnce(model, `foot\u0000${line}\u0000${attrs.footprint}`, `line ${line}: rack ${what}: footprint=${attrs.footprint} `
+    warnOnce(model, `foot\u0000${line}\u0000${attrs.footprint}`, `line ${line}: ${kind} ${what}: footprint=${attrs.footprint} `
       + `from tile ${tileRowLetters(row)}${col} runs past the last tile (${tileRowLetters(TILE_ROW_LETTERS * 26)}, `
       + `${TILE_COL_MAX}) -- ignored, so it covers one tile`);
     el.span = null;
   }
   const cols = el.span ? el.span.cols : 1;
   const rows = el.span ? el.span.rows : 1;
-  // Every tile it covers must be free: the first rack listed on a tile keeps
-  // it, and the first tile found taken -- its own, or one its footprint
-  // reaches -- is the one reported, once.
+  // Every tile it covers must be free: the first rack (or device) listed on a
+  // tile keeps it, and the first tile found taken -- its own, or one its
+  // footprint reaches -- is the one reported, once.
   const { taken } = room.tiles;
   for (let r = row; r < row + rows; r++) {
     for (let c = col; c < col + cols; c++) {
@@ -839,17 +1059,21 @@ function placeOnTile(el, attrs, what, model, line) {
       const tile = `${tileRowLetters(r)}${c}`;
       const mine = r === row && c === col ? 'is on' : 'covers';
       const theirs = first.tile.row === r && first.tile.col === c ? 'already is' : 'already covers it';
-      warnOnce(model, `ttaken\u0000${line}\u0000${key}`, `line ${line}: rack "${el.id}" ${mine} tile ${tile} `
-        + `in ${where}, and rack "${first.id}"${first.line ? ` (line ${first.line})` : ''} ${theirs} -- one rack `
-        + `per tile, so "${el.id}" is drawn beside the grid`);
+      const per = kind === 'rack' && first.kind === 'rack' ? 'one rack per tile' : 'one rack or device per tile';
+      warnOnce(model, `ttaken\u0000${line}\u0000${key}`, `line ${line}: ${kind} "${el.id}" ${mine} tile ${tile} `
+        + `in ${where}, and ${first.kind} "${first.id}"${first.line ? ` (line ${first.line})` : ''} ${theirs} -- `
+        + `${per}, so "${el.id}" is drawn beside the grid`);
       return;
     }
   }
   for (let r = row; r < row + rows; r++) {
     for (let c = col; c < col + cols; c++) taken.set(r * (TILE_COL_MAX + 1) + c, el);
   }
-  room.tiles.racks.push(el);
+  (device ? room.tiles.devices : room.tiles.racks).push(el);
   el.tile = { row, col };
+  // Standing where the room's floor says nothing should (DV-024): reported,
+  // and drawn there all the same.
+  if (room.tiles.floor) checkFloor(el, { r0: row, c0: col, r1: row + rows - 1, c1: col + cols - 1 }, room.tiles.floor, where, model, line);
 }
 
 /**
@@ -1231,7 +1455,7 @@ function materialize(syn, parent, model) {
     const el = makeElement(syn.kind, id, key, parent, attrs, ownTags, model);
     if (detail) model.details.elements.set(el, detail);
     readTileRoom(el, attrs, wrote, model, syn.line);
-    placeOnTile(el, attrs, wrote, model, syn.line);
+    placeOnTile(el, attrs, wrote, model, syn.line, !syn.children.length);
     claimCell(el, attrs, wrote, model, syn.line);
     // Which way a rack faces (DV-023): its own facing=, or the nearest one
     // above it that could be read. Only racks have a front to draw.
@@ -1299,12 +1523,14 @@ function materialize(syn, parent, model) {
 // What a details line may not set. On an element: what places it, sizes it,
 // numbers it or decides whether it is made at all -- its details say what it
 // is, never where, so the floor plan is the same with or without them. A
-// rack's tile, footprint= and facing=, its room's layout=, tile_start= and
-// tile=, and the cell= an element takes in its parent's grid are where, too.
+// rack's tile, footprint= and facing=, its room's layout=, tile_start=,
+// tile= and floor (extent=, outline=, columns=, doors=, nogo=), and the cell=
+// an element takes in its parent's grid are where, too.
 // On a cable: its link rule's options, which make the cables.
 export const DETAIL_REFUSED = new Set([
   'id', 'u', 'w', 'at', 'size', 'cols', 'dir', 'gap', 'align', 'seq', 'if', 'cables', 'model',
   'layout', 'tile_start', 'tile_row', 'tile_col', 'grid', 'cell', 'spread', 'tile', 'footprint', 'facing',
+  'extent', 'outline', 'columns', 'doors', 'nogo',
 ]);
 export const CABLE_DETAIL_REFUSED = LINK_OPTS;
 

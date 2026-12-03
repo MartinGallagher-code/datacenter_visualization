@@ -57,8 +57,9 @@ function visibleChildren(el, isVisible) {
 
 function measure(el, isVisible) {
   if (el.footprint) el.footprint = false;
-  // In a tile room seen from above, a rack is the square it stands on.
-  if (planDepth && el.kind === 'rack') {
+  // In a tile room seen from above, a rack is the square it stands on, and
+  // so is a device standing on a tile of its own (DV-024).
+  if (planDepth && (el.kind === 'rack' || el.tile)) {
     measureFootprint(el);
     return;
   }
@@ -69,7 +70,9 @@ function measure(el, isVisible) {
   // Only a line that writes spread= can start it: it inherits from there.
   if (!spreadSeen && el.attrs.spread !== undefined && spreads(el)) spreadSeen = true;
 
-  if (kids.length && el.tiles) {
+  // A tile room with nothing in it yet whose line says how big its floor is
+  // (DV-024) is that floor, drawn empty, not a stub.
+  if (el.tiles && (kids.length || (!el.children.length && el.tiles.floor && el.tiles.floor.shape))) {
     measureTiles(el, kids, isVisible);
     return;
   }
@@ -553,13 +556,18 @@ const TOWARDS = { x: ['south', 'north'], y: ['east', 'west'] };
  * A1 in -- and every rack on a tile counts, shown or not, so nothing changes
  * when one is hidden.
  *
+ * @param grid  the rows and tile numbers the room's grid runs between
+ *   ({ rowMin, rowMax, colMin, colMax }), where that is more than its racks
+ *   reach -- an extent= or a device on the floor (DV-024) -- so the lines and
+ *   columns returned are counted from the grid's edge; without it, from the
+ *   racks'.
  * @returns [{ along, from, to, start, end, kind, lines }] -- along 'x': the
  *   aisle runs across the page, from..to are the page's lines of tiles it is
  *   (0 at the top) and start..end the columns its racks reach along it (0 at
  *   the left); along 'y', the same turned. kind is 'cold', 'hot' or null, and
  *   lines the rows of tiles (letters) or tile numbers it is, in page order.
  */
-export function tileAisles(tiles) {
+export function tileAisles(tiles, grid = null) {
   const { racks, flipX, flipY } = tiles;
   if (!racks.length) return [];
   let rowMin = Infinity;
@@ -624,17 +632,27 @@ export function tileAisles(tiles) {
       i = j;
     }
   }
+  // Counted from the grid's edge rather than the racks': the lines either
+  // side of the racks that the grid reaches past them.
+  if (grid) {
+    const down = flipY ? grid.rowMax - rowMax : rowMin - grid.rowMin;
+    const across = flipX ? grid.colMax - colMax : colMin - grid.colMin;
+    for (const a of out) {
+      const [on, along] = a.along === 'x' ? [down, across] : [across, down];
+      a.from += on;
+      a.to += on;
+      a.start += along;
+      a.end += along;
+    }
+  }
   return out;
 }
 
-/** Every rack beneath `el` that stands on a tile, shown or not. */
+/** Every rack, or device on the floor (DV-024), beneath `el` that stands on a tile, shown or not. */
 function tileRacksIn(el, out = []) {
   for (const child of el.children) {
-    if (child.kind === 'rack') {
-      if (child.tile) out.push(child);
-    } else if (!child.tiles) {
-      tileRacksIn(child, out);
-    }
+    if (child.tile) out.push(child);
+    else if (child.kind !== 'rack' && !child.tiles) tileRacksIn(child, out);
   }
   return out;
 }
@@ -661,26 +679,47 @@ function measureTiles(room, kids, isVisible) {
 
 function tileLayout(room, kids, isVisible, plan) {
   const t = room.tiles;
+  const floor = t.floor;
   // The grid is every rack in the room with a tile, shown or not, so closing
   // a row or filtering never moves a rack: what is hidden leaves a gap.
   let rowMin = Infinity;
   let rowMax = -Infinity;
   let colMin = Infinity;
   let colMax = -Infinity;
+  const reach = (r0, c0, r1, c1) => {
+    rowMin = Math.min(rowMin, r0);
+    rowMax = Math.max(rowMax, r1);
+    colMin = Math.min(colMin, c0);
+    colMax = Math.max(colMax, c1);
+  };
   let tallest = 0;
+  // From above a rack covers every tile of its footprint (DV-022); from the
+  // front it stands on its own tile, as it always did. So does a device on
+  // the floor (DV-024), which from the front is a cabinet as tall as its u=.
+  const stand = (el) => {
+    const { row, col } = el.tile;
+    const span = plan && el.span;
+    reach(row, col, span ? row + span.rows - 1 : row, span ? col + span.cols - 1 : col);
+  };
   for (const rack of t.racks) {
-    const { row, col } = rack.tile;
-    // From above a rack covers every tile of its footprint (DV-022); from
-    // the front it stands on its own tile, as it always did.
-    const span = plan && rack.span;
-    rowMin = Math.min(rowMin, row);
-    rowMax = Math.max(rowMax, span ? row + span.rows - 1 : row);
-    colMin = Math.min(colMin, col);
-    colMax = Math.max(colMax, span ? col + span.cols - 1 : col);
+    stand(rack);
     tallest = Math.max(tallest, rackHeight(rack));
   }
-  const rows = t.racks.length ? rowMax - rowMin + 1 : 0;
-  const cols = t.racks.length ? colMax - colMin + 1 : 0;
+  for (const device of t.devices) {
+    stand(device);
+    tallest = Math.max(tallest, deviceHeight(device));
+  }
+  // The floor itself (DV-024): as far as its extent and outline reach, from
+  // either side, and from above as far as anything marked on it.
+  if (floor) {
+    const marks = plan ? [...floor.columns, ...floor.doors, ...floor.nogo] : [];
+    for (const a of [floor.extent, ...floor.outline, ...marks]) if (a) reach(a.r0, a.c0, a.r1, a.c1);
+  }
+  const any = rowMin <= rowMax;
+  // A floor with nothing standing on it still has lines a rack tall.
+  if (any && !tallest) tallest = rackHeight({});
+  const rows = any ? rowMax - rowMin + 1 : 0;
+  const cols = any ? colMax - colMin + 1 : 0;
   const pad = padOf(room.kind);
   const label = labelOf(room.kind);
   // From above, a line of tiles is a rack's square deep, and the rows' bands
@@ -728,12 +767,15 @@ function tileLayout(room, kids, isVisible, plan) {
   // Places `el` and what is in it; returns the extent of what it stood on the
   // grid, or null when nothing.
   const visit = (el) => {
-    if (el.kind === 'rack') {
+    if (el.kind === 'rack' || el.tile) {
       measure(el, isVisible);
       if (!el.tile) {
         beside.push(el);
         return null;
       }
+      // A device on the floor seen from the front: a cabinet on its tile,
+      // unless it holds what has to be laid out in it.
+      if (!plan && el.kind !== 'rack' && !el.shown.length) el.box = { x: 0, y: 0, w: RACK_W, h: deviceHeight(el) };
       // Standing on the floor of its line, as racks in a row do; from above,
       // covering its tile, or every tile of its footprint.
       const cell = cellOf(el.tile);
@@ -839,7 +881,7 @@ function tileLayout(room, kids, isVisible, plan) {
   // band of the line after it.
   const aisles = [];
   if (plan) {
-    for (const a of tileAisles(t)) {
+    for (const a of tileAisles(t, { rowMin, rowMax, colMin, colMax })) {
       const across = a.along === 'x';
       const [pitchOn, pitchAlong] = across ? [rowPitch, colPitch] : [colPitch, rowPitch];
       const near = (across ? gridY : gridX) + a.from * pitchOn - PLAN_GAP;
@@ -853,6 +895,12 @@ function tileLayout(room, kids, isVisible, plan) {
       aisles.push({ ...a, box, name });
     }
   }
+
+  // From above, the floor itself (DV-024): the walls round its outline (or
+  // its extent), and what is marked on it -- columns, doors, tiles kept clear.
+  const floorView = plan && floor && rows && cols ? floorGeometry(floor, {
+    rowMin, rowMax, colMin, colMax, flipX: t.flipX, flipY: t.flipY, x: gridX, y: gridY, colPitch, rowPitch,
+  }) : null;
 
   const origin = { x: 0, y: 0 };
   for (const list of [levels, closed, racks, beside]) {
@@ -881,8 +929,128 @@ function tileLayout(room, kids, isVisible, plan) {
       lead, plan,
     },
     aisles,
+    floor: floorView,
     side,
     scale,
+  };
+}
+
+/** A device on the floor seen from the front (DV-024): as tall as its u=, or as a 42U rack's slots. */
+const deviceHeight = (el) => (heightOf(el) || 42) * U_PX;
+
+// ------------------------------------------------------------ the floor itself
+
+/**
+ * The walls round a floor made of rectangles of tiles (DV-024): every edge
+ * between a tile of it and one that is not, joined into straight runs. In
+ * the page's tile boundaries: x counts the lines between columns of tiles and
+ * y those between lines of them, 0 before the first. It works on the
+ * rectangles' own edges, never on tiles, so a hall of a million tiles costs
+ * what one of four does.
+ *
+ * @param shape  [{ i0, i1, j0, j1 }] -- each rectangle as the page's lines
+ *   (i, down) and columns (j, across) of tiles it covers
+ * @returns [{ x0, y0, x1, y1 }], each across the page (y0 = y1) or down it
+ */
+export function wallsOf(shape) {
+  if (!shape.length) return [];
+  const xs = [...new Set(shape.flatMap((p) => [p.j0, p.j1 + 1]))].sort((a, b) => a - b);
+  const ys = [...new Set(shape.flatMap((p) => [p.i0, p.i1 + 1]))].sort((a, b) => a - b);
+  const nx = xs.length - 1;
+  const ny = ys.length - 1;
+  // The cells between those lines, each wholly in the floor or wholly out.
+  const xAt = new Map(xs.map((x, k) => [x, k]));
+  const yAt = new Map(ys.map((y, k) => [y, k]));
+  const cells = Array.from({ length: ny }, () => new Uint8Array(nx));
+  for (const p of shape) {
+    for (let a = yAt.get(p.i0); a < yAt.get(p.i1 + 1); a++) cells[a].fill(1, xAt.get(p.j0), xAt.get(p.j1 + 1));
+  }
+  const inFloor = (a, b) => a >= 0 && b >= 0 && a < ny && b < nx && cells[a][b] === 1;
+  const walls = [];
+  // Across the page, where the cell above and the one below differ.
+  for (let a = 0; a <= ny; a++) {
+    let run = null;
+    for (let b = 0; b < nx; b++) {
+      if (inFloor(a - 1, b) === inFloor(a, b)) {
+        run = null;
+      } else if (run) {
+        run.x1 = xs[b + 1];
+      } else {
+        run = { x0: xs[b], y0: ys[a], x1: xs[b + 1], y1: ys[a] };
+        walls.push(run);
+      }
+    }
+  }
+  // Down the page, where the cell left of it and the one right differ.
+  for (let b = 0; b <= nx; b++) {
+    let run = null;
+    for (let a = 0; a < ny; a++) {
+      if (inFloor(a, b - 1) === inFloor(a, b)) {
+        run = null;
+      } else if (run) {
+        run.y1 = ys[a + 1];
+      } else {
+        run = { x0: xs[b], y0: ys[a], x1: xs[b], y1: ys[a + 1] };
+        walls.push(run);
+      }
+    }
+  }
+  return walls;
+}
+
+/**
+ * A tile room's floor seen from above, in the room's own coordinates
+ * (DV-024): its shape as the page's tiles (for the floor's own tiles to be
+ * drawn only inside it), the walls round it -- each along the middle of the
+ * gap between the last tile in and the first out -- and a box for every
+ * column, door and tile kept clear, a door with the stretches of wall it
+ * stands in, which are drawn as its opening.
+ */
+function floorGeometry(floor, g) {
+  const pageRow = (r) => (g.flipY ? g.rowMax - r : r - g.rowMin);
+  const pageCol = (c) => (g.flipX ? g.colMax - c : c - g.colMin);
+  const onPage = (a) => {
+    const [ia, ib, ja, jb] = [pageRow(a.r0), pageRow(a.r1), pageCol(a.c0), pageCol(a.c1)];
+    return { i0: Math.min(ia, ib), i1: Math.max(ia, ib), j0: Math.min(ja, jb), j1: Math.max(ja, jb) };
+  };
+  const boxOf = (p) => ({
+    x: g.x + p.j0 * g.colPitch,
+    y: g.y + p.i0 * g.rowPitch,
+    w: (p.j1 - p.j0) * g.colPitch + RACK_W,
+    h: (p.i1 - p.i0) * g.rowPitch + RACK_W,
+  });
+  const atX = (k) => g.x + k * g.colPitch - PLAN_GAP / 2;
+  const atY = (k) => g.y + k * g.rowPitch - PLAN_GAP / 2;
+  const toRoom = (w) => ({ x0: atX(w.x0), y0: atY(w.y0), x1: atX(w.x1), y1: atY(w.y1) });
+  const shape = floor.shape ? floor.shape.map(onPage) : null;
+  const walls = shape ? wallsOf(shape) : [];
+  // A door's opening: where an edge of it runs along a wall.
+  const openings = (p) => {
+    const out = [];
+    for (const w of walls) {
+      if (w.y0 === w.y1) {
+        if (w.y0 !== p.i0 && w.y0 !== p.i1 + 1) continue;
+        const x0 = Math.max(w.x0, p.j0);
+        const x1 = Math.min(w.x1, p.j1 + 1);
+        if (x0 < x1) out.push(toRoom({ x0, y0: w.y0, x1, y1: w.y0 }));
+      } else {
+        if (w.x0 !== p.j0 && w.x0 !== p.j1 + 1) continue;
+        const y0 = Math.max(w.y0, p.i0);
+        const y1 = Math.min(w.y1, p.i1 + 1);
+        if (y0 < y1) out.push(toRoom({ x0: w.x0, y0, x1: w.x0, y1 }));
+      }
+    }
+    return out;
+  };
+  return {
+    shape,
+    walls: walls.map(toRoom),
+    columns: floor.columns.map((a) => boxOf(onPage(a))),
+    nogo: floor.nogo.map((a) => boxOf(onPage(a))),
+    doors: floor.doors.map((a) => {
+      const p = onPage(a);
+      return { box: boxOf(p), openings: openings(p) };
+    }),
   };
 }
 
