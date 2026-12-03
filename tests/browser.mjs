@@ -1321,7 +1321,7 @@ await test('racks stand at their floor tiles', async () => {
   layout(model.root);
   ok(await page.evaluate(() => document.querySelector('#notices').hidden), 'the tile example loads with no warning');
   const status = await page.evaluate(() => document.querySelector('#statusinfo').textContent);
-  ok(/138 elements/.test(status) && /126 links/.test(status), `every element and cable is there  (${status.slice(0, 60)})`);
+  ok(/139 elements/.test(status) && /126 links/.test(status), `every element and cable is there  (${status.slice(0, 60)})`);
   await key('0');
   await page.waitForTimeout(300);
   const view = await page.evaluate(() => {
@@ -1395,7 +1395,7 @@ await test('racks stand at their floor tiles', async () => {
   await page.locator('button', { hasText: 'Expand all' }).click();
   await page.waitForTimeout(300);
   const drawnOpen = await page.evaluate(() => /(\d+) drawn/.exec(document.querySelector('#statusinfo').textContent)[1]);
-  ok(Number(drawnClosed) < 5 && Number(drawnOpen) === 138, `closed, the hall is one block; open, every element is drawn  (${drawnClosed}, then ${drawnOpen})`);
+  ok(Number(drawnClosed) < 5 && Number(drawnOpen) === 139, `closed, the hall is one block; open, every element is drawn  (${drawnClosed}, then ${drawnOpen})`);
   eq(named(await selectedAt(rackSpot('AI_HC_42_R154_73'))), 'AI_HC_42_R154_73', 'and every rack is back on its tile');
 }, { url: '?layout=examples/tiles.dc' });
 
@@ -4045,7 +4045,8 @@ await test('facing=: racks’ fronts, and hot and cold aisles, from above', asyn
 
 // The floor itself (DV-024): a hall whose line gives its outline -- an L, its
 // corner C7 to D8 cut out -- a column, a door and a strip kept clear, and two
-// CRAH units standing on its floor beside the racks. Worked out with the
+// CRAH units standing on its floor beside the racks: one a node, one a line
+// of its own kind, crah. Worked out with the
 // viewer's own modules and the page's own fit, then read off the canvas: the
 // walls round the outline, the column on its tile, no floor past the
 // outline, and each CRAH picked where it stands, from above and from the front.
@@ -4060,7 +4061,7 @@ const FLOOR_HALL = [
   '      rack c1 u=42 grid=C1',
   '      rack c4 u=42 grid=C4',
   '    node CRAH1 role=crah u=40 grid=D4 footprint=2x1',
-  '    node CRAH2 role=crah u=40 grid=B7 footprint=2x1',
+  '    crah CRAH2 u=40 grid=B7 footprint=2x1',
 ].join('\n');
 
 await test('the floor itself: an outline, a column and CRAH units, from above', async () => {
@@ -4086,7 +4087,7 @@ await test('the floor itself: an outline, a column and CRAH units, from above', 
   eq(await inspected(g.centre('D/H/CRAH1')), 'CRAH1', 'the page picks CRAH1 on D4, two tiles wide');
   const c1 = g.boxOf('D/H/CRAH1');
   eq(await inspected(g.toScreen(c1.x + c1.w - 8, c1.y + c1.h / 2)), 'CRAH1', 'and on D5, the second tile it covers');
-  eq(await inspected(g.centre('D/H/CRAH2')), 'CRAH2', 'and CRAH2 on B7, in the narrow end of the hall');
+  eq(await inspected(g.centre('D/H/CRAH2')), 'CRAH2', 'and CRAH2, a crah line of its own, on B7, in the narrow end of the hall');
 
   // Pixels: a tile's own box, in the room, and on the screen.
   const tile = (i, j) => ({ x: room.x + grid.x + j * grid.colPitch, y: room.y + grid.y + i * grid.rowPitch, w: RACK_W, h: RACK_W });

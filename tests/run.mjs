@@ -1571,7 +1571,7 @@ const segsOf = (cache, net) => {
       'line 8: rack "num": tile_col=2.5 is not a tile number -- write a whole number from 1 -- drawn beside the grid',
       'line 9: rack "big": tile_col=0 is outside 1..10000 -- drawn beside the grid',
       'line 10: rack "long": tile_row=AAAAAAAAAAA is more than 10 letters -- drawn beside the grid',
-      'line 11: "R": tile_row= and tile_col= stand a rack, or a node outside any rack, at its tile, and this is a row -- ignored; they go on each rack\'s own line',
+      'line 11: "R": tile_row= and tile_col= stand a rack, or a device outside any rack, at its tile, and this is a row -- ignored; they go on the line of each rack or device in it',
     ], 'each problem is one warning on its own line, three racks with no tile included');
     layout(bad.root);
     const hall = bad.byKey.get('D/H');
@@ -1803,7 +1803,7 @@ const segsOf = (cache, net) => {
 
   // Racks only, and only in a tile room.
   eq(tileRoom(['row R grid=R1', '  rack r u=42 grid=R1']).warnings,
-     ['line 3: "R": grid= stands a rack, or a node outside any rack, at its tile, and this is a row -- ignored; it goes on each rack\'s own line'], 'grid= on a row is reported');
+     ['line 3: "R": grid= stands a rack, or a device outside any rack, at its tile, and this is a row -- ignored; it goes on the line of each rack or device in it'], 'grid= on a row is reported');
   const outside = parseLayout(['dc D', '  room H', '    rack r u=42 grid=R154', '    rack s u=42'].join('\n'));
   const plain = parseLayout(['dc D', '  room H', '    rack r u=42', '    rack s u=42'].join('\n'));
   layout(outside.root);
@@ -2090,7 +2090,7 @@ const segsOf = (cache, net) => {
     'line 8: rack "f": footprint=600x40m covers more than 50 tiles one way, on tiles of 600 mm -- ignored, so it covers one tile',
     'line 9: rack "g": footprint=2x1 from tile A10000 runs past the last tile (ZZZZZZZZZZ, 10000) -- ignored, so it covers one tile',
     'line 10: rack "h": footprint=1x2 from tile ZZZZZZZZZZ1 runs past the last tile (ZZZZZZZZZZ, 10000) -- ignored, so it covers one tile',
-    'line 11: "R": footprint= is the floor a rack, or a node outside any rack, covers, and this is a row -- ignored; it goes on each rack\'s own line',
+    'line 11: "R": footprint= is the floor a rack, or a device outside any rack, covers, and this is a row -- ignored; it goes on the line of each rack or device in it',
     'line 13: rack "loose" in room "H" (layout=tiles) has no tile_row= or tile_col= -- drawn beside the grid',
   ], 'each footprint= that cannot be used is reported on its line');
   eq(['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'].map((k) => [spanOf(badFeet, `D/H/${k}`), !!badFeet.byKey.get(`D/H/${k}`).tile]),
@@ -2613,9 +2613,9 @@ const segsOf = (cache, net) => {
   const kit = room('room H layout=tiles', ['rack r grid=A1', '  node n grid=B1 footprint=2x1 tile_row=B tile_col=2', 'node c grid=A1',
     'node d grid=C1 footprint=2x1', 'rack s grid=C2', 'node e tile_row=D', 'node f footprint=9x9', 'node g', 'row R', '  node p grid=E1']);
   eq(kit.warnings, [
-    'line 4: "n": tile_row= and tile_col= stand a rack, or a node outside any rack, at its tile, and this node is in rack "r", which stands on the floor for it -- ignored',
-    'line 4: "n": grid= stands a rack, or a node outside any rack, at its tile, and this node is in rack "r", which stands on the floor for it -- ignored',
-    'line 4: "n": footprint= is the floor a rack, or a node outside any rack, covers, and this node is in rack "r", which stands on the floor for it -- ignored',
+    'line 4: "n": tile_row= and tile_col= stand a rack, or a device outside any rack, at its tile, and this node is in rack "r", which stands on the floor for it -- ignored',
+    'line 4: "n": grid= stands a rack, or a device outside any rack, at its tile, and this node is in rack "r", which stands on the floor for it -- ignored',
+    'line 4: "n": footprint= is the floor a rack, or a device outside any rack, covers, and this node is in rack "r", which stands on the floor for it -- ignored',
     'line 5: node "c" is on tile A1 in room "H" (layout=tiles), and rack "r" (line 3) already is -- one rack or device per tile, so "c" is drawn beside the grid',
     'line 7: rack "s" is on tile C2 in room "H" (layout=tiles), and node "d" (line 6) already covers it -- one rack or device per tile, so "s" is drawn beside the grid',
     'line 8: node "e" in room "H" (layout=tiles) has tile_row=D and no tile_col= -- drawn beside the grid',
@@ -2628,6 +2628,29 @@ const segsOf = (cache, net) => {
      [{ row: 3, col: 1 }, { cols: 2, rows: 1, w: 2, d: 1 }, { row: 5, col: 1 }, undefined],
      'each at its tile, at its footprint; one that names none is not on the floor, and nothing is said of it');
   eq(kit.byKey.get('D/H/r/n').tile, undefined, 'a node in a rack never stands on a tile of its own');
+
+  // A line of any kind of its own with nothing under it is a device too: a
+  // crah, a pdu, a ups. A line with lines under it holds what stands on the
+  // floor, and so does a row, a room or a dc, whatever is under it; a node
+  // stands whatever is under it, as it did.
+  const kinds = room('room H layout=tiles', ['crah C1 grid=A1 footprint=2x1', 'ups U1 u=40 tile_row=B tile_col=1', 'pdu [1..2] grid=C{id}',
+    'cage K grid=D1', '  rack k1 grid=D2', 'row E grid=E1', 'rack r grid=F1', '  pdu inner grid=F2', 'node n grid=G1', '  node s', 'rpp R9']);
+  const holds = 'so it holds what stands on the floor -- ignored; it goes on the line of each rack or device in it';
+  eq(kinds.warnings.filter((w) => /grid=/.test(w)), [
+    `line 6: "K": grid= stands a rack, or a device outside any rack, at its tile, and this cage has lines under it, ${holds}`,
+    'line 8: "E": grid= stands a rack, or a device outside any rack, at its tile, and this is a row -- ignored; it goes on the line of each rack or device in it',
+    'line 10: "inner": grid= stands a rack, or a device outside any rack, at its tile, and this pdu is in rack "r", which stands on the floor for it -- ignored',
+  ], 'a line with lines under it, an empty row and a device in a rack are reported; devices of a kind of their own are not');
+  const kh2 = kinds.byKey.get('D/H');
+  eq(kh2.tiles.devices.map((el) => `${el.kind} ${el.id}`), ['crah C1', 'ups U1', 'pdu 1', 'pdu 2', 'node n'],
+     'a crah, a ups and both pdus of a range stand on the floor, and a node with a line under it still does');
+  eq([kh2.tiles.racks.map((el) => el.id), kinds.byKey.get('D/H/K').tile, kinds.byKey.get('D/H/E').tile, kinds.byKey.get('D/H/R9').tile],
+     [['k1', 'r'], undefined, undefined, undefined], 'what a cage holds stands; the cage, the row and a device that gives no tile do not');
+  layout(kinds.root);
+  const kb = (k) => kinds.byKey.get(`D/H/${k}`).box;
+  eq([kb('U1').w, kb('U1').h, kb('C1').h], [RACK_W, 40 * U_PX, 42 * U_PX], 'from the front, a cabinet as tall as its u= (or 42U), as a node is');
+  plan(kinds);
+  eq([kb('C1').w, kb('C1').h, kinds.byKey.get('D/H/C1').footprint], [planSize(kinds.byKey.get('D/H/C1')).w, RACK_W, true], 'from above, its footprint');
 
   // A rack or device where the floor says nothing should be: reported, and drawn there.
   const marked = room('room H layout=tiles columns=B2 nogo=B4 doors=A1 outline=A1..B5,C1..C2',
@@ -2814,8 +2837,8 @@ const segsOf = (cache, net) => {
   eq(ex.warnings, [], 'examples/tiles.dc loads clean with its floor');
   const exHall = ex.byKey.get('B42/HC42');
   eq([exHall.tiles.devices.map((el) => el.id), exHall.tiles.floor.outline.length, exHall.tiles.floor.columns.length,
-    exHall.tiles.floor.doors.length, exHall.tiles.floor.nogo.length], [['CRAH1', 'CRAH2'], 2, 2, 1, 1],
-     'two CRAH units on the floor; an outline of two rectangles, two columns, a door, a strip kept clear');
+    exHall.tiles.floor.doors.length, exHall.tiles.floor.nogo.length], [['CRAH1', 'CRAH2', 'PDU1'], 2, 2, 1, 1],
+     'two CRAH units and a PDU on the floor; an outline of two rectangles, two columns, a door, a strip kept clear');
   plan(ex);
   eq([exHall.tileView.floor.walls.length, exHall.tileView.floor.doors[0].openings.length], [6, 1], 'from above: six walls, the door an opening in one');
   ok(sinkOf(ex, { scale: 1 }).marks === 1, 'and drawn');
@@ -2840,6 +2863,7 @@ const segsOf = (cache, net) => {
   const snippets = referenceSnippets();
   ok(FLOOR_KEYS.every((k) => snippets.some((s) => new RegExp(`\\b${k}=[A-Z]`).test(s))), 'the Syntax panel shows each with a value');
   ok(snippets.some((s) => /^node \S+ .*\bgrid=[A-Z]+\d/.test(s)), 'and a node standing on the floor');
+  ok(snippets.some((s) => /^(?!node |rack )[a-z]+ \S+ .*\bgrid=[A-Z]+\d/.test(s)), 'and a device of a kind of its own');
 }
 
 // ------------------------------------------------------- named cells (DV-017)

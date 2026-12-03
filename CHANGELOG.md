@@ -12,6 +12,27 @@ command-line tools**. A file that loads today loads on every later 1.x. The
 JavaScript modules are internal: they are read, forked and patched freely, but
 their shapes are not a promise.
 
+## 1.72.0 — 2026-12-03
+
+Equipment of any kind stands on a tile room's floor (DV-024, on the owner's
+review of 1.71.0). 1.71.0 and 1.72.0 share one pull request, so 1.71.0 is
+not published on its own.
+
+- **A line of a kind of its own with nothing under it is a device**, and
+  stands on the floor as a node does: `crah CRAH1 grid=A5 footprint=2x1`,
+  `pdu PDU1 u=40 grid=U152`, `ups UPS1 u=40 grid=C1`. From above it is a
+  block covering its footprint; from the front a cabinet as tall as its
+  `u=`. 1.71.0 let only `node` lines stand there and reported any other
+  kind as not a rack.
+- **A line with lines under it holds what stands on the floor** -- a
+  `cage` of racks, as a row or a room does -- and a tile on its line is
+  reported and ignored, as before: it goes on the line of each rack or
+  device in it. A `node` outside a rack still stands whatever is under it.
+  The warnings now say "a device outside any rack" where they said "a node
+  outside any rack", and name the kind of a device in a rack.
+- `examples/tiles.dc` has a PDU on U152, a `pdu` line of its own; the
+  Syntax panel's Floor tiles section shows a `ups` on the floor.
+
 ## 1.71.0 — 2026-12-03
 
 The floor of a tile room, and the equipment on it that is not a rack

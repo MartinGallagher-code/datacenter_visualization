@@ -884,7 +884,7 @@ function readTileRoom(el, attrs, what, model, line) {
         size,                 // tile=, read: { mm, text, imperial }, or null when the room gives none
         mm: size ? size.mm : TILE_MM,
         racks: [],            // the racks that stand on a tile, in the order they were listed
-        devices: [],          // and the nodes outside any rack that do (DV-024)
+        devices: [],          // and the devices outside any rack that do (DV-024)
         taken: new Map(),     // row * (TILE_COL_MAX + 1) + col -> the rack or device on that tile, or covering it
         floor: readFloor(attrs, what, model, line),   // its extent, outline, columns, doors and nogo, or null
       };
@@ -912,16 +912,21 @@ function readTileRoom(el, attrs, what, model, line) {
   }
 }
 
+// The kinds that hold what stands on the floor, and never stand on it themselves.
+const FLOOR_HOLDERS = new Set(['dc', 'room', 'row']);
+
 /**
  * Stands a rack in a tile room at its tile, or says why it cannot. A rack
  * with no tile, or one already taken, is drawn beside the grid: the first
- * rack listed on a tile keeps it. A node outside every rack -- a CRAH, a
+ * rack listed on a tile keeps it. A device outside every rack -- a CRAH, a
  * PDU, a UPS -- stands on the floor the same way when its line gives it a
  * tile (DV-024), and is drawn beside the grid, as it always was, when it
- * gives none. Anything else carrying the values is reported, since they
- * place what stands on the floor and nothing else.
+ * gives none. A device is a node, or a line of any kind of its own (crah,
+ * pdu, ups) with nothing under it: `leaf` says whether the line has lines
+ * under it. Anything else carrying the values is reported, since they place
+ * what stands on the floor and nothing else.
  */
-function placeOnTile(el, attrs, what, model, line) {
+function placeOnTile(el, attrs, what, model, line, leaf = true) {
   let hasRow = attrs.tile_row !== undefined;
   let hasCol = attrs.tile_col !== undefined;
   const hasGrid = attrs.grid !== undefined;
@@ -947,26 +952,28 @@ function placeOnTile(el, attrs, what, model, line) {
         + `and goes on the line of ${where} -- ignored here`);
     }
   }
-  const device = el.kind === 'node' && !inRack;
+  const device = !inRack && el.kind !== 'rack' && (el.kind === 'node' || (leaf && !FLOOR_HOLDERS.has(el.kind)));
   if (el.kind !== 'rack' && !device) {
-    const which = 'a rack, or a node outside any rack,';
-    const isnt = inRack ? `and this node is in rack "${inRack.id}", which stands on the floor for it -- ignored`
-      : `and this is a ${el.kind} -- ignored; `;
+    const which = 'a rack, or a device outside any rack,';
+    const isnt = inRack ? `and this ${el.kind} is in rack "${inRack.id}", which stands on the floor for it -- ignored`
+      : FLOOR_HOLDERS.has(el.kind) ? `and this is a ${el.kind} -- ignored; `
+        : `and this ${el.kind} has lines under it, so it holds what stands on the floor -- ignored; `;
+    const goes = (they) => (inRack ? '' : `${they} on the line of each rack or device in it`);
     if (hasRow || hasCol) {
       warnOnce(model, `tnot\u0000${line}`, `line ${line}: ${what}: tile_row= and tile_col= stand ${which} at its tile, `
-        + `${isnt}${inRack ? '' : "they go on each rack's own line"}`);
+        + `${isnt}${goes('they go')}`);
     }
     if (hasGrid) {
       warnOnce(model, `gnot\u0000${line}`, `line ${line}: ${what}: grid= stands ${which} at its tile, `
-        + `${isnt}${inRack ? '' : "it goes on each rack's own line"}`);
+        + `${isnt}${goes('it goes')}`);
     }
     if (attrs.footprint !== undefined) {
       warnOnce(model, `fnot\u0000${line}`, `line ${line}: ${what}: footprint= is the floor ${which} covers, `
-        + `${isnt}${inRack ? '' : "it goes on each rack's own line"}`);
+        + `${isnt}${goes('it goes')}`);
     }
     return;
   }
-  // A node that says nothing of a tile is drawn beside the grid, as it
+  // A device that says nothing of a tile is drawn beside the grid, as it
   // always was, and nothing is said about it.
   if (device && !hasRow && !hasCol && !hasGrid && attrs.footprint === undefined) return;
   const kind = el.kind;
@@ -1448,7 +1455,7 @@ function materialize(syn, parent, model) {
     const el = makeElement(syn.kind, id, key, parent, attrs, ownTags, model);
     if (detail) model.details.elements.set(el, detail);
     readTileRoom(el, attrs, wrote, model, syn.line);
-    placeOnTile(el, attrs, wrote, model, syn.line);
+    placeOnTile(el, attrs, wrote, model, syn.line, !syn.children.length);
     claimCell(el, attrs, wrote, model, syn.line);
     // Which way a rack faces (DV-023): its own facing=, or the nearest one
     // above it that could be read. Only racks have a front to draw.

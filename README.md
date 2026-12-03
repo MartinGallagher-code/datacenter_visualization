@@ -19,7 +19,7 @@ hostnames on request.
 
 No build step, no dependencies, no server-side anything. Static files only.
 
-Current version **1.71.0** — see [CHANGELOG.md](CHANGELOG.md). One number
+Current version **1.72.0** — see [CHANGELOG.md](CHANGELOG.md). One number
 covers the viewer, the file formats and the tools; the formats are the
 compatibility promise, so a file that loads today loads on every later 1.x
 ([how a release is cut](docs/releasing.md)).
@@ -522,7 +522,7 @@ well, the two written out win: where they name a different tile than
 - **One rack per tile.** A second rack on a tile already taken is reported,
   naming both racks and the tile: the first listed keeps it. A rack with a
   [`footprint=`](#how-big-tile-and-footprint) takes every tile it covers,
-  and a [device standing on the floor](#equipment-on-the-floor-a-node-at-its-tile) takes its tiles the same way.
+  and a [device standing on the floor](#equipment-on-the-floor-a-device-at-its-tile) takes its tiles the same way.
 - **What cannot stand on a tile is drawn beside the grid**, to its right,
   and reported: a rack with no tile values or one that cannot be read, the
   second rack on a tile, and anything else in the room that holds no rack
@@ -532,8 +532,8 @@ well, the two written out win: where they name a different tile than
   tiles or a tile number, or is out of range (more than ten letters, a
   number over 10000), a `grid=` that is not letters and then a number, or
   that disagrees with `tile_row=` or `tile_col=` on its line, `tile_row=`,
-  `tile_col=` or `grid=` on a line that is neither a rack nor a node outside
-  any rack, `tile_start=` that is not a corner or is on a room without
+  `tile_col=` or `grid=` on a line that is neither a rack nor a device
+  outside any rack, `tile_start=` that is not a corner or is on a room without
   `layout=tiles`, and `layout=` with any value but `tiles`, or on a line
   that is not a `room`. What [`tile=` and `footprint=`](#how-big-tile-and-footprint),
   and [the floor's own keys](#the-floor-itself-extent-outline-columns-doors-and-nogo), report is listed with them.
@@ -569,7 +569,7 @@ instead, as a floor plan:
   tree outlines its rack. A rack that says which way it faces
   ([`facing=`](#which-way-racks-face-facing-and-hot-and-cold-aisles)) has a
   bar along its front edge, and its aisles are marked hot or cold. A
-  [device on the floor](#equipment-on-the-floor-a-node-at-its-tile) is a block on its tiles the same way.
+  [device on the floor](#equipment-on-the-floor-a-device-at-its-tile) is a block on its tiles the same way.
 - **The floor itself is drawn under them** where the room's line describes
   it ([`extent=`, `outline=`, `columns=`, `doors=` and `nogo=`](#the-floor-itself-extent-outline-columns-doors-and-nogo)):
   walls round it, the building's columns, its doors and the tiles kept
@@ -753,7 +753,7 @@ nothing of the building it is in. Its line can say more:
   there, and do not stretch the grid.
 - **What stands where it should not is reported**, once, naming the first
   such tile, and drawn there all the same — the file says it is there: a
-  rack or [device](#equipment-on-the-floor-a-node-at-its-tile) on a column,
+  rack or [device](#equipment-on-the-floor-a-device-at-its-tile) on a column,
   on a tile kept clear or on a door, or covering a tile outside the outline
   (or the extent). So is a column, door or tile kept clear outside the
   outline. Every tile of a footprint counts.
@@ -770,15 +770,18 @@ nothing of the building it is in. Its line can say more:
   it, and a wall or column does not make one.
 - A room without any of the five draws exactly as before, from either side.
 
-#### Equipment on the floor: a node at its tile
+#### Equipment on the floor: a device at its tile
 
 What stands on a hall's floor is not all racks: CRAH and CRAC units, PDUs
-and RPPs, UPS cabinets. Write one as a node outside any rack — in the room,
-or in a row — and give it a tile as a rack is given one:
+and RPPs, UPS cabinets. Write one as a device outside any rack — in the
+room, or in a row — and give it a tile as a rack is given one. A device is
+a `node`, or a line of any kind of its own (`crah`, `pdu`, `ups`) with
+nothing under it:
 
 ```
   room HC42 name="Hall HC" layout=tiles
     node CRAH1 role=crah grid=A5 footprint=2x1
+    ups UPS1 u=40 grid=A9
     row R
       rack AI_HC_42_R154_73 u=48 grid=R154
       node RPP-R role=rpp grid=R160
@@ -787,7 +790,7 @@ or in a row — and give it a tile as a rack is given one:
 - **`grid=`, or `tile_row=` and `tile_col=`, stand it on its tile**, and
   [`footprint=`](#how-big-tile-and-footprint) says how much floor it
   covers, as on a rack, `model` lines included: a `model` that gives
-  `footprint=` gives it to every node of that model.
+  `footprint=` gives it to every device of that model.
 - **From above it is a block covering its footprint**, as a rack is: its
   name, and the readings of what is loaded onto it, painted across it.
 - **From the front it is a cabinet standing on its tile**, as wide as a
@@ -797,12 +800,16 @@ or in a row — and give it a tile as a rack is given one:
   taken is reported, naming both and the tile, and drawn beside the grid:
   one rack or device per tile. It is reported on a column, a door or a tile
   kept clear, or outside the outline, as a rack is.
-- **A node that gives no tile is drawn beside the grid**, as it always was,
-  and nothing is said about it. A node in a rack still has no tile of its
-  own — its rack stands on the floor for it — so `grid=`, `tile_row=`,
-  `tile_col=` or `footprint=` on one is reported and ignored, as on a row.
-- Only nodes stand on the floor this way; any other kind of line with a
-  tile is reported, as before.
+- **A device that gives no tile is drawn beside the grid**, as it always
+  was, and nothing is said about it. A device in a rack still has no tile
+  of its own — its rack stands on the floor for it — so `grid=`,
+  `tile_row=`, `tile_col=` or `footprint=` on one is reported and ignored,
+  as on a row.
+- **A line with lines under it holds what stands on the floor**, and never
+  stands on it itself — a `row`, a `room`, or a `cage` of racks — so a tile
+  on its line is reported and ignored: it goes on the line of each rack or
+  device in it. A `node` is the one exception, as before: one outside a
+  rack stands on its tile whatever is under it.
 
 ### Networks
 

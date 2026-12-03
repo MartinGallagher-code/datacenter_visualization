@@ -38,8 +38,9 @@
 # doors= its door, on U150 in the bottom wall, and nogo= a strip along that
 # wall, U153 to U156, that is kept clear. The two CRAH units are nodes in the
 # room itself, not in a rack: grid= stands each on the floor, two tiles wide,
-# along the top wall. A rack on a column, a door or a tile kept clear, or
-# outside the outline, is reported.
+# along the top wall. The PDU on U152 is a line of a kind of its own, pdu,
+# with nothing under it, and stands on the floor the same way. A rack on a
+# column, a door or a tile kept clear, or outside the outline, is reported.
 
 dc B42 name="Building 42"
 
@@ -117,6 +118,7 @@ dc B42 name="Building 42"
         node s[01..04] role=server name={rack}-{id}
     node CRAH1 role=crah grid=O150 footprint=2x1
     node CRAH2 role=crah grid=O154 footprint=2x1
+    pdu PDU1 u=40 grid=U152
 
 net data label="Servers to ToR" color=#4fa3ff
 link data role=server role=tor scope=rack
