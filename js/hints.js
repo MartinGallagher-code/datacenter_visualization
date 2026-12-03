@@ -69,6 +69,17 @@ const ELEMENT_KEYS = [
   ['columns=', 'the building’s columns in a layout=tiles room, on their tiles: columns=C5,C12,M5..M6'],
   ['doors=', 'the doors of a layout=tiles room, on their tiles in its walls: doors=A20'],
   ['nogo=', 'tiles of a layout=tiles room kept clear, where no rack may stand: nogo=K10..L12'],
+  // What a floor plan drawing's title block says (Export plan, dcplan): on
+  // the dc line, or on a line above a tile room, the nearest one winning.
+  ['company=', 'the company in the title block of a floor plan drawing (Export plan): on the dc line, or a line above a tile room'],
+  ['project=', 'the project in the drawing’s title block: project="Hall C fit-out"'],
+  ['drawing_title=', 'the drawing’s title in its title block: FLOOR PLAN unless it says'],
+  ['drawing_no=', 'the drawing’s number in its title block: drawing_no=FP-042'],
+  ['drawing_rev=', 'the drawing’s revision in its title block: drawing_rev=C'],
+  ['drawing_date=', 'the date in the drawing’s title block, as written, rather than the day it is exported'],
+  ['drawn_by=', 'who drew it, in the drawing’s title block: drawn_by="M. Gallagher"'],
+  ['checked_by=', 'who checked it, in the drawing’s title block'],
+  ['approved_by=', 'who approved it, in the drawing’s title block'],
 ];
 
 const NET_KEYS = [
@@ -463,6 +474,13 @@ const REFERENCE = [
     ['nogo=K10..L12', 'tiles kept clear, hatched from above: a rack on one is reported', true],
     ['node CRAH1 role=crah grid=A5 footprint=2x1', 'equipment that is not a rack stands on the floor too: a node outside any rack, at its tile'],
     ['ups UPS1 u=40 grid=C1', 'and so does a line of any kind of its own with nothing under it'],
+  ]],
+  ['Title block', 'What the title block of a floor plan drawing says (Export plan, dcplan). Attributes like any other: on the dc line for the whole site, or on a line above a tile room or the room line itself, the nearest one winning.', [
+    ['dc B42 name="Building 42" company="Acme Data Ltd" project="Hall C fit-out"', 'the company and the project, on every sheet'],
+    ['drawn_by="M. Gallagher" checked_by="J. Doe" approved_by="A. Lee"', 'who drew it, checked it and approved it', true],
+    ['room HC42 layout=tiles drawing_no=FP-042 drawing_rev=C', 'this room’s drawing number and revision'],
+    ['drawing_title="HALL C, GROUND FLOOR"', 'the drawing’s title, FLOOR PLAN unless it says', true],
+    ['drawing_date=2026-12-01', 'the date it gives, rather than the day it is exported', true],
   ]],
   ['Ranges', 'Expand in the id position; children are created once per expansion.', [
     ['[01..20]', 'zero-padding kept', true],

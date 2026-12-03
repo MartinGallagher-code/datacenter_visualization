@@ -146,6 +146,10 @@ input[type="checkbox"] { accent-color: var(--accent); }
 }
 
 .topactions { display: flex; align-items: center; gap: 10px; margin-left: auto; }
+/* Export plan (DV-025): a menu that looks like the buttons beside it. */
+#btn-export { cursor: pointer; }
+#btn-export:hover:not(:disabled) { border-color: var(--line-strong); background: var(--hover-2); }
+#btn-export:disabled { color: var(--ink-faint); cursor: default; }
 .chk { display: flex; align-items: center; gap: 5px; color: var(--ink-dim); white-space: nowrap; cursor: pointer; }
 
 /* ------------------------------------------------------------------- stage */

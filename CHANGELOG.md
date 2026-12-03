@@ -1,8 +1,8 @@
 # Changelog
 
 The version is one number for the whole project: the viewer, the `.dc` and
-results formats, `dcadd`, `dcimport`, `dcfabric`, `dccompact` and the
-`datacenter-layout-viewer` package all ship together and all report it.
+results formats, `dcadd`, `dcimport`, `dcfabric`, `dccompact`, `dcplan` and
+the `datacenter-layout-viewer` package all ship together and all report it.
 `dcviz --version`, `dcadd --version` and the About box in the left panel
 print the same string.
 
@@ -11,6 +11,110 @@ contracts — **the file formats** (`.dc` layouts, `.tsv`/JSON results) and **th
 command-line tools**. A file that loads today loads on every later 1.x. The
 JavaScript modules are internal: they are read, forked and patched freely, but
 their shapes are not a promise.
+
+## 1.76.0 — 2026-12-03
+
+The floor plan drawing, third round (DV-025, the same pull request as 1.74.0
+and 1.75.0): the drawing as one PDF to print.
+
+- **Floor plan as a PDF (to print)**, a third choice under Export plan, and
+  `dcplan -f pdf` (or `-o hall.pdf`), write one PDF holding every sheet, a
+  page each, each page its paper's size (A3 landscape unless `dcplan
+  --paper` says otherwise). Printed at 100% ("Actual size"), every sheet is
+  at the scale its title block states.
+  - It is drawn as the SVG sheet is, in lines, curves and Helvetica: a long
+    rack name in two lines, every layer the same. Each of the drawing's
+    layers is a PDF layer, which a PDF reader can turn on and off.
+  - It is written by the viewer's own JavaScript, with no library and
+    nothing embedded: Helvetica is one of the fonts every PDF reader has.
+    Text with a space to fit (a rack's name, a title-block value) is fitted
+    by Helvetica's own widths, narrower and then smaller.
+  - Helvetica has the letters of Western European languages. A letter it
+    lacks prints without its mark (ő as o), or as `?`; the DXF and the SVG
+    keep every letter.
+  - The same file gives the same bytes, but for the date, as the DXF and
+    the SVG do; one PDF can go to standard output.
+- **A sheet is one site.** Rooms of two `dc` sites in one file never share
+  a sheet, as rooms whose title blocks differ never have.
+
+## 1.75.0 — 2026-12-03
+
+The floor plan drawing, second round (DV-025, the same pull request as
+1.74.0): the title block filled in from the file, every room on a sheet
+from one export, and the DXF checked in LibreCAD.
+
+- **The title block's fields come from the `.dc`**: `company=`, `project=`,
+  `drawing_title=`, `drawing_no=`, `drawing_rev=`, `drawing_date=`,
+  `drawn_by=`, `checked_by=` and `approved_by=`, attributes like any other,
+  so they go on the `dc` line, a zone or the room, the nearest winning. The
+  title block has a box for each, with the site, the room or rooms, scale,
+  paper, SHEET 1 OF 3, the source file and the version; a box the file
+  leaves empty is left empty to write in, and the drawing's title is FLOOR
+  PLAN unless the file gives one. `drawing_date=` stands instead of today;
+  `dcplan --date` over both. The editor completes the nine, and the Syntax
+  panel shows them under "Title block".
+- **One export draws every tile room, on as many sheets as it takes.** Each
+  room is drawn at the largest of 1:50, 1:100, 1:200, 1:500 ... at which it
+  fits on its own, instead of every room at the scale the biggest needs.
+  Rooms share a sheet when their scale matches, their title blocks agree
+  and they fit, left to right and then a row below, in file order; any
+  other room takes another sheet. The DXF holds every sheet side by side
+  in model space, each frame at its scale; an SVG holds one, so Export plan
+  saves `NAME-floor-plan-1.svg`, `-2.svg` ... and its report says which
+  rooms are on which sheet, and `dcplan -o hall.svg` writes `hall-1.svg`,
+  `hall-2.svg` ... (SVG sheets to standard output are a mistake, exit 2,
+  unless `--room` makes it one).
+- **The DXF prints at scale in LibreCAD with nothing to set**: it gives its
+  paper (the first sheet's) and print scale (that sheet's) in its header,
+  so `librecad dxf2pdf hall.dxf` is A3 at 1:50. Dashed lines dash at
+  each sheet's scale (`DASHED`, `DASHED-100` ...).
+- **Text fits in a CAD program's font**, which is wider than the sheet's: a
+  rack's name stays one searchable piece of text in the DXF, made narrower
+  (to 70% at the least) and then smaller until it fits inside the rack, and
+  a title-block field likewise inside its box. Notes wrap for that width.
+- The scale bar is in feet only where every room on its sheet has its tile
+  in inches or feet.
+
+## 1.74.0 — 2026-12-03
+
+The floor plan as a drawing (DV-025): the tile rooms saved as a DXF for a
+CAD program or an SVG sheet to print, to scale in millimetres, with what
+1.70.0 to 1.73.0 added to the floor drawn on it.
+
+- **Export plan…**, in the top bar beside Plan view, saves every
+  `layout=tiles` room as **a DXF** (AutoCAD R12, in millimetres, every
+  shape on a named layer: `RACKS`, `RACK-FRONTS`, `WALLS`, `DOORS`,
+  `COLUMNS`, `NOGO`, `AISLES-HOT`, `AISLES-COLD`, `EQUIPMENT`, `GRID`,
+  `DIMENSIONS`, the names, the title block and the rest) or **an SVG
+  sheet** (A3 landscape, sized in millimetres, each layer a group). It is
+  turned off, as Plan view is, where there is no tile room.
+- **Every rack at its real size**, from its tile, its `footprint=` and the
+  room's `tile=`, with 600 mm assumed where the room gives no `tile=`, which
+  the sheet's notes say. `tile_start=` sets which corner is A1, and north
+  is the top of the sheet, as in the plan view.
+- **What the floor holds**: each rack's front where it has `facing=`, the
+  hot and cold aisles dashed and named, the walls round the outline with
+  each door an opening and a swing, columns, the tiles kept clear hatched,
+  equipment standing on the floor with its name and role, the tile grid
+  with its row letters and tile numbers, and the overall dimensions (in
+  feet and inches for a room whose `tile=` is in inches or feet).
+- **A drawing sheet**: a frame, a north arrow, a scale bar, notes and a
+  title block (site, room, FLOOR PLAN, scale, sheet, date, the file it was
+  drawn from and the version). The scale is the largest of 1:50, 1:100,
+  1:200 and 1:500 at which the plan fits, and several tile rooms share
+  one sheet. Long rack names print in two lines on the sheet; in the DXF
+  each stays one piece of text.
+- **What has no tile is listed in the notes, not drawn**, since a drawing
+  to scale has no true place for it.
+- **It is drawn from the file alone**: results, the filter, closed rows and
+  hidden racks change nothing, and the same file gives the same drawing but
+  for the date. Nothing changes in the `.dc` format or on the canvas.
+- **`dcplan`**, a new command, does the same from the command line
+  (`dcplan hall.dc -o hall.dxf`), with `--room`, `--paper A3|A2|A1|A0`,
+  `--scale` and `--date`, writing the bytes the viewer saves. It is Node,
+  as `dccompact` is: `tools/dcplan` from a clone, and `dcplan` from `pip`,
+  which runs the viewer's copy with the `node` on `PATH`.
+- A 2,000-rack hall is drawn in about 20 ms.
 
 ## 1.73.0 — 2026-12-03
 
