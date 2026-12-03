@@ -43,7 +43,8 @@ const THEMES = {
     emptyFill: 'rgba(255,255,255,0.04)',
     // The tiles of a hall seen from above (DV-021), under its racks.
     tileLine: 'rgba(255,255,255,0.07)',
-    // From above (DV-023): the bar on a rack's front edge, and its aisles.
+    // From above (DV-023): the bar on a rack's front edge; and its aisles,
+    // from either side (DV-026).
     front: '#e6edf3',
     coldFill: 'rgba(79,163,255,0.17)',
     coldInk: '#79c0ff',
@@ -467,9 +468,9 @@ export class Renderer {
   }
 
   /**
-   * A hot or cold aisle seen from above (DV-023): the floor between the two
-   * lines of racks either side of it tinted, and its name in it, across the
-   * aisle or, for one that runs down the page, along it.
+   * A hot or cold aisle (DV-023), from above or from the front (DV-026): the
+   * floor between the two lines of racks either side of it tinted, and its
+   * name in it, across the aisle or, for one that runs down the page, along it.
    */
   drawAisle(room, aisle) {
     const scale = this.camera.scale;

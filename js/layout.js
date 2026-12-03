@@ -557,15 +557,19 @@ const TOWARDS = { x: ['south', 'north'], y: ['east', 'west'] };
  * when one is hidden.
  *
  * @param grid  the rows and tile numbers the room's grid runs between
- *   ({ rowMin, rowMax, colMin, colMax }), where that is more than its racks
- *   reach -- an extent= or a device on the floor (DV-024) -- so the lines and
- *   columns returned are counted from the grid's edge; without it, from the
- *   racks'.
- * @returns [{ along, from, to, start, end, kind, lines }] -- along 'x': the
- *   aisle runs across the page, from..to are the page's lines of tiles it is
- *   (0 at the top) and start..end the columns its racks reach along it (0 at
- *   the left); along 'y', the same turned. kind is 'cold', 'hot' or null, and
- *   lines the rows of tiles (letters) or tile numbers it is, in page order.
+ *   ({ rowMin, rowMax, colMin, colMax }), when that differs from what its
+ *   racks' footprints reach -- an extent= or a device on the floor (DV-024)
+ *   reaches past them, and from the front no footprint counts (DV-026) -- so
+ *   the lines and columns returned are counted from the grid's edge; without
+ *   it, from the farthest any footprint reaches.
+ * @returns [{ along, from, to, start, end, own, kind, lines }] -- along 'x':
+ *   the aisle runs across the page, from..to are the page's lines of tiles it
+ *   is (0 at the top) and start..end the columns its racks reach along it (0
+ *   at the left); along 'y', the same turned. own is { start, end } for the
+ *   tiles those racks stand on themselves, their footprints left out, which
+ *   is as far as they reach from the front (DV-026). kind is 'cold', 'hot' or
+ *   null, and lines the rows of tiles (letters) or tile numbers it is, in page
+ *   order.
  */
 export function tileAisles(tiles, grid = null) {
   const { racks, flipX, flipY } = tiles;
@@ -590,12 +594,12 @@ export function tileAisles(tiles, grid = null) {
     const yb = pageY(row + (rack.span ? rack.span.rows : 1) - 1);
     const xa = pageX(col);
     const xb = pageX(col + (rack.span ? rack.span.cols : 1) - 1);
-    return { facing: rack.facing || null, y0: Math.min(ya, yb), y1: Math.max(ya, yb), x0: Math.min(xa, xb), x1: Math.max(xa, xb) };
+    return { facing: rack.facing || null, y0: Math.min(ya, yb), y1: Math.max(ya, yb), x0: Math.min(xa, xb), x1: Math.max(xa, xb), oy: ya, ox: xa };
   });
   const out = [];
   for (const along of ['x', 'y']) {
     const n = along === 'x' ? rowMax - rowMin + 1 : colMax - colMin + 1;
-    const [lo, hi, a0, a1] = along === 'x' ? ['y0', 'y1', 'x0', 'x1'] : ['x0', 'x1', 'y0', 'y1'];
+    const [lo, hi, a0, a1, oa] = along === 'x' ? ['y0', 'y1', 'x0', 'x1', 'ox'] : ['x0', 'x1', 'y0', 'y1', 'oy'];
     const used = new Uint8Array(n);
     const endsOn = Array.from({ length: n }, () => []);     // racks whose last line is this one
     const startsOn = Array.from({ length: n }, () => []);   // and whose first is
@@ -617,23 +621,27 @@ export function tileAisles(tiles, grid = null) {
       let hot = true;
       let start = Infinity;
       let end = -Infinity;
+      const own = { start: Infinity, end: -Infinity };
       for (const r of sides) {
         const first = r[hi] === i - 1;
         if (r.facing !== (first ? before : after)) cold = false;
         if (r.facing !== (first ? after : before)) hot = false;
         start = Math.min(start, r[a0]);
         end = Math.max(end, r[a1]);
+        own.start = Math.min(own.start, r[oa]);
+        own.end = Math.max(own.end, r[oa]);
       }
       const lines = [];
       for (let k = i; k <= j; k++) {
         lines.push(along === 'x' ? tileRowLetters(flipY ? rowMax - k : rowMin + k) : String(flipX ? colMax - k : colMin + k));
       }
-      out.push({ along, from: i, to: j, start, end, kind: cold ? 'cold' : hot ? 'hot' : null, lines });
+      out.push({ along, from: i, to: j, start, end, own, kind: cold ? 'cold' : hot ? 'hot' : null, lines });
       i = j;
     }
   }
   // Counted from the grid's edge rather than the racks': the lines either
-  // side of the racks that the grid reaches past them.
+  // side of the racks that the grid reaches past them, or, from the front,
+  // short of them where tile_start= flips the page and a footprint ran on.
   if (grid) {
     const down = flipY ? grid.rowMax - rowMax : rowMin - grid.rowMin;
     const across = flipX ? grid.colMax - colMax : colMin - grid.colMin;
@@ -643,6 +651,8 @@ export function tileAisles(tiles, grid = null) {
       a.to += on;
       a.start += along;
       a.end += along;
+      a.own.start += along;
+      a.own.end += along;
     }
   }
   return out;
@@ -875,12 +885,13 @@ function tileLayout(room, kids, isVisible, plan) {
     right = Math.max(right, gridX + bar.w);
   }
 
-  // From above, the aisles between lines of racks (DV-023), as bands on the
-  // floor between the racks either side, each with a space for its name
-  // clear of the rows' frames: the padding of the line before it, and the
-  // band of the line after it.
+  // The aisles between lines of racks (DV-023), as bands on the floor between
+  // the racks either side, each with a space for its name. Which are hot and
+  // which cold is the floor's, worked out the same from either side.
   const aisles = [];
   if (plan) {
+    // From above, the name is clear of the rows' frames: the padding of the
+    // line before the aisle, and the band of the line after it.
     for (const a of tileAisles(t, { rowMin, rowMax, colMin, colMax })) {
       const across = a.along === 'x';
       const [pitchOn, pitchAlong] = across ? [rowPitch, colPitch] : [colPitch, rowPitch];
@@ -893,6 +904,38 @@ function tileLayout(room, kids, isVisible, plan) {
         ? { x: box.x, y: box.y + PAD.row, w: box.w, h: box.h - PAD.row - PLAN_LEAD }
         : { x: box.x + PAD.row, y: box.y, w: box.w - 2 * PAD.row, h: box.h };
       aisles.push({ ...a, box, name });
+    }
+  } else {
+    // From the front (DV-026), each empty line of tiles is a gap as tall as a
+    // line of racks, and each empty column one a rack wide: the band fills the
+    // gap from the frames of the lines either side (or the columns), and runs
+    // as far along as the racks either side reach on their own tiles, since
+    // from the front no footprint covers more. The name is in the empty lines
+    // themselves. Counted from the front's own grid, which no footprint
+    // reaches past but an extent= or a device on the floor may (DV-024).
+    // A line's place on the page, from the top of its row band to the
+    // bottom of its padding; a column's, from a rack's left edge to its right.
+    const lineAt = (i) => gridY + i * rowPitch;
+    const lineFull = rowPitch - rowGap;
+    const colAt = (i) => gridX + i * colPitch;
+    for (const a of tileAisles(t, { rowMin, rowMax, colMin, colMax })) {
+      const across = a.along === 'x';
+      const { from, to } = a;
+      const { start, end } = a.own;
+      let box;
+      let name;
+      if (across) {
+        const x = colAt(start);
+        const w = colAt(end) + RACK_W - x;
+        box = { x, y: lineAt(from) - rowGap, w, h: lineAt(to + 1) - lineAt(from) + rowGap };
+        name = { x, y: lineAt(from), w, h: lineAt(to) + lineFull - lineAt(from) };
+      } else {
+        const y = lineAt(start);
+        const h = lineAt(end) + lineFull - y;
+        box = { x: colAt(from) - colGap, y, w: colAt(to + 1) - colAt(from) + colGap, h };
+        name = { x: colAt(from), y, w: colAt(to) + RACK_W - colAt(from), h };
+      }
+      aisles.push({ ...a, from, to, start, end, own: { start, end }, box, name });
     }
   }
 
@@ -919,7 +962,7 @@ function tileLayout(room, kids, isVisible, plan) {
   };
   // What the renderer and the picker need: the frames to draw first, what to
   // draw whole over them (closed rows under the racks, so a rack is never
-  // hidden), the grid, for its letters and numbers, and from above its aisles.
+  // hidden), the grid, for its letters and numbers, and its aisles.
   room.tileView = {
     levels,
     items: [...closed, ...racks, ...beside],

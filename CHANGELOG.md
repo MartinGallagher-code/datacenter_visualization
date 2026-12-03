@@ -12,6 +12,29 @@ command-line tools**. A file that loads today loads on every later 1.x. The
 JavaScript modules are internal: they are read, forked and patched freely, but
 their shapes are not a promise.
 
+## 1.73.0 — 2026-12-03
+
+Hot and cold aisles from the front as well (DV-026). Its pull request was
+opened as 1.71.0; DV-024 merged first and took 1.71.0 and 1.72.0, so this
+is 1.73.0.
+
+- **The front view marks the same aisles as the plan view.** Where racks say
+  which way they face (`facing=`), an aisle between two lines of racks is
+  tinted blue and named "cold aisle", or tinted red and named "hot aisle",
+  in the gap where its empty lines are drawn from the front: an empty row of
+  tiles is a band as tall as a line of racks between the rows' frames either
+  side, and an empty column a band one rack wide.
+- **Hot, cold or neither is decided exactly as from above**, footprints and
+  all, so the two views never disagree: racks that face both ways, face
+  along it, or do not say which way they face leave it unmarked. From the
+  front a rack stands only on its own tile, so the band runs as far along as
+  the racks either side stand, under every `tile_start=` corner, and stays
+  in its gap where an `extent=`, an `outline=` or a device on the floor
+  (1.71.0, 1.72.0) makes the grid bigger than its racks.
+- From the front no rack has a front bar, and a file without `facing=`
+  draws exactly as before from either side. In `examples/tiles.dc` row S is
+  now a cold aisle from the front too.
+
 ## 1.72.0 — 2026-12-03
 
 Equipment of any kind stands on a tile room's floor (DV-024, on the owner's
