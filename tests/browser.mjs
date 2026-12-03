@@ -4192,6 +4192,68 @@ await test('facing=: hot and cold aisles from the front', async () => {
      'the cold aisle fills the gap between rows A and C');
 }, { url: '?layout=examples/tiles.dc&view=front' });
 
+// Export plan (DV-025): the tile rooms saved as a drawing. What the page
+// saves is exactly what js/floorplan.js -- which tests/run.mjs checks line by
+// line -- makes of the same file, so here it is the wiring that is tested:
+// the menu, the file's name, the download, and that nothing on top of the
+// layout reaches the drawing.
+const exportControl = () => page.evaluate(() => {
+  const s = document.querySelector('#btn-export');
+  return { value: s.value, disabled: s.disabled, title: s.title };
+});
+const exportPlan = async (format) => {
+  const [saved] = await Promise.all([page.waitForEvent('download'), page.selectOption('#btn-export', format)]);
+  return { name: saved.suggestedFilename(), text: readFileSync(await saved.path(), 'utf8') };
+};
+
+await test('Export plan: the tile rooms as a DXF and an SVG sheet', async () => {
+  const { parseLayout: parse } = await import(join(root, 'js/parse.js'));
+  const { floorPlan, toDXF, toSVG, today } = await import(join(root, 'js/floorplan.js'));
+  const before = await exportControl();
+  eq([before.value, before.disabled], ['', false], 'a layout with a tile room offers Export plan');
+  const dxf = await exportPlan('dxf');
+  eq(dxf.name, 'HC42-floor-plan.dxf', 'the DXF is saved as the room’s floor plan');
+  // The date is the page's today; the suite's clock may have just passed midnight.
+  const date = (/\b\d{4}-\d{2}-\d{2}\b/.exec(dxf.text) || [])[0];
+  ok(date === today() || date === today(new Date(Date.now() - 864e5)), `dated today  (${date})`);
+  const plan = floorPlan(parse(readFileSync(join(root, 'examples/tiles.dc'), 'utf8')), { date, file: 'examples/tiles.dc' });
+  ok(dxf.text === toDXF(plan), 'byte for byte the DXF the module makes of the same file');
+  eq((await exportControl()).value, '', 'and the menu reads Export plan… again');
+  const svg = await exportPlan('svg');
+  eq(svg.name, 'HC42-floor-plan.svg', 'the SVG sheet, likewise');
+  ok(svg.text === toSVG(plan), 'byte for byte the module’s SVG');
+
+  // Results, the filter and the view change nothing.
+  await drop('r.tsv', '!test temp_c unit=C\ntemp_c\tAI_HC_42_R154_73\t61.2\n');
+  await page.waitForTimeout(400);
+  ok((await cardNames()).length > 0, 'results loaded on top');
+  await page.fill('#filter', 'R154');
+  await page.waitForTimeout(300);
+  await key('p');
+  await page.waitForTimeout(300);
+  eq((await planButton()).text, 'Front view', 'filtered, and seen from above');
+  ok((await exportPlan('dxf')).text === dxf.text && (await exportPlan('svg')).text === svg.text,
+     'and the files are the same as before');
+
+  // A tile room with nothing on its floor: reported, nothing saved.
+  await openLayout('dc E\n  room H layout=tiles\n    row A\n');
+  let saved = false;
+  const onDownload = () => { saved = true; };
+  page.on('download', onDownload);
+  await page.selectOption('#btn-export', 'dxf');
+  await page.waitForTimeout(400);
+  page.off('download', onDownload);
+  const report = await page.evaluate(() => document.querySelector('#notices').innerText);
+  ok(!saved && /Export plan: nothing stands on a tile in room H/.test(report),
+     `a tile room with nothing in it is reported, and nothing saved  (${report.slice(0, 160).replace(/\n/g, ' | ')})`);
+  eq((await exportControl()).value, '', 'the menu reads Export plan… again');
+
+  // No tile room, no Export plan.
+  await page.goto(`${base}?layout=examples/small.dc`, { waitUntil: 'networkidle' });
+  const off = await exportControl();
+  ok(off.disabled && /has none/.test(off.title), `a layout with no tile room has it off, saying why  (${off.title})`);
+}, { url: '?layout=examples/tiles.dc' });
+
 // ------------------------------------------------------------------ done
 
 await finish();

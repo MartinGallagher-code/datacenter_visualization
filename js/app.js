@@ -20,6 +20,7 @@ import {
 } from './report.js';
 import { attachHints, renderReference } from './hints.js';
 import { compactLayout, reportLines } from './compact.js';
+import { floorPlan, planFileName, today, toDXF, toSVG } from './floorplan.js';
 import { layoutFromHosts, matchesPattern, recordsSince, tailRecords } from './tsv.js';
 import { routesBetween } from './paths.js';
 import {
@@ -529,6 +530,14 @@ function syncPlanButton() {
     : state.plan
       ? 'Draw the tile rooms from the front again, each rack with its devices in their slots (P)'
       : 'Draw the layout=tiles rooms from above, as a floor plan: each rack the square of its tile (P)';
+  // Export plan (DV-025) draws the same rooms, so it is off by the same rule.
+  const exporter = $('btn-export');
+  if (exporter) {
+    exporter.disabled = !tiles;
+    exporter.title = tiles
+      ? 'Save the layout=tiles rooms as a floor plan drawing, to scale in millimetres: DXF for a CAD program, or an SVG sheet to print'
+      : 'Export plan draws layout=tiles rooms, and this layout has none';
+  }
 }
 
 /**
@@ -3627,6 +3636,25 @@ $('editor-compact').addEventListener('click', () => {
 $('editor-download').addEventListener('click', () => {
   const text = $('editor').hidden ? state.layoutText : $('editor-text').value;
   saveText(`${(state.model.title || 'layout').replace(/[^\w.-]+/g, '_')}.dc`, text);
+});
+
+// Export plan (DV-025): the tile rooms as a drawing, DXF or an SVG sheet,
+// made by floorplan.js from the layout alone -- what is loaded on top of it,
+// filtered, closed or picked changes nothing -- exactly as tools/dcplan
+// makes it. The menu goes back to its title once the file is handed over.
+$('btn-export').addEventListener('change', (e) => {
+  const menu = e.target;
+  const format = menu.value;
+  menu.value = '';
+  if (format !== 'dxf' && format !== 'svg') return;
+  try {
+    const plan = floorPlan(state.model, { date: today(), file: state.layoutName || '' });
+    const text = format === 'dxf' ? toDXF(plan) : toSVG(plan);
+    saveText(planFileName(plan, state.model, format), text, format === 'dxf' ? 'application/dxf' : 'image/svg+xml');
+  } catch (err) {
+    note('warn', `Export plan: ${err.message}`);
+    showWarnings();
+  }
 });
 
 // --------------------------------------------------------------------- theme

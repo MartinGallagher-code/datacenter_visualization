@@ -19,7 +19,7 @@ hostnames on request.
 
 No build step, no dependencies, no server-side anything. Static files only.
 
-Current version **1.73.0** — see [CHANGELOG.md](CHANGELOG.md). One number
+Current version **1.74.0** — see [CHANGELOG.md](CHANGELOG.md). One number
 covers the viewer, the file formats and the tools; the formats are the
 compatibility promise, so a file that loads today loads on every later 1.x
 ([how a release is cut](docs/releasing.md)).
@@ -59,7 +59,9 @@ http://localhost:8000/?layout=examples/small.dc&results=examples/small-results.t
 Try the scale test: `?layout=examples/mega.dc` is a ~256,000-element
 campus with ~560,000 cables, described in 45 lines. A hall laid out by its
 floor tiles opens seen from above with `&view=plan`:
-`?layout=examples/tiles.dc&view=plan` (see [the plan view](#from-above-the-plan-view)).
+`?layout=examples/tiles.dc&view=plan` (see [the plan view](#from-above-the-plan-view)),
+and **Export plan** saves it as a drawing to scale, a DXF for CAD or an SVG
+sheet to print ([on paper](#on-paper-the-floor-plan-as-a-drawing-dxf-and-svg)).
 
 Or write a layout from nothing: **Edit layout** opens an editor under the
 canvas that re-parses on every keystroke, so the floor plan, a per-kind tally
@@ -594,6 +596,9 @@ instead, as a floor plan:
   from the front either way, and a layout with no `layout=tiles` room has
   the button turned off. A `?view=` that is neither `plan` nor `front` is
   reported, and the front view is drawn.
+- **To print it, or open it in a CAD program**, use **Export plan** beside
+  the button: the same rooms as a drawing to scale, in DXF or as an SVG
+  sheet ([on paper](#on-paper-the-floor-plan-as-a-drawing-dxf-and-svg)).
 
 #### How big: `tile=` and `footprint=`
 
@@ -823,6 +828,87 @@ nothing under it:
   on its line is reported and ignored: it goes on the line of each rack or
   device in it. A `node` is the one exception, as before: one outside a
   rack stands on its tile whatever is under it.
+
+#### On paper: the floor plan as a drawing (DXF and SVG)
+
+The plan view is a picture of the screen: the viewer's colours, what is in
+view, in the canvas's own units. **Export plan**, in the top bar beside Plan
+view (and [`dcplan`](#dcplan--the-floor-plan-as-a-drawing) from the command
+line), saves the tile rooms as a drawing instead, the way a facilities or CAD
+team draws a hall:
+
+- **Floor plan as DXF (for CAD)** — AutoCAD R12 DXF, the oldest and most
+  widely read version of the format (AutoCAD, BricsCAD, DraftSight,
+  LibreCAD, QCAD and Visio all import it), in millimetres, every shape on a
+  named layer (below), so it can be measured, turned layer by layer on and
+  off, or dropped into a building plan.
+- **Floor plan as an SVG sheet (to print)** — the same drawing on an A3
+  sheet sized in millimetres: printed at 100%, or to PDF, it is at the scale
+  its title block states. Each layer is a group, which Inkscape shows as a
+  layer.
+
+What is on it, room by room:
+
+- **Every rack at its real size, from its tile.** A tile is as big as the
+  room's [`tile=`](#how-big-tile-and-footprint) says — 600 mm where it says
+  nothing, which the sheet's notes say — and a rack is its
+  [`footprint=`](#how-big-tile-and-footprint) from the tile it names, the
+  corner of its footprint, the way `tile_start=` runs the letters and
+  numbers. So a rack with `footprint=800x1200mm` measures 800 x 1200 in the
+  file, and racks on neighbouring tiles touch, with none of the plan view's
+  gap between them. Tile A1 is where the viewer draws it, and north is the
+  top of the sheet, as in [the plan view](#which-way-racks-face-facing-and-hot-and-cold-aisles).
+- **A clean drawing**: a white sheet, black and grey line work in a few
+  weights, the floor's tiles a faint grid, each rack an outlined rectangle
+  with its name. A long name is printed in two lines on the sheet
+  (`AI_HC_42_` over `P150_56`), cut where it has a break, so it can be read;
+  in the DXF it stays one piece of text a CAD program can search for.
+- **What the room line and the racks say about the floor**: a rack's
+  [front](#which-way-racks-face-facing-and-hot-and-cold-aisles) as a heavy
+  line just inside the edge it faces; a hot or cold aisle as a dashed area
+  named HOT AISLE or COLD AISLE; the [walls](#the-floor-itself-extent-outline-columns-doors-and-nogo)
+  round the outline, each door an opening in its wall with its leaf and
+  swing (two leaves from a door two tiles wide), a door on no wall a tile
+  marked DOOR; each column a filled square with a cross; tiles kept clear
+  hatched and named NO-GO; and [equipment on the floor](#equipment-on-the-floor-a-device-at-its-tile)
+  its footprint, with its name and its `role=` (or kind) under it.
+- **Round it**: the row letters down both sides and the tile numbers along
+  the top and bottom, each on its tile (every 2nd, 5th, 10th ... where the
+  tiles are too small on paper for every one); the overall dimensions, in
+  millimetres, or in feet and inches for a room whose `tile=` is in inches
+  or feet; and the room's name above it.
+- **The sheet**: a frame; a north arrow; a scale bar, in metres (in feet
+  where every room's tile is in inches or feet), with the scale written
+  under it; notes; and a title block — the site, the room, FLOOR PLAN, the
+  scale, the sheet, the date, the file it was drawn from and the viewer's
+  version.
+- **The scale is the largest of 1:50, 1:100, 1:200 and 1:500 at which the
+  plan fits the sheet** (1:1000, 1:2000 ... for a hall that fits none of
+  them). A3 landscape is the sheet; `dcplan` can choose A2, A1 or A0 and a
+  scale of its own.
+- **Several tile rooms go on one sheet**, at one scale, side by side or one
+  under another, whichever lets them be larger; `dcplan --room` draws one.
+  A room with nothing on a tile and no `extent=` or `outline=` has nothing
+  to draw, and the notes say so; a room without `layout=tiles` has no place
+  on the floor, and is not drawn.
+- **What has no tile is never drawn at a false place.** The plan view puts
+  a rack with no tile, or a second rack on a taken tile, beside the grid;
+  a drawing to scale has no true place for it, so the notes name it instead:
+  `Not drawn in Hall HC (HC42), having no tile: r3, r4.`
+- **It is drawn from the file alone.** Results loaded on top, the filter,
+  closed rows, hidden racks and picks change nothing, so the same layout
+  gives the same file, but for the date in the title block. Nothing changes
+  in the `.dc` format, and the canvas draws as it did.
+- **The DXF's layers**: `SHEET`, `GRID`, `AISLES-COLD`, `AISLES-HOT`, `NOGO`,
+  `COLUMNS`, `RACKS`, `RACK-FRONTS`, `EQUIPMENT`, `WALLS`, `DOORS`,
+  `RACK-NAMES`, `EQUIPMENT-NAMES`, `GRID-LABELS`, `DIMENSIONS`,
+  `ROOM-NAMES`, `SCALE`, `NOTES` and `TITLE`, each with a colour of its own.
+  The frame and title block are drawn in model space at the scale, so
+  plotting the file at 1:N gives the sheet, and its text is sized for that.
+  A letter beyond ASCII is written as `\U+00FC`, as R12 writes one.
+- **Export plan is turned off**, as Plan view is, in a layout with no
+  `layout=tiles` room. A 2,000-rack hall is drawn in about 20 ms, and the
+  files are about 700 KB (DXF) and 400 KB (SVG).
 
 ### Networks
 
@@ -3325,6 +3411,45 @@ and a compacted layout is a different file, so a run made on the long one
 says it was made on another layout. Every path is the same, so its readings
 still land on the elements they were measured on.
 
+### `dcplan` — the floor plan as a drawing
+
+The viewer's **Export plan**, from the command line: a layout's tile rooms
+as a DXF for a CAD program or an SVG sheet to print, to scale in
+millimetres ([on paper](#on-paper-the-floor-plan-as-a-drawing-dxf-and-svg)
+says what is drawn and how).
+
+```sh
+dcplan hall.dc -o hall.dxf                    # the format from the name
+dcplan hall.dc -o hall.svg --paper A1         # a bigger sheet, a larger scale
+dcplan -f svg --room HC42 < hall.dc > hc42.svg
+dcplan hall.dc -o hall.dxf --scale 1:100 --date 2026-12-01
+tools/dcplan hall.dc -o hall.dxf              # ... or straight from a clone
+```
+
+- **`-f dxf` or `-f svg`**, or `-o` with a name ending `.dxf` or `.svg`;
+  with neither it says which to give.
+- **`--room`** draws one tile room, by its id, name or path; without it,
+  every tile room goes on one sheet.
+- **`--paper`** is A3 (the default), A2, A1 or A0, landscape; **`--scale`**
+  (`1:100` or `100`) draws at that scale instead of the largest of 1:50,
+  1:100, 1:200 and 1:500 that fits, and the notes say when it does not fit.
+- **`--date`** is the date in the title block, today by default; with it,
+  the same file always gives the same bytes, which a build can compare.
+- It writes the same file the viewer saves, byte for byte, given the same
+  date: it is the viewer's own module, [`js/floorplan.js`](js/floorplan.js).
+
+The report, on standard error (`-q` for none), names the room or rooms, the
+scale and the sheet, and then the notes: the tile size assumed, what was
+not drawn for want of a tile. The exit status is 0 when the drawing is
+written; 1 when the file cannot be read, or has no tile room with anything
+on its floor (it says which rooms there are when `--room` names none of
+them); 2 for a mistake on the command line.
+
+Like `dccompact` it is Node, since the viewer's parser is the only `.dc`
+parser: installed with `pip`, `dcplan` runs the viewer's own copy with the
+`node` on `PATH` (Node 18 or later), and says so if there is none. The
+viewer's **Export plan** needs nothing at all.
+
 ## A table you already have
 
 Most monitoring already writes a wide table: a timestamp, a host, and a column
@@ -3618,6 +3743,12 @@ quietly left stale.
 - **Light or dark**: the **Light** button in the top bar turns the panels
   and the floor plan light, for a bright room or a printout, and **Dark**
   turns them back. The choice is kept for next time.
+- **The top bar**, left to right after the filter: **hide non-matching**
+  and **values**; **Plan view** (P), the tile rooms from above;
+  **Export plan…**, the tile rooms saved as a floor plan drawing, DXF or an
+  SVG sheet ([on paper](#on-paper-the-floor-plan-as-a-drawing-dxf-and-svg));
+  **Fit** (F); **Load files…**; **Edit layout**; **Light**/**Dark**;
+  **Restart**; and the notices chip, when there are any.
 - **What connects these?** Shift-click (or Ctrl/⌘-click) elements on the
   floor plan or in the tree to pick them; each pick gets a numbered tag.
   With two or more picked, only the cables between them are drawn: for each
@@ -3804,7 +3935,8 @@ node tests/browser.mjs    # the page, driven in Chromium
 `tests/run.mjs` imports the viewer's modules and tests them directly, runs
 `dcadd`, `dcimport` and `dcfabric` against the fixtures in `tests/fixtures/`,
 `examples/fabric/` and `examples/fabric-links/`, `dccompact` against every example and every plan Build
-from data makes from `examples/live/`, and `dcprobe`
+from data makes from `examples/live/`, `dcplan` against the drawing the
+viewer's module makes, and `dcprobe`
 against the machine it is on, and checks that the version agrees everywhere it
 is written. It also parses
 every `js/*.js` as an ES module, `app.js` included (it is the page itself, so
@@ -3892,6 +4024,9 @@ js/compact.js             the same layout written shorter, and the check that
                           it draws the same: Compact in the editor, and
                           dccompact (js/dccompact.mjs is its command line);
                           what keeps lines apart moved to the details part
+js/floorplan.js           the tile rooms as a drawing to scale: Export plan
+                          in the top bar, and dcplan (js/dcplan.mjs is its
+                          command line); DXF and an SVG sheet, no DOM
 js/dclinks.mjs            the .dc half of dcfabric links: each table name
                           found with the viewer's parser, and the check that
                           the file written is the old one plus its cables
@@ -3899,13 +4034,14 @@ js/version.js             the project's version; python/dcviz/__init__.py
                           carries the other half and tests/run.mjs pins them
 python/dcviz/             the Python side: dcadd, dcimport, dcfabric, dcprobe
                           and `dcviz serve`, which is what `pip install`
-                          ships. Stdlib only. Its dccompact runs
-                          js/dccompact.mjs with Node, and dcfabric links
-                          js/dclinks.mjs.
-tools/dcadd, tools/dcimport, tools/dcfabric, tools/dcprobe, tools/dccompact
-                          two-line shims that run those from a clone with
+                          ships. Stdlib only. Its dccompact and dcplan run
+                          js/dccompact.mjs and js/dcplan.mjs with Node, and
+                          dcfabric links js/dclinks.mjs.
+tools/dcadd, tools/dcimport, tools/dcfabric, tools/dcprobe, tools/dccompact,
+tools/dcplan              two-line shims that run those from a clone with
                           nothing installed, so the copy that ships and the
-                          copy that runs are one file (dccompact's is Node)
+                          copy that runs are one file (dccompact's and
+                          dcplan's are Node)
 pyproject.toml            packaging (hatchling; no runtime dependencies)
 CHANGELOG.md              what changed, per version
 docs/releasing.md         how a release is cut, and the one manual PyPI step
