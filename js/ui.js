@@ -21,7 +21,7 @@ import {
 } from './traffic.js';
 import { bindProblem, MTUS, RUN_LABELS, RUN_TOOLS, runScript, runTar, scriptName, tarball, tarName } from './runfiles.js';
 import { foldAll, foldRuns, makeFold, pane, setNote } from './fold.js';
-import { facingOf } from './parse.js';
+import { facingOf, shiftText, tileRowLetters } from './parse.js';
 
 // The formatters live with formatGbps in traffic.js, where modules that need
 // no page can reach them; the page's callers still find them here.
@@ -3844,6 +3844,14 @@ export function renderInspector(state, host, actions) {
     structural.append(el('dt', null, 'front'));
     const from = facing.from === node ? '' : ` · from ${facing.from.kind} ${facing.from.name}`;
     structural.append(el('dd', null, `${facing.side}: its ${FRONT_EDGES[facing.side]} edge from above${from}`));
+  }
+  // Where shift= moved it (DV-027): the tile it is drawn on, then the one its
+  // line gives -- an inventory's, as written -- and what moved it there.
+  if (node.tile && node.tileGiven) {
+    const tile = ({ row, col }) => `${tileRowLetters(row)}${col}`;
+    const by = node.tileShift.from.map((p) => (p === node ? 'its own shift=' : `${p.kind} ${p.name}`)).join(' and ');
+    structural.append(el('dt', null, 'tile'));
+    structural.append(el('dd', null, `${tile(node.tile)} · ${tile(node.tileGiven)} on its line, moved ${shiftText(node.tileShift)} by ${by}`));
   }
   // Cables hang off the leaf devices, so a rack or a room has none of its own:
   // summarise the whole subtree instead, split into the ones that stay inside

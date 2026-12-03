@@ -12,6 +12,35 @@ command-line tools**. A file that loads today loads on every later 1.x. The
 JavaScript modules are internal: they are read, forked and patched freely, but
 their shapes are not a promise.
 
+## 1.77.0 — 2026-12-03
+
+Moving what is on the floor (DV-027): `shift=`, for rack tiles an inventory
+gives at another corner of the rack.
+
+- **`shift=` on a tile room's line, on any container in it, or on the line
+  of a rack or a device on the floor** moves everything beneath it that
+  stands on a tile by whole tiles: `shift=north`, `shift=west:2`,
+  `shift=north,west:2`. The directions are `facing=`'s, on the page as the
+  plan is drawn, so `tile_start=` turns them as it turns `facing=`.
+- It is for NetBox's tiles, which are a rack's front left, seen from its
+  face, where the viewer counts a footprint from its corner nearest tile A1:
+  a row of 2x2 racks facing south takes `shift=north`, and one facing north
+  `shift=west`, and the tiles go in as NetBox gives them.
+- **Shifts add up**, from a rack's own line to its room's. `shift=` is not
+  inherited as an ordinary attribute is.
+- **Everything that uses the tile follows**: one rack per tile, footprints,
+  the floor's columns, doors and no-go tiles, the plan and front views, the
+  hot and cold aisles, and the DXF, PDF and SVG that Export plan and `dcplan`
+  write. The inspector shows the tile a rack is drawn on, and the tile its
+  line gives with what moved it there.
+- A rack moved off the floor is reported and drawn beside the grid. A value
+  that is not a direction, and `shift=` on a line inside a rack, are reported
+  and ignored. Outside a tile room `shift=` is a note, as `footprint=` is. A
+  `#~detail` line may not set it, and `dccompact` keeps it on its line.
+- A file without `shift=` draws exactly as before.
+- Built on 1.76.0 (DV-025, pull request #113), whose floor plan drawing it
+  moves racks on.
+
 ## 1.76.0 — 2026-12-03
 
 The floor plan drawing, third round (DV-025, the same pull request as 1.74.0

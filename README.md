@@ -19,7 +19,7 @@ hostnames on request.
 
 No build step, no dependencies, no server-side anything. Static files only.
 
-Current version **1.76.0** — see [CHANGELOG.md](CHANGELOG.md). One number
+Current version **1.77.0** — see [CHANGELOG.md](CHANGELOG.md). One number
 covers the viewer, the file formats and the tools; the formats are the
 compatibility promise, so a file that loads today loads on every later 1.x
 ([how a release is cut](docs/releasing.md)).
@@ -464,7 +464,10 @@ is instead: each rack stands at its floor tile, from two values on the
 rack's own line — `tile_row=`, the letters down the side of the hall, and
 `tile_col=`, the tile number along the top. Where the rack is listed in the
 file makes no difference, and nothing is read out of its name: a NetBox
-export writes the two values, and the viewer reads only those.
+export writes the two values, and the viewer reads only those. (NetBox's
+tile is a rack's front left, seen from its face; for a rack bigger than one
+tile, [`shift=`](#moving-what-is-on-the-floor-shift) turns that into the
+corner the viewer counts from.)
 
 ```
 dc B42 name="Building 42"
@@ -632,7 +635,9 @@ put the real sizes in:
 - **The tile a rack names is the corner of its footprint**, and the
   footprint runs on from it along the numbers and the letters — right and
   down the page from the top-left corner, and whichever way `tile_start=`
-  turns them otherwise. In the example, Q157 covers Q157 and R157.
+  turns them otherwise. In the example, Q157 covers Q157 and R157. An
+  inventory that gives another corner — NetBox gives the front left — is
+  put right with [`shift=`](#moving-what-is-on-the-floor-shift).
 - **From above, a rack is drawn as big as it is.** A footprint in tiles
   covers its tiles exactly, as that many racks' squares side by side would;
   one in real units is drawn at its real size from its own tile, so the
@@ -728,6 +733,70 @@ into. `facing=` says it, on a rack or once on its row:
   line; a [`model`](#device-models-a-datasheet-written-once) line may give it.
 - In `examples/tiles.dc` rows R and T face each other across the empty row S,
   which both views mark as a cold aisle.
+
+#### Moving what is on the floor: `shift=`
+
+The tile a rack names is the corner of its footprint nearest tile A1. An
+inventory may give another corner: NetBox gives every rack its **front-left
+tile, seen looking at its face**. For a rack one tile big that is the same
+tile; for a bigger one it is not, and rows that stand level on the floor
+come out out of line. `shift=` moves everything beneath it by whole tiles,
+so the inventory's tiles go in as they are given:
+
+```
+  room HC layout=tiles tile=600mm
+    row N facing=south shift=north      # NetBox B1: drawn at A1
+      rack N01 grid=B1 footprint=2x2
+      rack N02 grid=B3 footprint=2x2
+    row S facing=north shift=west       # NetBox D2: drawn at D1
+      rack S01 grid=D2 footprint=2x2
+      rack S02 grid=D4 footprint=2x2
+```
+
+N01 and S01 then stand level, across a cold aisle in row C.
+
+- **The value is a direction**, for one tile, or a direction, a colon and
+  a number of tiles: `shift=north`, `shift=west:2`. Several, with commas
+  between, add up: `shift=north,west:2`. The directions are `facing=`'s:
+  `north`, `south`, `east` and `west`, or `up`, `down`, `right` and `left`,
+  **on the page as the plan is drawn**, so under every `tile_start=` north
+  is up the page.
+- **It goes on a tile room's line, on any container in it** (a row, or any
+  other kind), **or on the line of a rack or a device on the floor**, and
+  moves everything beneath it that stands on a tile.
+- **Shifts add up**: a rack moves by its own `shift=` and that of every line
+  above it, up to its room's. `shift=` is not inherited as other attributes
+  are, so a row's does not appear among its racks' own.
+- **Everything that uses the tile follows**: one rack per tile and the tiles a
+  footprint covers, the floor's columns, doors and no-go tiles, the plan view,
+  the front view, hot and cold aisles, and the drawing
+  [Export plan](#on-paper-the-floor-plan-as-a-drawing-dxf-pdf-and-svg) and
+  [`dcplan`](#dcplan--the-floor-plan-as-a-drawing) write. A message about a
+  tile names the one it was moved to, and the one its line gives.
+- **The inspector shows both tiles**: `tile  D1 · D2 on its line, moved 1 tile
+  west by row S`, so the inventory's stays in view.
+- **A rack moved off the floor** (before row A or tile 1, or past the last
+  tile) is reported on its line and drawn beside the grid.
+- **How far is up to the file**: the viewer does not work out the
+  inventory's corner from `facing=` and `footprint=`. For NetBox's front-left
+  tile and a rack `footprint=WxD`, with tile A1 at the top left:
+
+  | `facing=` | NetBox's tile is the footprint's | `shift=` |
+  |---|---|---|
+  | south | bottom left | `north:D-1` |
+  | north | top right | `west:W-1` |
+  | east | bottom right | `north:D-1,west:W-1` |
+  | west | top left | none |
+
+  So a row whose racks are all 2x2 needs one `shift=`; a rack of another
+  size in it takes its own (which adds to its row's).
+- A value it cannot read, and `shift=` on a line inside a rack (the rack
+  stands on the floor for what is in it), are reported on their line and
+  ignored. Outside a tile room `shift=` is a note, as `footprint=` is.
+  A `#~detail` line may not set it, since it changes the plan; `dccompact`
+  keeps it on its line; a [`model`](#device-models-a-datasheet-written-once)
+  line may give it.
+- A file without `shift=` draws exactly as before.
 
 #### The floor itself: `extent=`, `outline=`, `columns=`, `doors=` and `nogo=`
 

@@ -56,13 +56,15 @@ const DEFAULT_CAP = 2000000;
 // A rack's tile_row= and tile_col= are where that rack stands, its
 // footprint= how much floor it covers, and a room's layout=, tile_start=,
 // tile= and floor (extent=, outline=, columns=, doors=, nogo=) how that room
-// is drawn: none of them says anything about what is inside. Nor does cell=,
+// is drawn: none of them says anything about what is inside. shift= moves
+// what is beneath it, but by adding up every line's (shiftOf), not by being
+// passed down: inherited, a row's shift= and its rack's would be one. Nor does cell=,
 // the cell an element takes in its parent's grid: inherited, a room's cell=3
 // would put every row and rack in it at cell 3 of their own grids.
 const NON_INHERITED = new Set([
   'id', 'name', 'at', 'u', 'w', 'cols', 'dir', 'gap', 'label', 'size', 'seq', 'align', 'cables', 'if', 'gbps', 'pps',
   'buffer', 'ports', 'breakout', 'latency', 'stream', 'cpugbps', 'rxcost', 'busy', 'cores', 'addr',
-  'layout', 'tile_start', 'tile_row', 'tile_col', 'grid', 'cell', 'tile', 'footprint',
+  'layout', 'tile_start', 'tile_row', 'tile_col', 'grid', 'cell', 'tile', 'footprint', 'shift',
   'extent', 'outline', 'columns', 'doors', 'nogo',
 ]);
 
@@ -599,6 +601,99 @@ function checkFacing(attrs, what, model, line) {
   }
 }
 
+// Moving what stands on the floor (DV-027): shift= on a tile room's line, on
+// any container in it, or on the line of a rack or a device on the floor
+// moves everything beneath it that stands on a tile, by whole tiles. An
+// inventory such as NetBox gives a rack big enough for several tiles the tile
+// at its front left, seen from its face, where the viewer counts a footprint
+// from its corner nearest tile A1; a row's shift= takes the one to the other,
+// so its tiles are pasted in as given. The directions are facing='s, on the
+// page as it is drawn, so tile_start= turns them as it turns facing=. Shifts
+// add up, from a rack's own line to its room's, so shift= is not inherited as
+// an ordinary attribute is: the lines that say so are found by shiftOf.
+
+/**
+ * A shift= value as how far it moves things on the page: { east, south },
+ * in tiles, either of which may be negative (west, north). It is a direction
+ * -- one tile -- or a direction, a colon and a number of tiles, and several
+ * with commas between add up: north, west:2, north,west:2. Returns null for
+ * anything else.
+ */
+export function readShift(raw) {
+  let east = 0;
+  let south = 0;
+  for (const part of String(raw ?? '').split(',')) {
+    const m = /^\s*([a-z]+)\s*(?::\s*(\d+))?\s*$/i.exec(part);
+    const side = m ? facingSide(m[1]) : null;
+    if (!side) return null;
+    const n = m[2] === undefined ? 1 : Number(m[2]);
+    if (n < 1 || n > TILE_COL_MAX) return null;
+    if (side === 'north') south -= n;
+    else if (side === 'south') south += n;
+    else if (side === 'east') east += n;
+    else east -= n;
+  }
+  return { east, south };
+}
+
+/** A shift as words: "1 tile west", "2 tiles north and 1 tile east", or "nowhere". */
+export function shiftText({ east, south }) {
+  const tiles = (n, way) => `${n} tile${n === 1 ? '' : 's'} ${way}`;
+  const parts = [];
+  if (south) parts.push(tiles(Math.abs(south), south < 0 ? 'north' : 'south'));
+  if (east) parts.push(tiles(Math.abs(east), east < 0 ? 'west' : 'east'));
+  return parts.join(' and ') || 'nowhere';
+}
+
+/**
+ * How far an element on a tile room's floor is moved: the shift= on its own
+ * line and on every line above it, up to its room's line, added up. Returns
+ * { east, south, from }, from being the lines that said so, nearest first,
+ * or null when none did. A value that cannot be read moves nothing (its line
+ * has reported it).
+ */
+export function shiftOf(el) {
+  let east = 0;
+  let south = 0;
+  const from = [];
+  for (let p = el; p; p = p.parent) {
+    const s = p.attrs && p.attrs.shift !== undefined ? readShift(p.attrs.shift) : null;
+    if (s) {
+      east += s.east;
+      south += s.south;
+      from.push(p);
+    }
+    if (p.kind === 'room') break;
+  }
+  return from.length ? { east, south, from } : null;
+}
+
+/**
+ * Checks shift= on a line inside a tile room: a value that cannot be read, or
+ * one on a line inside a rack -- the rack stands on the floor for everything
+ * in it -- is reported and moves nothing. Outside a tile room shift= is a
+ * note, as footprint= and tile= are there, and nothing is said about it.
+ */
+function checkShift(el, attrs, what, model, line) {
+  const raw = attrs.shift;
+  if (raw === undefined) return;
+  let room = null;
+  let inRack = null;
+  for (let p = el; p; p = p.parent) {
+    if (p !== el && p.kind === 'rack' && !inRack) inRack = p;
+    if (p.kind === 'room') { room = p; break; }
+  }
+  if (!room || !room.tiles) return;
+  if (!readShift(raw)) {
+    warnOnce(model, `shift\u0000${line}\u0000${raw}`, `line ${line}: ${what}: shift=${raw} is not a direction -- write north, `
+      + 'south, east or west (or up, down, right or left on the page), with :N for more than one tile, and commas '
+      + 'between several, as shift=north or shift=west:2,north -- ignored, as if it were not written');
+  } else if (inRack) {
+    warnOnce(model, `shift\u0000${line}`, `line ${line}: ${what}: shift= moves what stands on the floor, and this `
+      + `${el.kind} is in rack "${inRack.id}", which stands on the floor for it -- ignored; it goes on the rack's line, or its row's`);
+  }
+}
+
 // The floor of a tile room itself (DV-024), on its line: how big it is --
 // extent=, one rectangle of tiles -- its shape where that is not a rectangle
 // -- outline=, the rectangles it is made of -- and what is on it that is not
@@ -1021,8 +1116,8 @@ function placeOnTile(el, attrs, what, model, line, leaf = true) {
     warnOnce(model, `tnone\u0000${line}`, `line ${line}: ${kind} ${what} in ${where} ${has} ${beside}`);
     return;
   }
-  const row = tileRowNumber(rowRaw);
-  const col = tileColNumber(colRaw);
+  let row = tileRowNumber(rowRaw);
+  let col = tileColNumber(colRaw);
   let bad = false;
   if (row === null || row === 'range') {
     warnOnce(model, `trow\u0000${line}\u0000${rowRaw}`, `line ${line}: ${kind} ${what}: ${rowSaid} `
@@ -1037,6 +1132,27 @@ function placeOnTile(el, attrs, what, model, line, leaf = true) {
     bad = true;
   }
   if (bad) return;
+  // Moved by shift= (DV-027), its own and every line's above it to the room's,
+  // before anything else uses the tile: the page's directions are turned to
+  // letters and numbers the way tile_start= runs them. A rack moved off the
+  // floor has no tile to stand on.
+  const moved = shiftOf(el);
+  let given = null;
+  if (moved && (moved.east || moved.south)) {
+    const to = {
+      row: row + (room.tiles.flipY ? -moved.south : moved.south),
+      col: col + (room.tiles.flipX ? -moved.east : moved.east),
+    };
+    if (to.row < 1 || to.col < 1 || to.row > TILE_ROW_LETTERS * 26 || to.col > TILE_COL_MAX) {
+      const by = moved.from.map((p) => (p === el ? 'its own line' : `${p.kind} "${p.id}"`)).join(' and ');
+      warnOnce(model, `tshift\u0000${line}`, `line ${line}: ${kind} ${what}: tile ${tileName(row, col)} moved `
+        + `${shiftText(moved)} (shift= on ${by}) is off the floor, before row A or tile 1 or past the last tile -- drawn beside the grid`);
+      return;
+    }
+    given = { row, col };
+    row = to.row;
+    col = to.col;
+  }
   // A footprint runs from the rack's own tile along the numbers and the
   // letters; one that would run off the end of either is not used.
   if (el.span && (col + el.span.cols - 1 > TILE_COL_MAX || row + el.span.rows - 1 > TILE_ROW_LETTERS * 26)) {
@@ -1057,10 +1173,14 @@ function placeOnTile(el, attrs, what, model, line, leaf = true) {
       const first = taken.get(key);
       if (!first) continue;
       const tile = `${tileRowLetters(r)}${c}`;
-      const mine = r === row && c === col ? 'is on' : 'covers';
+      const own = r === row && c === col;
+      const mine = own ? 'is on' : 'covers';
       const theirs = first.tile.row === r && first.tile.col === c ? 'already is' : 'already covers it';
       const per = kind === 'rack' && first.kind === 'rack' ? 'one rack per tile' : 'one rack or device per tile';
-      warnOnce(model, `ttaken\u0000${line}\u0000${key}`, `line ${line}: ${kind} "${el.id}" ${mine} tile ${tile} `
+      // A rack moved by shift= is named at the tile it was moved to, and where from.
+      const from = given ? tileName(given.row, given.col) : '';
+      const at = !given ? '' : own ? ` (moved there from ${from} by shift=)` : ` (from its tile ${tileName(row, col)}, moved there from ${from} by shift=)`;
+      warnOnce(model, `ttaken\u0000${line}\u0000${key}`, `line ${line}: ${kind} "${el.id}" ${mine} tile ${tile}${at} `
         + `in ${where}, and ${first.kind} "${first.id}"${first.line ? ` (line ${first.line})` : ''} ${theirs} -- `
         + `${per}, so "${el.id}" is drawn beside the grid`);
       return;
@@ -1071,6 +1191,11 @@ function placeOnTile(el, attrs, what, model, line, leaf = true) {
   }
   (device ? room.tiles.devices : room.tiles.racks).push(el);
   el.tile = { row, col };
+  // Where its line put it, and what moved it, for the inspector.
+  if (given) {
+    el.tileGiven = given;
+    el.tileShift = moved;
+  }
   // Standing where the room's floor says nothing should (DV-024): reported,
   // and drawn there all the same.
   if (room.tiles.floor) checkFloor(el, { r0: row, c0: col, r1: row + rows - 1, c1: col + cols - 1 }, room.tiles.floor, where, model, line);
@@ -1455,6 +1580,7 @@ function materialize(syn, parent, model) {
     const el = makeElement(syn.kind, id, key, parent, attrs, ownTags, model);
     if (detail) model.details.elements.set(el, detail);
     readTileRoom(el, attrs, wrote, model, syn.line);
+    checkShift(el, attrs, wrote, model, syn.line);
     placeOnTile(el, attrs, wrote, model, syn.line, !syn.children.length);
     claimCell(el, attrs, wrote, model, syn.line);
     // Which way a rack faces (DV-023): its own facing=, or the nearest one
@@ -1523,13 +1649,13 @@ function materialize(syn, parent, model) {
 // What a details line may not set. On an element: what places it, sizes it,
 // numbers it or decides whether it is made at all -- its details say what it
 // is, never where, so the floor plan is the same with or without them. A
-// rack's tile, footprint= and facing=, its room's layout=, tile_start=,
+// rack's tile, footprint=, facing= and shift=, its room's layout=, tile_start=,
 // tile= and floor (extent=, outline=, columns=, doors=, nogo=), and the cell=
 // an element takes in its parent's grid are where, too.
 // On a cable: its link rule's options, which make the cables.
 export const DETAIL_REFUSED = new Set([
   'id', 'u', 'w', 'at', 'size', 'cols', 'dir', 'gap', 'align', 'seq', 'if', 'cables', 'model',
-  'layout', 'tile_start', 'tile_row', 'tile_col', 'grid', 'cell', 'spread', 'tile', 'footprint', 'facing',
+  'layout', 'tile_start', 'tile_row', 'tile_col', 'grid', 'cell', 'spread', 'tile', 'footprint', 'facing', 'shift',
   'extent', 'outline', 'columns', 'doors', 'nogo',
 ]);
 export const CABLE_DETAIL_REFUSED = LINK_OPTS;

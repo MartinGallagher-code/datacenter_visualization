@@ -64,6 +64,7 @@ const ELEMENT_KEYS = [
   ['tile=', 'how big a floor tile is, on a layout=tiles room line: tile=600mm, 60cm, 0.6m, 24in or 2ft -- the plan view is drawn to it'],
   ['footprint=', 'the floor a rack (or a device outside any rack) covers in a layout=tiles room, across then deep: footprint=1x2 tiles, or footprint=600x1200mm'],
   ['facing=', 'which way a rack’s front is from above: north, south, east or west (up, down, right, left on the page); on a row, every rack in it'],
+  ['shift=', 'moves every rack and device beneath it in a layout=tiles room by whole tiles: shift=north, shift=west:2, shift=north,west -- for tiles an inventory gives at another corner, such as NetBox’s front left'],
   ['extent=', 'how big a layout=tiles room is, as two corner tiles: extent=A1..Z40 -- drawn that big, walls round it, whatever stands in it'],
   ['outline=', 'the shape of a layout=tiles room’s floor, as the rectangles of tiles it is: outline=A1..Z20,A21..M40'],
   ['columns=', 'the building’s columns in a layout=tiles room, on their tiles: columns=C5,C12,M5..M6'],
@@ -130,6 +131,8 @@ const SPREADS = ['yes', 'no'];
 const LAYOUTS = ['tiles'];
 const TILE_SIZES = ['600mm', '24in', '500mm', '2ft'];          // the usual raised-floor tiles
 const FOOTPRINTS = ['1x2', '2x2', '600x1200mm', '800x1200mm', '24x48in'];
+// One tile each way, then the forms with a count and with two directions.
+const SHIFTS = [...FACINGS, 'north:2', 'north,west'];
 const SPEEDS = ['1', '10', '25', '40', '100', '200', '400', '800'];   // common port speeds, Gb/s
 
 const IDENT = /^[a-z_][\w-]*$/i;
@@ -273,7 +276,7 @@ export function suggestionsFor(text, caret) {
       if (key) {
         options = valueOptions(key, {
           dir: DIRS, align: ALIGNS, spread: SPREADS, layout: LAYOUTS, tile_start: TILE_STARTS,
-          tile: TILE_SIZES, footprint: FOOTPRINTS, facing: FACINGS,
+          tile: TILE_SIZES, footprint: FOOTPRINTS, facing: FACINGS, shift: SHIFTS,
           seq: [...h.kinds], ...(h.models.size ? { model: [...h.models] } : {}),
         }, h);
       } else {
@@ -453,7 +456,7 @@ const REFERENCE = [
     ['room DH1 spread=yes', 'each row as wide as the room, its racks spaced evenly from edge to edge; inherited by all beneath'],
     ['spread=no', 'not this one or anything beneath it (spread=yes further down turns it on again)', true],
   ]],
-  ['Floor tiles', 'A room with layout=tiles stands each rack, and each device outside a rack, at its floor tile; empty tiles and empty rows of tiles are gaps. None of these inherit but facing=.', [
+  ['Floor tiles', 'A room with layout=tiles stands each rack, and each device outside a rack, at its floor tile; empty tiles and empty rows of tiles are gaps. None of these inherit but facing=, and shift= adds up from the room down.', [
     ['room HC42 layout=tiles', 'racks by floor tile: the room is as big as its outermost racks'],
     ['rack AI_HC_42_R154_73 u=48 tile_row=R tile_col=154', 'on tile R154: row R down the side, tile 154 along the top'],
     ['rack AI_HC_42_R154_73 u=48 grid=R154', 'the same tile as one value: its row letters, then its tile number'],
@@ -467,6 +470,8 @@ const REFERENCE = [
     ['row R facing=south', 'every rack in row R has its front to the south -- the bottom edge from above, drawn as a bar'],
     ['facing=north', 'or south, east, west -- up, down, right, left on the page; a rack’s own wins over its row’s', true],
     ['row T facing=north', 'facing row R across an empty row of tiles: that row is a cold aisle (backs both to it: a hot one)'],
+    ['row S facing=north shift=west', 'every rack in row S drawn one tile west of the tile its line gives: NetBox’s front-left tile, moved to the corner the viewer counts a footprint from'],
+    ['shift=north:2,west', 'two tiles north and one west, on the page as drawn; a rack’s own shift= adds to its row’s and its room’s', true],
     ['room HC42 layout=tiles extent=A1..Z40', 'the room is rows A to Z, tiles 1 to 40, whatever stands in it: drawn that big, with walls round it'],
     ['outline=A1..Z20,A21..M40', 'a floor that is not a rectangle: the rectangles of tiles it is made of', true],
     ['columns=C5,C12,M5..M6', 'the building’s columns, on their tiles: a rack on one is reported', true],
