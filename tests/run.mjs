@@ -3651,7 +3651,12 @@ const segsOf = (cache, net) => {
   eq(notTray(['row R', '  tray T perimeter=1']), [[said('"T"', 'this tray is in row "R"', 4)], 0], 'nor a line in one');
   eq(notTray(['rack r u=42 grid=A1', '  node n at=1 perimeter=1']), [[said('"n"', 'this node is in rack "r"', 4)], 0], 'nor one in a rack');
   eq(notTray(['tray T perimeter=1', '  node n']), [[said('"T"', 'this tray has lines under it')], 0], 'nor a line with lines under it');
-  eq(notTray(['rack a u=42 grid=A1'], 'room H layout=tiles extent=A1..E10 perimeter=1')[0], [said('"H"', 'this is a room', 2)], 'nor the room itself, whose racks do not inherit it');
+  eq(notTray(['rack a u=42 grid=A1'], 'room H layout=tiles extent=A1..E10 perimeter=1')[0], [said('"H"', 'this is a room', 2)], 'nor the room itself');
+  eq(hall(['row R perimeter=1', '  rack a u=42 grid=A1'], 'room H layout=tiles extent=A1..E10 perimeter=1').byKey.get('D/H/R/a').attrsEff.perimeter, undefined,
+     'and what is under a line with perimeter= does not inherit it');
+  const device = hall(['tray PT3 width=300mm', 'tray PT4 u=10 grid=C5']);
+  eq([device.warnings, device.byKey.get('D/H').tiles.trays.length, device.byKey.get('D/H').tiles.devices.map((d) => d.id), T(device, 'PT3').tray],
+     [[], 0, ['PT4'], undefined], 'a line without perimeter= is what it was: a device, beside the grid or on its tile');
   const plain = parseLayout(['dc D', '  room H', '    tray T perimeter=1'].join('\n'));
   eq([plain.warnings, plain.byKey.get('D/H/T').tray, plain.byKey.get('D/H/T').attrsEff.perimeter], [[], undefined, '1'], 'outside a tile room it is a note, and nothing is said');
 
