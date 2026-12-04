@@ -19,7 +19,7 @@ hostnames on request.
 
 No build step, no dependencies, no server-side anything. Static files only.
 
-Current version **2.0.1** — see [CHANGELOG.md](CHANGELOG.md). One number
+Current version **2.0.2** — see [CHANGELOG.md](CHANGELOG.md). One number
 covers the viewer, the file formats and the tools; the formats are the
 compatibility promise, so a file that loads today loads on every later 2.x
 ([how a release is cut](docs/releasing.md)). 2.0.0 is the one change from
