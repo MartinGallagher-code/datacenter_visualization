@@ -19,7 +19,7 @@ hostnames on request.
 
 No build step, no dependencies, no server-side anything. Static files only.
 
-Current version **1.79.0** — see [CHANGELOG.md](CHANGELOG.md). One number
+Current version **1.80.0** — see [CHANGELOG.md](CHANGELOG.md). One number
 covers the viewer, the file formats and the tools; the formats are the
 compatibility promise, so a file that loads today loads on every later 1.x
 ([how a release is cut](docs/releasing.md)).
@@ -275,6 +275,10 @@ made either. A condition that cannot be read is reported and ignored, and
   [`cell`](#an-element-at-a-numbered-cell-cell), and the
   [floor tile](#racks-at-their-floor-tiles-layouttiles) keys `layout`,
   `tile_start`, `tile_row`, `tile_col` and `grid` — do not inherit.
+  (`layout=tiles` on a line above the rooms still
+  [reaches every room beneath it](#once-for-the-whole-site-layouttiles-above-the-rooms),
+  with `tile_start=` and `tile=` beside it: they make those rooms tile rooms,
+  not attributes of what is in them.)
   [`spread`](#as-wide-as-the-parent-spread) is the one layout key that does,
   and [`facing`](#which-way-racks-face-facing-and-hot-and-cold-aisles),
   which way a rack's front is, inherits too: on a row, it is every rack's in it.
@@ -541,9 +545,10 @@ well, the two written out win: where they name a different tile than
   number over 10000), a `grid=` that is not letters and then a number, or
   that disagrees with `tile_row=` or `tile_col=` on its line, `tile_row=`,
   `tile_col=` or `grid=` on a line that is neither a rack nor a device
-  outside any rack, `tile_start=` that is not a corner or is on a room without
-  `layout=tiles`, and `layout=` with any value but `tiles`, or on a line
-  that is not a `room`. What [`tile=` and `footprint=`](#how-big-tile-and-footprint),
+  outside any rack, `tile_start=` that is not a corner or is on a line that
+  is not a tile room and does not say `layout=tiles`, and `layout=` with any
+  value but `tiles` or `rows`, or on a line that is neither a `room` nor
+  [above one](#once-for-the-whole-site-layouttiles-above-the-rooms). What [`tile=` and `footprint=`](#how-big-tile-and-footprint),
   and [the floor's own keys](#the-floor-itself-extent-outline-columns-doors-and-nogo), report is listed with them.
 - **A tile beats a [named cell](#an-element-at-a-numbered-cell-cell):** in a
   tile room, `cell=` places nothing and is not reported.
@@ -554,8 +559,61 @@ well, the two written out win: where they name a different tile than
   `at=` do. `dccompact` keeps them on their lines, and says a tile is why
   two rack lines did not merge.
 - **A file without `layout=tiles` draws exactly as before**, tile values or
-  not — they are notes in the inspector until the room asks for them — and
-  an older viewer ignores the keys and draws the racks in file order.
+  not — they are notes in the inspector until the room, or a line above it,
+  asks for them — and an older viewer ignores the keys and draws the racks
+  in file order.
+
+#### Once for the whole site: `layout=tiles` above the rooms
+
+`layout=tiles` need not be repeated on every room line. Written on the `dc`
+line — or on any line with room lines beneath it, such as a `building` or a
+`floor` — it makes **every room beneath that line a tile room**, exactly as
+if each room line said it: the same tiles, the same plan view, the same
+Export plan and the same warnings. `tile_start=` and `tile=` written beside
+it reach those rooms too, so one line says where tile A1 is and how big a
+tile is for a whole site, as an inventory such as NetBox exports it.
+
+```
+dc B42 name="Building 42" layout=tiles tile_start=bottom-right tile=600mm
+  room HC42 name="Hall HC" extent=A1..Z160
+    rack AI_HC_42_R154_73 u=48 grid=R154
+  room HD43 name="Hall HD" tile=24in
+    rack AI_HD_43_C12_01 u=48 grid=C12
+  room MMR name="Meet-me room" layout=rows
+    rack MMR01 u=42
+```
+
+- **The nearest says.** A room's own `layout=` wins over any line above it,
+  and the nearest line above a room wins over one further up; the same for
+  `tile_start=` and `tile=`, each on its own. Above, Hall HD has 24-inch
+  tiles and Hall HC the dc's 600 mm, and both have tile A1 at the bottom
+  right. A room inside a tile room is a tile room of its own, as it would be
+  under any line that says `layout=tiles`.
+- **`layout=rows` turns it off for one room** (or for every room beneath a
+  line that says it): the room is drawn as its file lists it, rows stacked,
+  as a room is with no `layout=` at all. Above, the meet-me room's racks have
+  no tiles, and are drawn in rows rather than beside an empty grid.
+- **Only a `room` is a tile room.** A `hall`, `cage` or any other container
+  beneath the line is not made one; a line that says `layout=` with no room
+  line beneath it — a row, a rack, a device, or a dc whose containers are
+  all halls — is reported once, and changes nothing.
+- **The floor itself stays on its room's line.** [`extent=`, `outline=`,
+  `columns=`, `doors=` and `nogo=`](#the-floor-itself-extent-outline-columns-doors-and-nogo)
+  describe one room's floor, so on a line above the rooms that says
+  `layout=tiles` each is reported and ignored. On a room that takes
+  `layout=tiles` from above they are read as on one that says it itself.
+- **It stays on its line.** None of the three becomes an attribute of what
+  is beneath it — a row or rack under the dc line does not show
+  `layout=tiles` — a `#~detail` line may not set them, and `dccompact` keeps
+  them where they are written. The [inspector](#the-viewer) on a room that
+  is a tile room because of a line above it says so, naming that line, as
+  `floor: tiles · from dc Building 42`, with the line its `tile_start=` or
+  `tile=` came from, where that is not its own.
+- **What reads differently:** only a file with `layout=tiles` on a line
+  above a room. Before 1.80.0 that line was reported (`layout=tiles is for a
+  room line`) and the rooms drawn in rows; so was `layout=rows`. The one
+  exception is a room inside a room that says `layout=tiles`, which is now a
+  tile room too.
 
 #### From above: the plan view
 
@@ -620,8 +678,9 @@ put the real sizes in:
       rack AI_HC_42_Q158_69 u=48 grid=Q158 footprint=800x1200mm
 ```
 
-- **`tile=` on the room line is how big a floor tile is**, a number and its
-  unit: `tile=600mm`, `60cm`, `0.6m`, `24in` or `2ft`. From above, the room
+- **`tile=` on the room line is how big a floor tile is** (or beside
+  `layout=tiles` on a line [above the rooms](#once-for-the-whole-site-layouttiles-above-the-rooms),
+  for every room beneath it), a number and its unit: `tile=600mm`, `60cm`, `0.6m`, `24in` or `2ft`. From above, the room
   is then drawn to scale, with a **scale bar** under it: a round length in
   metres (in feet, for a tile written in inches or feet), about half as long
   as the grid is wide, cut into segments, with the tile's size written
@@ -665,7 +724,7 @@ put the real sizes in:
   a `footprint=` that is neither two whole numbers of tiles nor two
   lengths, is outside 1 to 50 tiles a side or under 100 mm, or would run
   past the last tile; `footprint=` on a line in a tile room that is not a
-  rack; `tile=` on a room line without `layout=tiles`; and a length in
+  rack; `tile=` on a room line that is not a tile room; and a length in
   `tile=` on a line inside a tile room (it goes on the room's line).
   Anywhere else `tile=` is the note it always was — `tile=R154` on a rack
   included — and `footprint=` outside a tile room is a note too.
@@ -850,10 +909,10 @@ nothing of the building it is in. Its line can say more:
 - Each value that cannot be read is reported on its line and left out: a
   tile or range that is not one, or is outside A1 to ZZZZZZZZZZ10000 (more
   than ten letters, or a number outside 1 to 10000), and an `extent=` of
-  more than one rectangle (write that as `outline=`). On a room without
-  `layout=tiles`, or on any line below a tile room's own, each of the five
-  is reported and ignored; anywhere else it is a note, as an unknown key
-  always is.
+  more than one rectangle (write that as `outline=`). On a room that is not
+  a tile room, on any line below a tile room's own, or on a line above the
+  rooms that says `layout=tiles`, each of the five is reported and ignored;
+  anywhere else it is a note, as an unknown key always is.
 - None of them inherits, a `#~detail` line may not set them, and
   `dccompact` keeps them on their lines. Hot and cold aisles are found from
   the racks alone, as before: a device standing in an aisle does not undo

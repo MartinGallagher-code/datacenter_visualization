@@ -1031,47 +1031,121 @@ function readSpan(el, raw, room, what, model, line) {
   el.span = { cols, rows, w: Math.min(f.w / tile, cols), d: Math.min(f.d / tile, rows) };
 }
 
+// The layouts a room is drawn by (DV-016, DV-029): tiles stands each rack at
+// its floor tile; rows is how a room is drawn without one -- as its file
+// lists it, rows stacked -- and is there to turn off a layout=tiles that a
+// line above the room passes down, as spread=no turns off spread=yes.
+export const LAYOUTS = ['tiles', 'rows'];
+
+/** Whether a line has a room line anywhere beneath it, as the file is written. */
+function roomLineBelow(syn) {
+  if (syn.roomBelow === undefined) syn.roomBelow = syn.children.some((c) => c.kind === 'room' || roomLineBelow(c));
+  return syn.roomBelow;
+}
+
+/** Whether an element has a room anywhere beneath it, as it was made. */
+function roomBelow(el) {
+  for (const c of el.children) if (c.kind === 'room' || roomBelow(c)) return true;
+  return false;
+}
+
+/** The warning for layout= on a line that has no room beneath it, once a line. */
+function layoutNotAbove(el, raw, what, model, line) {
+  warnOnce(model, `layout\u0000${line}\u0000${raw}`, `line ${line}: ${what}: layout=${raw} is for a room line, or a line `
+    + `with room lines beneath it, and this ${el.kind} has none beneath it -- ignored`);
+}
+
+/** tile_start= on a line that says where tile A1 is: the corner, or top-left, having said why. */
+function readTileStart(raw, what, model, line) {
+  const s = String(raw).toLowerCase();
+  if (TILE_STARTS.includes(s)) return s;
+  warnOnce(model, `tstart\u0000${line}\u0000${raw}`, `line ${line}: ${what}: `
+    + `tile_start=${raw} is not ${TILE_STARTS.join(', ')} -- tile A1 is at the top left`);
+  return 'top-left';
+}
+
 /**
- * Reads layout= and tile_start= on a room line, and makes the room a tile
- * room where it asks to be one. layout=tiles is for a room: anywhere else,
- * or any other value, is reported and changes nothing.
+ * Reads layout=, tile_start= and tile= on a line, and makes a room a tile
+ * room where it asks to be one, or where the nearest line above it that says
+ * layout= says tiles (DV-029): the dc's line, a building's, any line with
+ * room lines beneath it. A tile room's tile_start= and tile= are likewise its
+ * own line's, or the nearest written on a line above it that is a tile room
+ * or says layout=tiles. layout= on a line with no room line beneath it, or
+ * with a value that is not a layout, is reported and changes nothing.
+ *
+ * `below` says whether the file has a room line beneath this one; whether
+ * one was made there is known only once its children are, and checked then.
  */
-function readTileRoom(el, attrs, what, model, line) {
+function readTileRoom(el, attrs, what, model, line, below) {
   const raw = attrs.layout;
+  const isRoom = el.kind === 'room';
+  // The layout this line says itself, if it is one the viewer knows.
+  let own = null;
   if (raw !== undefined) {
     const value = String(raw).toLowerCase();
-    if (value !== 'tiles') {
+    if (!LAYOUTS.includes(value)) {
       warnOnce(model, `layout\u0000${line}\u0000${raw}`, `line ${line}: ${what}: layout=${raw} is not a layout `
-        + 'this viewer knows -- layout=tiles on a room line stands its racks at their floor tiles; ignored');
-    } else if (el.kind !== 'room') {
-      warnOnce(model, `layout\u0000${line}\u0000${raw}`, `line ${line}: ${what}: layout=tiles is for a room line, `
-        + `and this is a ${el.kind} -- ignored`);
+        + 'this viewer knows -- layout=tiles stands the racks of a room at their floor tiles, and layout=rows '
+        + 'draws it as its file lists it; ignored');
+    } else if (!isRoom && !below) {
+      layoutNotAbove(el, raw, what, model, line);
     } else {
-      let start = 'top-left';
-      if (attrs.tile_start !== undefined) {
-        const s = String(attrs.tile_start).toLowerCase();
-        if (TILE_STARTS.includes(s)) start = s;
-        else {
-          warnOnce(model, `tstart\u0000${line}\u0000${attrs.tile_start}`, `line ${line}: ${what}: `
-            + `tile_start=${attrs.tile_start} is not ${TILE_STARTS.join(', ')} -- tile A1 is at the top left`);
-        }
+      own = value;
+    }
+  }
+  // A room's layout: its own, or the nearest a line above it says.
+  let from = own ? el : null;
+  if (isRoom && !from) {
+    for (let p = el.parent; p; p = p.parent) {
+      if (p.layoutSaid) { from = p; break; }
+    }
+  }
+  const layoutOf = from === el ? own : from ? from.layoutSaid : null;
+  if (own) el.layoutSaid = own;
+  if (layoutOf === 'tiles') {
+    // Said here, on a tile room's line or one above rooms that says
+    // layout=tiles: passed down to every tile room beneath, nearest first.
+    const start = attrs.tile_start === undefined ? undefined : readTileStart(attrs.tile_start, what, model, line);
+    const size = attrs.tile === undefined ? undefined : readTileSize(attrs.tile, what, model, line);
+    if (start !== undefined || size !== undefined) el.tileSaid = { start, size };
+    if (!isRoom) {
+      // The floor is one room's, and goes on that room's own line.
+      for (const key of FLOOR_KEYS) {
+        if (attrs[key] === undefined) continue;
+        warnOnce(model, `floor\u0000${line}\u0000${key}`, `line ${line}: ${what}: ${key}= is part of the floor of one `
+          + `room, and goes on the line of each room it is for, not on a ${el.kind} line above them -- ignored here`);
       }
-      const size = attrs.tile === undefined ? null : readTileSize(attrs.tile, what, model, line);
-      el.tiles = {
-        start,
-        flipX: start.endsWith('right'),
-        flipY: start.startsWith('bottom'),
-        size,                 // tile=, read: { mm, text, imperial }, or null when the room gives none
-        mm: size ? size.mm : TILE_MM,
-        racks: [],            // the racks that stand on a tile, in the order they were listed
-        devices: [],          // and the devices outside any rack that do (DV-024)
-        taken: new Map(),     // row * (TILE_COL_MAX + 1) + col -> the rack or device on that tile, or covering it
-        floor: readFloor(attrs, what, model, line),   // its extent, outline, columns, doors and nogo, or null
-        trays: [],            // its cable trays round the walls (DV-032), in the order they were listed
-        labels: [],           // its #~label lines (DV-034): { r0, c0, r1, c1, text, at, line }, in file order
-      };
       return;
     }
+    // The nearest tile_start= and tile= written, here or above.
+    let startFrom = start === undefined ? null : el;
+    let sizeFrom = size === undefined ? null : el;
+    for (let p = el.parent; p && (!startFrom || !sizeFrom); p = p.parent) {
+      if (!p.tileSaid) continue;
+      if (!startFrom && p.tileSaid.start !== undefined) startFrom = p;
+      if (!sizeFrom && p.tileSaid.size !== undefined) sizeFrom = p;
+    }
+    const corner = startFrom ? (startFrom === el ? start : startFrom.tileSaid.start) : 'top-left';
+    const tile = sizeFrom ? (sizeFrom === el ? size : sizeFrom.tileSaid.size) : null;
+    el.tiles = {
+      start: corner,
+      flipX: corner.endsWith('right'),
+      flipY: corner.startsWith('bottom'),
+      size: tile,           // tile=, read: { mm, text, imperial }, or null when no line gives one
+      mm: tile ? tile.mm : TILE_MM,
+      racks: [],            // the racks that stand on a tile, in the order they were listed
+      devices: [],          // and the devices outside any rack that do (DV-024)
+      taken: new Map(),     // row * (TILE_COL_MAX + 1) + col -> the rack or device on that tile, or covering it
+      floor: readFloor(attrs, what, model, line),   // its extent, outline, columns, doors and nogo, or null
+      trays: [],            // its cable trays round the walls (DV-032), in the order they were listed
+      labels: [],           // its #~label lines (DV-034): { r0, c0, r1, c1, text, at, line }, in file order
+      // The lines that made it one and gave its tile_start= and tile=: its
+      // own, or one above it (DV-029), for the inspector. Null where none did.
+      from,
+      startFrom,
+      sizeFrom,
+    };
+    return;
   }
   // The floor keys describe a tile room's floor, and a room without
   // layout=tiles has none to describe.
@@ -1793,7 +1867,7 @@ function materialize(syn, parent, model) {
     const el = makeElement(syn.kind, id, key, parent, attrs, ownTags, model);
     if (detail) model.details.elements.set(el, detail);
     readLabel(el, attrs, wrote, model, syn.line);
-    readTileRoom(el, attrs, wrote, model, syn.line);
+    readTileRoom(el, attrs, wrote, model, syn.line, roomLineBelow(syn));
     checkShift(el, attrs, wrote, model, syn.line);
     readTray(el, attrs, wrote, model, syn.line, !syn.children.length);
     placeOnTile(el, attrs, wrote, model, syn.line, !syn.children.length);
@@ -1848,6 +1922,15 @@ function materialize(syn, parent, model) {
     if (el.cellTaken) el.cellTaken = undefined;
     // A tile room's trays (DV-032), now that everything in it is on its floor.
     if (el.tiles && el.tiles.trays.length) checkTrays(el, model);
+    // layout= above room lines where no room was made (each an if= that did
+    // not hold): reported once the whole file is made, if no element its
+    // line made has a room beneath it.
+    if (el.layoutSaid && el.kind !== 'room') {
+      const lines = model.layoutAbove || (model.layoutAbove = new Map());
+      const seen = lines.get(syn.line);
+      if (!seen) lines.set(syn.line, { el, raw: attrs.layout, what: wrote, found: roomBelow(el) });
+      else if (!seen.found) seen.found = roomBelow(el);
+    }
 
     if (el.kind === 'rack') {
       // A u= that cannot be used falls back to 0, meaning "no declared
@@ -2535,6 +2618,10 @@ const truthy = (value) => {
   }
 
   if (elementNodes.length) materialize(rootSyn, null, model);
+  if (model.layoutAbove) {
+    for (const [line, { el, raw, what, found }] of model.layoutAbove) if (!found) layoutNotAbove(el, raw, what, model, line);
+    model.layoutAbove = undefined;
+  }
   if (model.detailsByPath) unusedDetails(model.detailsByPath, model);
   model.detailsByPath = undefined;
   model.root = model.all[0] || null;

@@ -4755,6 +4755,58 @@ await test('labels: words of your own, on elements and on the floor', async () =
   ok(texts.includes('cold aisle') && !texts.includes('Cold aisle H1-C'), `with no floor labels, the cold aisle is named as before  (${texts.join(' | ')})`);
 }, { url: '?layout=examples/labels.dc' });
 
+// layout=tiles above the room (DV-029): written once on the dc's line, every
+// room beneath it is a tile room -- the Plan view button is on, P draws the
+// rooms from above, and the inspector on a room names the line its tiles
+// come from, as it names the row a rack's front comes from.
+await test('layout=tiles on the dc line: every room beneath it a tile room', async () => {
+  const SITE = ['dc D name=Site layout=tiles tile_start=bottom-right', '  room H name=Hall', '    rack a u=42 grid=A1', '    rack b u=42 grid=B3',
+    '  room K name=Kage tile=24in', '    rack c u=42 grid=A2'].join('\n');
+  await openLayout(SITE);
+  eq(await planButton(), { text: 'Plan view', disabled: false, pressed: 'false', hidden: false, shown: true }, 'the Plan view button is on, with no room line saying layout=tiles');
+  await key('p');
+  await page.waitForTimeout(300);
+  eq((await planButton()).text, 'Front view', 'P draws the rooms from above');
+  await key('0');
+  await page.waitForTimeout(300);
+  const g = await geometryOf(SITE, true);
+  ok(g.model.byKey.get('D/H').tileView && g.model.byKey.get('D/K').tileView, 'both rooms laid out by their tiles, worked out with the modules');
+  eq([await inspected(g.centre('D/H/b')), await inspected(g.centre('D/K/c'))], ['b', 'c'], 'and each rack is picked on its square');
+  // A room picked on its floor, clear of its racks: the inspector says the
+  // dc line made it a tile room, and gave where tile A1 is.
+  const floorOf = async (key) => {
+    const r = g.boxOf(key);
+    const kids = g.model.byKey.get(key).children.map((c) => c.box);
+    for (let fy = 0.1; fy < 1; fy += 0.1) {
+      for (let fx = 0.05; fx < 1; fx += 0.1) {
+        const x = r.x + r.w * fx;
+        const y = r.y + r.h * fy;
+        if (kids.some((b) => x >= b.x - 4 && x <= b.x + b.w + 4 && y >= b.y - 4 && y <= b.y + b.h + 4)) continue;
+        const p = g.toScreen(x, y);
+        await page.mouse.click(p.x, p.y);
+        await page.waitForTimeout(200);
+        const text = await page.evaluate(() => document.querySelector('#inspector').innerText);
+        if (/^Hall|^Kage/.test(text.trim())) return text;
+      }
+    }
+    return '';
+  };
+  const hall = await floorOf('D/H');
+  ok(/floor\s+tiles · from dc Site · tile_start=bottom-right from dc Site/.test(hall),
+     `the inspector on room H names the dc line its tiles and tile_start= come from  (${hall.slice(0, 300).replace(/\n/g, ' | ')})`);
+  ok(!/layout\s+tiles/.test(hall), 'and layout= is not among its own attributes');
+  const kage = await floorOf('D/K');
+  ok(/floor\s+tiles · from dc Site · tile_start=bottom-right from dc Site/.test(kage) && !/tile=24in from/.test(kage),
+     `and on room K, whose own tile=24in is its own  (${kage.slice(0, 300).replace(/\n/g, ' | ')})`);
+  const report = await page.evaluate(() => document.querySelector('#editor-warnings').textContent);
+  ok(!/layout=tiles/.test(report), `and nothing is reported about layout=tiles  (${report.slice(0, 160)})`);
+  // With DV-028 (1.77.1): a layout=tiles with no room line beneath it makes
+  // no tile room, so it brings no Plan view button.
+  await openLayout(['dc D name=Site layout=tiles', '  hall X', '    rack a u=42'].join('\n'));
+  const none = await planButton();
+  eq([none.hidden, none.shown], [true, false], 'layout=tiles on a dc with no room line beneath it: no Plan view button');
+});
+
 // ------------------------------------------------------------------ done
 
 await finish();
