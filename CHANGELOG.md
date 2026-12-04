@@ -12,6 +12,27 @@ command-line tools**. A file that loads today loads on every later 1.x. The
 JavaScript modules are internal: they are read, forked and patched freely, but
 their shapes are not a promise.
 
+## 1.77.1 — 2026-12-04
+
+No Plan view button where there is no plan to view (DV-028).
+
+- **A layout with no `layout=tiles` room has no Plan view button at all**,
+  and nor has the empty viewer. 1.68.0 (DV-021) showed it greyed out there,
+  with a tooltip saying why; most layouts have no tile room, so most people
+  saw a button they could never use. It is hidden now, not turned off, so
+  Tab and a screen reader pass it by too, and the top bar closes up where it
+  was.
+- **It comes and goes with the tile rooms**: a file loaded, dropped or
+  fetched by `?layout=`, a floor plan built from data, Restart, and
+  `layout=tiles` typed or deleted in Edit layout. It starts hidden, so it
+  does not flash up while a `?layout=` without a tile room is loading.
+- **P and `?view=plan` still do nothing** in a layout with no tile room, and
+  the front view is drawn, as before.
+- **Export plan is unchanged**: still in the top bar in a layout with no
+  tile room, greyed out and saying why.
+- No `.dc` syntax, metadata key or tool flag changes, and every file draws
+  as it did.
+
 ## 1.77.0 — 2026-12-03
 
 Moving what is on the floor (DV-027): `shift=`, for rack tiles an inventory

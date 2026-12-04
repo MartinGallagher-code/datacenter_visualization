@@ -3763,10 +3763,22 @@ const planGeometry = async (asPlan) => {
   const boxOf = (id) => model.all.find((el) => el.id === id).box;
   return { model, view, fitOn, boxOf, toScreen: fitOn(model.root.box) };
 };
-const planButton = () => page.evaluate(() => {
-  const b = document.querySelector('#btn-plan');
-  return { text: b.textContent, disabled: b.disabled, pressed: b.getAttribute('aria-pressed') };
+// Whether it is there at all, too (DV-028): `hidden` is what the page set,
+// `shown` what Playwright sees -- so a style that brought a hidden button
+// back, or a button off the screen, still fails.
+const planButton = async () => ({
+  ...await page.evaluate(() => {
+    const b = document.querySelector('#btn-plan');
+    return { text: b.textContent, disabled: b.disabled, pressed: b.getAttribute('aria-pressed'), hidden: b.hidden };
+  }),
+  shown: await page.locator('#btn-plan').isVisible(),
 });
+/** Where a real Tab goes from the control with this id. */
+const tabFrom = async (id) => {
+  await page.focus(`#${id}`);
+  await page.keyboard.press('Tab');
+  return page.evaluate(() => document.activeElement && document.activeElement.id);
+};
 const inspected = async (p) => {
   await page.mouse.click(p.x, p.y);
   await page.waitForTimeout(250);
@@ -3776,13 +3788,13 @@ const inspected = async (p) => {
 const drawnCount = () => page.evaluate(() => Number((/(\d+) drawn/.exec(document.querySelector('#statusinfo').textContent) || [])[1]));
 
 await test('a tile room from above: the plan view', async () => {
-  eq(await planButton(), { text: 'Plan view', disabled: false, pressed: 'false' }, 'a layout with a tile room offers the plan view');
+  eq(await planButton(), { text: 'Plan view', disabled: false, pressed: 'false', hidden: false, shown: true }, 'a layout with a tile room offers the plan view');
   await key('0');
   await page.waitForTimeout(300);
   const frontDrawn = await drawnCount();
   await page.locator('#btn-plan').click();
   await page.waitForTimeout(300);
-  eq(await planButton(), { text: 'Front view', disabled: false, pressed: 'true' }, 'pressed, it offers the front view back');
+  eq(await planButton(), { text: 'Front view', disabled: false, pressed: 'true', hidden: false, shown: true }, 'pressed, it offers the front view back');
   await key('0');
   await page.waitForTimeout(300);
   const g = await planGeometry(true);
@@ -3824,24 +3836,125 @@ await test('a tile room from above: the plan view', async () => {
   eq(await inspected(onRack(tor.x + tor.w / 2, tor.y + tor.h / 2)), 'tor', 'with its ToR drawn in its slot');
 }, { url: '?layout=examples/tiles.dc' });
 
-await test('?view=plan opens from above; no tile room, no plan view', async () => {
-  eq(await planButton(), { text: 'Front view', disabled: false, pressed: 'true' }, '?view=plan opens the plan view');
+await test('?view=plan opens from above; no tile room, no Plan view button', async () => {
+  eq(await planButton(), { text: 'Front view', disabled: false, pressed: 'true', hidden: false, shown: true }, '?view=plan opens the plan view');
   await key('0');
   await page.waitForTimeout(300);
   const g = await planGeometry(true);
   const b = g.boxOf('AI_HC_42_Q157_68');
   eq(await inspected(g.toScreen(b.x + b.w / 2, b.y + b.h / 2)), 'AI_HC_42_Q157_68', 'with the racks on their squares');
   await page.goto(`${base}?layout=examples/small.dc`, { waitUntil: 'networkidle' });
-  eq(await planButton(), { text: 'Plan view', disabled: true, pressed: 'false' }, 'a layout with no tile room has the button off');
-  ok(/has none/.test(await page.evaluate(() => document.querySelector('#btn-plan').title)), 'saying why');
+  eq(await planButton(), { text: 'Plan view', disabled: false, pressed: 'false', hidden: true, shown: false },
+     'a layout with no tile room has no Plan view button: not greyed out, not there');
+  eq(await tabFrom('opt-values'), 'btn-fit', 'Tab passes it by (and Export plan, turned off), from values to Fit');
+  ok(!(await page.getByRole('button', { name: /^(Plan|Front) view$/ }).count()), 'and a screen reader is not told of it');
   await key('p');
   await page.waitForTimeout(200);
-  eq((await planButton()).text, 'Plan view', 'and P does nothing there');
+  eq(await planButton(), { text: 'Plan view', disabled: false, pressed: 'false', hidden: true, shown: false }, 'and P does nothing there');
+  await drop('tiles.dc', readFileSync(join(root, 'examples/tiles.dc'), 'utf8'));
+  await page.waitForTimeout(500);
+  eq(await planButton(), { text: 'Plan view', disabled: false, pressed: 'false', hidden: false, shown: true }, 'a tile room dropped on it brings the button back');
+  eq(await tabFrom('opt-values'), 'btn-plan', 'and Tab reaches it again');
   await page.goto(`${base}?layout=examples/tiles.dc&view=sideways`, { waitUntil: 'networkidle' });
   const report = await page.evaluate(() => document.querySelector('#notices').innerText);
   ok(/\?view=sideways: not a view/.test(report), `a ?view= that is not a view is reported  (${report.slice(0, 120).replace(/\n/g, ' | ')})`);
   eq((await planButton()).text, 'Plan view', 'and the front view is drawn');
 }, { url: '?layout=examples/tiles.dc&view=plan' });
+
+// No tile room, no Plan view button (DV-028): the button is only there while
+// the layout has a layout=tiles room, and it follows every way the layout
+// changes -- a file loaded, a plan built from data, Restart, and the editor
+// re-parsing as layout=tiles is typed and deleted.
+const PLAN_OFF = { text: 'Plan view', disabled: false, pressed: 'false', hidden: true, shown: false };
+const PLAN_ON = { text: 'Plan view', disabled: false, pressed: 'false', hidden: false, shown: true };
+
+await test('the Plan view button follows the layout: loads, a built plan, Restart', async () => {
+  eq(await planButton(), PLAN_OFF, 'the empty viewer has no Plan view button');
+  await drop('tiles.dc', readFileSync(join(root, 'examples/tiles.dc'), 'utf8'));
+  await page.waitForTimeout(500);
+  eq(await planButton(), PLAN_ON, 'a layout with a tile room, dropped, brings it');
+  await page.focus('#btn-plan');
+  await drop('small.dc', LAYOUT);
+  await page.waitForTimeout(500);
+  eq(await planButton(), PLAN_OFF, 'and one without, dropped after it, takes it away again');
+  ok(await page.evaluate(() => document.activeElement === document.body),
+     'with the focus it held given back to the page, not left on a hidden button');
+  await drop('tiles.dc', readFileSync(join(root, 'examples/tiles.dc'), 'utf8'));
+  await page.waitForTimeout(500);
+  eq(await planButton(), PLAN_ON, 'back with the tile room');
+
+  // A plan built from the names in the data has no tile room.
+  await drop('live/room.tsv', WIDE);
+  await page.waitForTimeout(700);
+  await buildPlan({ confirm: true });
+  const counts = await page.evaluate(() => document.querySelector('#filter-count').textContent);
+  ok(counts !== '0 elements' && await page.evaluate(() => [...document.querySelectorAll('#tree .tree-name')].some((e) => e.textContent.trim() === 'wr01')),
+     `a floor plan built from the data replaces the tile room  (${counts})`);
+  eq(await planButton(), PLAN_OFF, 'and has no Plan view button');
+
+  // Restart empties the viewer, the tile room with it.
+  await drop('tiles.dc', readFileSync(join(root, 'examples/tiles.dc'), 'utf8'));
+  await page.waitForTimeout(500);
+  eq(await planButton(), PLAN_ON, 'a tile room loaded over the built plan brings it back');
+  page.once('dialog', (d) => d.accept());
+  await page.locator('#btn-restart').click();
+  await page.waitForTimeout(400);
+  eq(await page.evaluate(() => document.querySelector('#filter-count').textContent), '0 elements', 'Restart empties the viewer');
+  eq(await planButton(), PLAN_OFF, 'and the Plan view button goes with the tile room');
+});
+
+await test('the Plan view button follows Edit layout as layout=tiles is typed and deleted', async () => {
+  const room = ['dc D', '  room H1', '    rack a grid=A1', '    rack b grid=A2', ''].join('\n');
+  await page.click('#btn-edit');
+  const type = async (text) => {
+    await page.focus('#editor-text');    // as a person typing would have it
+    await page.evaluate((t) => {
+      const ta = document.querySelector('#editor-text');
+      ta.value = t;
+      ta.dispatchEvent(new Event('input', { bubbles: true }));
+    }, text);
+    await page.waitForTimeout(500);      // the editor re-parse is debounced at 250ms
+  };
+  await type(room);
+  eq(await planButton(), PLAN_OFF, 'a room without layout=tiles: no Plan view button');
+  await type(room.replace('room H1', 'room H1 layout=tiles'));
+  eq(await planButton(), PLAN_ON, 'layout=tiles typed on its line: the button is there');
+  await page.locator('#btn-plan').click();
+  await page.waitForTimeout(300);
+  eq((await planButton()).text, 'Front view', 'and it works: the room from above');
+  await type(room);
+  eq((await planButton()).hidden, true, 'layout=tiles deleted again: the button goes');
+  ok(await page.evaluate(() => document.activeElement && document.activeElement.id === 'editor-text'),
+     'with the editor still holding the cursor, so typing goes on');
+  await type(room.replace('room H1', 'room H1 layout=tiles'));
+  eq((await planButton()).shown, true, 'and comes back with it');
+  await page.click('#btn-edit');
+});
+
+await test('the Plan view button does not flash up while a ?layout= is loading', async () => {
+  // Hold the layout back, so the page is still loading it when it is looked at.
+  // The file's path, not the page's: the page's own address ends in it too.
+  const held = [];
+  const isLayout = (url) => /^\/examples\/(small|tiles)\.dc$/.test(url.pathname);
+  const hold = (route) => new Promise((resolve) => { held.push(() => resolve(route.continue().catch(() => {}))); });
+  await page.route(isLayout, hold);
+  try {
+    for (const [file, after] of [['small.dc', PLAN_OFF], ['tiles.dc', PLAN_ON]]) {
+      await page.goto(`${base}?layout=examples/${file}`, { waitUntil: 'domcontentloaded' });
+      await page.waitForFunction(() => window.__dcLayoutViewer === 'ready');
+      for (let i = 0; i < 50 && !held.length; i++) await page.waitForTimeout(20);
+      ok(held.length === 1, `${file} is still on its way when the page is looked at`);
+      eq(await planButton(), PLAN_OFF, `${file}: no Plan view button while it loads`);
+      held.shift()();
+      await page.waitForLoadState('networkidle');
+      await page.waitForTimeout(300);
+      eq(await planButton(), after, `${file}: and once it has loaded, ${after.shown ? 'there, with its tile room' : 'still none'}`);
+    }
+  } finally {
+    await page.unroute(isLayout, hold);
+    for (const go of held.splice(0)) go();
+  }
+});
 
 // tile= and footprint= (DV-022): from above, a rack covers every tile of its
 // footprint, drawn as big as it is, and a room with tile= has a scale bar
@@ -3889,7 +4002,7 @@ const unlike = (a, b) => Math.abs(a[0] - b[0]) + Math.abs(a[1] - b[1]) + Math.ab
 
 await test('tile= and footprint=: racks bigger than a tile, and a scale bar', async () => {
   // The example hall: its spine racks are a tile across and two deep.
-  eq(await planButton(), { text: 'Front view', disabled: false, pressed: 'true' }, 'the example hall opens from above');
+  eq(await planButton(), { text: 'Front view', disabled: false, pressed: 'true', hidden: false, shown: true }, 'the example hall opens from above');
   ok(await page.evaluate(() => document.querySelector('#notices').hidden), 'with tile= and footprints, it loads with no warning');
   await key('0');
   await page.waitForTimeout(300);
@@ -4205,7 +4318,7 @@ await test('the floor itself: an outline, a column and CRAH units, from above', 
 // and the page's own fit, then read off the canvas: the middle of five spots
 // along each, so a cable crossing one of them does not decide it.
 await test('facing=: hot and cold aisles from the front', async () => {
-  eq(await planButton(), { text: 'Plan view', disabled: false, pressed: 'false' }, 'the example hall opens from the front');
+  eq(await planButton(), { text: 'Plan view', disabled: false, pressed: 'false', hidden: false, shown: true }, 'the example hall opens from the front');
   await key('0');
   await page.waitForTimeout(300);
   const blue = (p) => p[2] - p[0];
