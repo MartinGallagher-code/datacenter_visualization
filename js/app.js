@@ -506,7 +506,9 @@ const invalidate = () => { needsDraw = true; };
 // ---------------------------------------------------------------- plan view
 
 // The plan view (DV-021) draws layout=tiles rooms from above. It has nothing
-// to draw in a layout without one, so its button says so instead.
+// to draw in a layout without one, so its button is not there at all
+// (DV-028): not greyed out, as DV-021 first had it, but hidden, so Tab and a
+// screen reader pass it by too. It comes back the moment a tile room does.
 
 let tileRoomCache = { model: null, any: false };
 
@@ -522,15 +524,14 @@ function syncPlanButton() {
   const button = $('btn-plan');
   if (!button) return;
   const tiles = hasTileRoom();
-  button.disabled = !tiles;
+  button.hidden = !tiles;
   button.textContent = state.plan ? 'Front view' : 'Plan view';
   button.setAttribute('aria-pressed', String(state.plan));
-  button.title = !tiles
-    ? 'The plan view draws layout=tiles rooms from above, and this layout has none'
-    : state.plan
-      ? 'Draw the tile rooms from the front again, each rack with its devices in their slots (P)'
-      : 'Draw the layout=tiles rooms from above, as a floor plan: each rack the square of its tile (P)';
-  // Export plan (DV-025) draws the same rooms, so it is off by the same rule.
+  button.title = state.plan
+    ? 'Draw the tile rooms from the front again, each rack with its devices in their slots (P)'
+    : 'Draw the layout=tiles rooms from above, as a floor plan: each rack the square of its tile (P)';
+  // Export plan (DV-025) draws the same rooms, so it is off by the same rule:
+  // still shown, greyed out and saying why, where Plan view is hidden.
   const exporter = $('btn-export');
   if (exporter) {
     exporter.disabled = !tiles;
