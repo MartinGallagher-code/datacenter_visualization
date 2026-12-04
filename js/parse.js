@@ -172,6 +172,13 @@ function readAttrs(tokens) {
 // way any line is. To every reader before them it is a comment.
 export const DETAIL_LINE = /^[ \t]*#~(detail|cable)(?=[ \t]|$)/i;
 
+// A label on the floor (DV-034): `#~label C1..C40 "Cold aisle 3"`, indented
+// under the tile room it stands in, or under anything in that room. Unlike a
+// details line it has a place in the tree -- the line it is indented under,
+// made once per element that line makes -- but it is no element, and to every
+// reader before it it is a comment, so no file that does not use it changes.
+export const LABEL_LINE = /^[ \t]*#~label(?=[ \t]|$)/i;
+
 function buildSyntaxTree(text, warnings) {
   const root = { kind: '@root', children: [], indent: -1, details: [] };
   const stack = [root];
@@ -187,6 +194,23 @@ function buildSyntaxTree(text, warnings) {
           + `became one value: ${tokens[tokens.length - 1]}`);
       }
       root.details.push({ kind: detail[1].toLowerCase(), tokens, line: lineNo + 1 });
+      return;
+    }
+    // A label on the floor belongs to the line it is indented under. That is
+    // found without popping anything: a comment never closed a block, so
+    // the lines after it are read as if it were not there.
+    const label = LABEL_LINE.exec(raw);
+    if (label) {
+      const tokens = tokenize(raw.slice(label[0].length));
+      if (tokens.open) {
+        warnings.push(`line ${lineNo + 1}: a ${tokens.open} is never closed, so the rest of the line `
+          + `became one value: ${tokens[tokens.length - 1]}`);
+      }
+      const indent = indentOf(raw);
+      let at = stack.length - 1;
+      while (at > 0 && indent <= stack[at].indent) at--;
+      const under = stack[at];
+      (under.labels || (under.labels = [])).push({ tokens, line: lineNo + 1 });
       return;
     }
     const tokens = tokenize(raw);
@@ -874,6 +898,65 @@ function checkFloor(el, area, floor, where, model, line) {
     + `${tileName(t.row, t.col)} in ${where}, ${why} -- drawn there all the same`);
 }
 
+// ------------------------------------------------------------------- labels
+
+/**
+ * An element's own label (DV-034): label="Customer X" on its line, or on its
+ * details line, drawn after its name wherever the name is. It is this
+ * element's only (NON_INHERITED), so a room's label is not every rack's.
+ */
+function readLabel(el, attrs, what, model, line) {
+  if (attrs.label === undefined) return;
+  const text = String(attrs.label).trim();
+  if (!text) {
+    warnOnce(model, `label\u0000${line}`, `line ${line}: ${what}: label= is empty -- write its text, `
+      + 'as label="Customer X"; no label is drawn');
+    return;
+  }
+  el.label = text;
+}
+
+/**
+ * A label on the floor (DV-034), from a `#~label TILES text` line indented
+ * under `el`: kept on the tile room `el` is, or is in, as the area of tiles
+ * it stands over and its text. It takes no tile, so whatever stands there
+ * still does. What cannot be drawn -- no tiles, no text, tiles that cannot be
+ * read or that are off the room's floor, or no tile room to stand in -- is one
+ * warning on its line, whichever of a range's rooms it was found in, and is
+ * left out.
+ */
+function placeGridLabel(el, { tokens, line }, model) {
+  const ctx = { ...contextFor(el), id: el.id, kind: el.kind };
+  const [rawAt = '', ...words] = tokens;
+  const at = subst(rawAt, ctx);
+  const text = subst(words.join(' '), ctx).trim();
+  noteUnresolved(at, '#~label', ctx, model, line);
+  noteUnresolved(text, '#~label', ctx, model, line);
+  const said = at ? `#~label ${at}` : '#~label';
+  const warn = (why) => warnOnce(model, `glabel\u0000${line}`, `line ${line}: ${said}: ${why}; left out`);
+  const how = 'write a tile as C5, or a range of tiles as its two corners, A1..Z40';
+  if (!at) return warn(`names no tile -- write the tile or range it stands over, then its text: #~label C1..C40 "Cold aisle 3"`);
+  let room = null;
+  for (let p = el; p; p = p.parent) if (p.tiles) { room = p; break; }
+  if (!room) return warn(`a label on the floor stands in a room with layout=tiles, and ${el.kind} "${el.id}" is in none`);
+  if (at.includes(',')) return warn(`${at} is more than one place -- give each its own #~label line`);
+  const area = readTileArea(at);
+  if (area === null) return warn(`${at} is not a tile or a range of tiles -- ${how}`);
+  if (area === 'range') return warn(`${at} is outside the tiles a room can have (A1 to ${tileName(TILE_ROW_LETTERS * 26, TILE_COL_MAX)})`);
+  if (!text) return warn(`has no text -- write it after the tiles: #~label ${at} "Cold aisle 3"`);
+  const floor = room.tiles.floor;
+  if (floor && floor.shape) {
+    const t = tileOutside(area, floor.shape);
+    if (t) {
+      const edge = floor.outline.length ? 'outline' : 'extent';
+      return warn(area.r0 === area.r1 && area.c0 === area.c1 ? `it is outside the room's ${edge}`
+        : `it reaches outside the room's ${edge}, at tile ${tileName(t.row, t.col)}`);
+    }
+  }
+  room.tiles.labels.push({ ...area, text, at, line });
+  return undefined;
+}
+
 /** How many tiles a length covers: whole tiles, letting off FOOTPRINT_SLACK of the last. */
 export const tilesCovered = (mm, tile) => Math.max(1, Math.ceil(mm / tile - FOOTPRINT_SLACK));
 
@@ -985,6 +1068,7 @@ function readTileRoom(el, attrs, what, model, line) {
         taken: new Map(),     // row * (TILE_COL_MAX + 1) + col -> the rack or device on that tile, or covering it
         floor: readFloor(attrs, what, model, line),   // its extent, outline, columns, doors and nogo, or null
         trays: [],            // its cable trays round the walls (DV-032), in the order they were listed
+        labels: [],           // its #~label lines (DV-034): { r0, c0, r1, c1, text, at, line }, in file order
       };
       return;
     }
@@ -1708,6 +1792,7 @@ function materialize(syn, parent, model) {
 
     const el = makeElement(syn.kind, id, key, parent, attrs, ownTags, model);
     if (detail) model.details.elements.set(el, detail);
+    readLabel(el, attrs, wrote, model, syn.line);
     readTileRoom(el, attrs, wrote, model, syn.line);
     checkShift(el, attrs, wrote, model, syn.line);
     readTray(el, attrs, wrote, model, syn.line, !syn.children.length);
@@ -1757,6 +1842,7 @@ function materialize(syn, parent, model) {
     }
 
     el.line = syn.line;
+    if (syn.labels) for (const label of syn.labels) placeGridLabel(el, label, model);
     for (const child of syn.children) materialize(child, el, model);
     // Which of its children took which cell matters only while they are made.
     if (el.cellTaken) el.cellTaken = undefined;
@@ -1774,6 +1860,29 @@ function materialize(syn, parent, model) {
       el.tagCache = undefined;
     }
   }
+}
+
+/**
+ * Labels on the floor (DV-034) written where there is no floor: at the top of
+ * the file, under no line, or under a net, link, title or model line, which
+ * draw nothing. Each is one warning, and left out.
+ */
+const DIRECTIVES = new Set(['net', 'link', 'title', 'model']);
+function strayLabels(syntax, model) {
+  const stray = (node, why) => {
+    for (const { line } of node.labels || []) {
+      warnOnce(model, `glabel\u0000${line}`, `line ${line}: #~label ${why} -- indent it under the room with `
+        + 'layout=tiles it stands in, or under anything in that room; left out');
+    }
+  };
+  stray(syntax, 'is under no line');
+  const visit = (node) => {
+    for (const child of node.children) {
+      if (DIRECTIVES.has(child.kind)) stray(child, `is under a ${child.kind} line, which is not on the floor`);
+      visit(child);
+    }
+  };
+  visit(syntax);
 }
 
 // ------------------------------------------------------------------- details
@@ -2411,6 +2520,7 @@ const truthy = (value) => {
     }
   };
   sift(syntax, elementNodes);
+  strayLabels(syntax, model);
   const details = readDetails(syntax.details, model);
   model.detailsByPath = details.byPath.size ? details.byPath : null;
 

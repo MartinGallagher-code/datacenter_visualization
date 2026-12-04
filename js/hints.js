@@ -29,6 +29,7 @@ const KINDS = [
 
 const ELEMENT_KEYS = [
   ['name=', 'display name; {room}{rack}{id} builds hostnames'],
+  ['label=', 'words of your own after its name, wherever the name is drawn: label="Customer X" -- this element’s only, not what is in it'],
   ['id=', 'rename an expansion: id=u{id}'],
   ['u=', 'height in U: a rack’s slots, a device’s height, a container’s least'],
   ['w=', 'width in U, as u= is height: a device’s width, a container’s least'],
@@ -118,6 +119,7 @@ const LINK_KEYS = [
 const DETAIL_LINES = [
   ['#~detail', 'what is unique to one element, by path: #~detail hall/a/r01/u05 serial=SN123 +asset9117'],
   ['#~cable', 'what is unique to one cable: #~cable data hall/a/r01/u05 hall/a/r01/leaf1 ports="eth0 <-> Ethernet5"'],
+  ['#~label', 'a label on the floor, indented under a layout=tiles room: #~label C1..C40 "Cold aisle 3" -- over those tiles, taking none'],
 ];
 const CABLE_DETAIL_KEYS = [
   ['ports=', 'its two ports, the first end’s first: ports="eth0 <-> Ethernet5" -- shown when the cable is hovered'],
@@ -488,6 +490,12 @@ const REFERENCE = [
     ['level=overhead', 'or underfloor; perimeter=3 is the third line of tiles in from the walls', true],
     ['node CRAH1 role=crah grid=A5 footprint=2x1', 'equipment that is not a rack stands on the floor too: a node outside any rack, at its tile'],
     ['ups UPS1 u=40 grid=C1', 'and so does a line of any kind of its own with nothing under it'],
+  ]],
+  ['Labels', 'Words of your own on the drawing. label= is an element’s own, drawn after its name; a #~label line stands on the floor of a layout=tiles room, over the tiles it names. Older readers skip #~label lines as comments.', [
+    ['rack R03 u=42 label="Customer X"', 'after its name, from the front and from above, and in Export plan; searched, and in the inspector'],
+    ['label="Do not power off"', 'on any element, or on its #~detail line; never passed down to what is in it', true],
+    ['#~label C1..C40 "Cold aisle 3"', 'indented under the tile room: over tiles C1 to C40, along them, over whatever stands there; it takes no tile'],
+    ['#~label F12 Spare', 'one tile; the words after the tiles are its text, quoted or not, and {room} and the like work in it'],
   ]],
   ['Title block', 'What the title block of a floor plan drawing says (Export plan, dcplan). Attributes like any other: on the dc line for the whole site, or on a line above a tile room or the room line itself, the nearest one winning.', [
     ['dc B42 name="Building 42" company="Acme Data Ltd" project="Hall C fit-out"', 'the company and the project, on every sheet'],
