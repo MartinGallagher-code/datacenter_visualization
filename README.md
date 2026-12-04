@@ -19,7 +19,7 @@ hostnames on request.
 
 No build step, no dependencies, no server-side anything. Static files only.
 
-Current version **2.1.0** — see [CHANGELOG.md](CHANGELOG.md). One number
+Current version **2.2.0** — see [CHANGELOG.md](CHANGELOG.md). One number
 covers the viewer, the file formats and the tools; the formats are the
 compatibility promise, so a file that loads today loads on every later 2.x
 ([how a release is cut](docs/releasing.md)). 2.0.0 is the one change from
@@ -93,6 +93,32 @@ click does not open it. The editor takes the cursor so the selected line
 shows, so **the next key typed replaces that line**, the viewer's own keys
 (`f`, `0`, `+`, `-`, `p`, `/`, Space) included. **Escape** gives the keys back to
 the floor plan, and **Ctrl+Z** (⌘Z) puts back a line replaced by mistake.
+
+It works the other way round too: wherever the cursor is in the editor —
+clicked into, moved with the arrow keys, or a run of lines selected — what
+those lines make is **highlighted**, with a dashed cyan outline on the map,
+in the front view and the plan view, and a cyan bar in the **Structure** tree,
+which scrolls to it when none of it is in view. A ranged line highlights all
+it makes: `rack R[01..04]` under `row A..D` is sixteen racks, and line 14 of
+`examples/mega.dc` is 204,800 servers. The status bar says how many, and how
+many boxes are drawn for them (`204,800 highlighted, drawn as 5,120`): what is
+inside a closed container, or in a rack seen from above, is highlighted as
+that container or rack, and in the tree a closed container holding any of it
+is marked as well. A `#~detail PATH` line highlights the element at PATH, and
+a `model NAME` line every element whose own line or details say
+`model=NAME`. Comments, blank lines, `net`, `link`, `title`, `#~cable` and
+`#~label` lines make nothing, so they clear it. The highlight is not the
+selection: the Inspector, the picks, `f`, Space and the routes stay as they
+are, so a click on `u07`, which selects its `node u[01..20]` line, highlights
+all twenty and leaves `u07` selected. Moving the cursor to a line whose
+elements are all off the screen pans the map to them, at the same zoom; a
+click on the map or in the tree, and typing, never move it. While an edit
+waits to be parsed (a quarter of a second) the highlight stays where it was,
+then shows what the cursor's line makes now. **Escape** leaves it; closing
+the editor clears it. An element the filter hides is not drawn. The tree has
+at most 3,000 rows, and 250 under any one element, so a highlighted element
+past those has no row to mark: the `… N more` line says how many of the rows
+it leaves out are highlighted.
 
 The editor completes as you type (or on **Ctrl+Space**): kinds at the start of
 a line, then the keys that line takes, then values — enumerated ones like

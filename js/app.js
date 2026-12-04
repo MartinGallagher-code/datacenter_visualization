@@ -19,6 +19,7 @@ import {
   droppedLayoutsNotice, layoutNotice, plural, prefixed, resultsFileNotice, slowLinksNotice,
 } from './report.js';
 import { attachHints, renderReference } from './hints.js';
+import { elementsOnLines, selectedLines } from './lines.js';
 import { colourChoices, GROUP_KINDS, groupColours, isDevice, setGroupTheme } from './groups.js';
 import { compactLayout, reportLines } from './compact.js';
 import { floorPlan, planFileName, today, toDXF, toPDF, toSVG } from './floorplan.js';
@@ -105,6 +106,12 @@ const state = {
   dimUnmatched: false,
   filterActive: false,
   selected: null,
+  // What the line under Edit layout's cursor makes (DV-036), highlighted on
+  // the floor plan and in the Structure tree: { model, from, to, els, set,
+  // holders, reveal }, or null with the editor closed. Its own, never the
+  // selection or the picks, so the Inspector, f, Space and the routes are
+  // left as they are.
+  lit: null,
   version: 0,
   isolateLinks: false,      // draw only the selected element's cables
   // Elements picked with Ctrl/⌘/Shift-click. With two or more, only the
@@ -532,6 +539,11 @@ const renderer = new Renderer(canvas, state);
 
 let needsDraw = true;
 const invalidate = () => { needsDraw = true; };
+
+// Set while a click parses what was typed first (DV-018's showLine): the
+// highlight that parse works out is about to give way to the clicked
+// element's line, so it must not scroll the tree away from that row.
+let litQuiet = false;
 
 // ---------------------------------------------------------------- plan view
 
@@ -1273,7 +1285,10 @@ const actions = {
     // the text as it was before the edit. Parse it now and find the element
     // again by its path -- the re-parse builds every element afresh and drops
     // the selection the click just made, so that is made again too.
-    if (applyEditor.flush()) {
+    litQuiet = true;
+    let flushed;
+    try { flushed = applyEditor.flush(); } finally { litQuiet = false; }
+    if (flushed) {
       const again = state.model.byKey.get(node.key);
       if (!again) return;
       node = again;
@@ -1285,6 +1300,10 @@ const actions = {
     // one. Better none.
     if (!node.line || $('editor-text').value !== state.layoutText) return;
     selectEditorLine(node.line);
+    // The line's elements are lit at once, the clicked one among them, and
+    // it stays the selected one (DV-036). A click never moves the view: what
+    // was clicked is where it was clicked.
+    syncLit({ reveal: false });
   },
 
   toggleCollapse(node) {
@@ -2255,6 +2274,9 @@ function loadLayoutText(text, { keepCamera = false, name = '', generated = false
   // longer declares just drops its stale entry.
   applyNetOverrides(state.model, state.netOverrides);
   state.selected = null;
+  // The highlight is the new model's, worked out before the panels are drawn
+  // so the tree is drawn once; or none, while the editor shows other text.
+  state.lit = litFor(state.model, { reveal: litQuiet ? false : 'tree' });
   // Picks follow their paths through a re-parse -- every keystroke in the
   // editor is one -- and the ones whose element is gone drop out.
   state.picked = state.picked.map((p) => state.model.byKey.get(p.key)).filter(Boolean);
@@ -2271,6 +2293,9 @@ function loadLayoutText(text, { keepCamera = false, name = '', generated = false
   refresh({ keepCamera });
   showWarnings();
   syncEditor();
+  // A layout dropped with the editor open has only now put its text there.
+  syncLit({ reveal: litQuiet ? false : 'tree' });
+  revealLitRow();
 }
 
 const countSamples = (overlays) => {
@@ -3488,7 +3513,13 @@ function selectEditorLine(lineNo) {
 
 const applyEditor = debounce(() => {
   const text = $('editor-text').value;
-  if (text === state.layoutText) { renderEditorStatus(); return; }
+  if (text === state.layoutText) {
+    renderEditorStatus();
+    // Typed and taken back before the re-parse: the text the model was
+    // parsed from again, so the cursor's line counts in it again.
+    syncLit({ reveal: 'tree' });
+    return;
+  }
   // The first content in an empty viewer gets a fit; after that the camera
   // stays put so typing does not yank the view around.
   loadLayoutText(text, { keepCamera: state.model.all.length > 0, name: state.layoutName });
@@ -3503,6 +3534,8 @@ function toggleEditor(show = $('editor').hidden) {
     syncEditor();
     $('editor-text').focus();
   }
+  // Open, the line the cursor was left on lights again; closed, nothing is lit.
+  syncLit({ reveal: false });
 }
 
 $('btn-edit').addEventListener('click', () => toggleEditor());
@@ -3519,6 +3552,130 @@ $('editor-text').addEventListener('input', () => {
 // Completions (as you type, or Ctrl+Space) and Tab-indent live in hints.js;
 // accepting a completion fires `input`, so the re-parse path above runs.
 attachHints($('editor-text'));
+
+// ------------------------------------------------- the editor's line (DV-036)
+// Wherever the cursor is in Edit layout -- clicked, moved with the arrow
+// keys, a range of lines selected -- what those lines make is highlighted on
+// the floor plan and in the Structure tree. A line counts in the text the
+// model was parsed from: while a re-parse is pending the highlight stays
+// where it was, and the re-parse works it out again.
+
+/** The lines the editor's cursor or selection is on, or null with the editor closed. */
+function editorLines() {
+  if ($('editor').hidden) return null;
+  const text = $('editor-text');
+  return selectedLines(text.value, text.selectionStart, text.selectionEnd);
+}
+
+/**
+ * The highlight for the editor's lines in `model`, or null: with the editor
+ * closed, or showing text the model was not parsed from. The containers
+ * holding a lit element are found once here, for the tree.
+ */
+function litFor(model, { reveal = true } = {}) {
+  const lines = editorLines();
+  if (!lines || $('editor-text').value !== state.layoutText || model !== state.model) return null;
+  const els = elementsOnLines(model, lines.from, lines.to);
+  const set = new Set(els);
+  const holders = new Set();
+  for (const el of els) for (let p = el.parent; p && !holders.has(p); p = p.parent) holders.add(p);
+  return { model, from: lines.from, to: lines.to, els, set, holders, reveal: els.length ? reveal : false };
+}
+
+/**
+ * Brings the highlight up to the editor's cursor. Moving within the same
+ * line does nothing at all. `reveal` says what may move to show it: true,
+ * the tree and (when none of it is on screen) the floor plan; 'tree', the
+ * tree only; false, neither.
+ */
+function syncLit({ reveal = true } = {}) {
+  const lines = editorLines();
+  const lit = state.lit;
+  if (!lines) {
+    if (!lit) return;
+    state.lit = null;
+    litChanged();
+    return;
+  }
+  if ($('editor-text').value !== state.layoutText) {
+    // Typed and not parsed yet: a highlight of this model stays where it
+    // is; one of another model would land on the wrong elements, so goes.
+    if (lit && lit.model !== state.model) {
+      state.lit = null;
+      litChanged();
+    }
+    return;
+  }
+  if (lit && lit.model === state.model && lit.from === lines.from && lit.to === lines.to) return;
+  state.lit = litFor(state.model, { reveal });
+  litChanged();
+}
+
+function litChanged() {
+  renderTree(state, $('tree'), actions);
+  revealLitRow();
+  revealLitOnMap();
+  invalidate();
+}
+
+/**
+ * Scrolls the Structure tree to the highlight, when none of its rows is in
+ * view: to the selected element's row if that is lit, else the first. Only
+ * the tree's own panel scrolls; the editor keeps the cursor and its place.
+ */
+function revealLitRow() {
+  const lit = state.lit;
+  if (!lit || !lit.reveal) return;
+  const host = $('tree');
+  const rows = [...host.querySelectorAll('.tree-row.lit, .tree-row.lit-in')];
+  if (!rows.length) return;
+  let box = host.parentElement;
+  while (box && !(/(auto|scroll)/.test(getComputedStyle(box).overflowY) && box.scrollHeight > box.clientHeight)) box = box.parentElement;
+  if (!box) return;
+  const view = box.getBoundingClientRect();
+  if (!view.height) return;            // the panel is folded away
+  const seen = (row) => {
+    const r = row.getBoundingClientRect();
+    return r.height > 0 && r.bottom > view.top && r.top < view.bottom;
+  };
+  if (rows.some(seen)) return;
+  const target = rows.find((row) => row.classList.contains('sel')) || rows[0];
+  const r = target.getBoundingClientRect();
+  if (!r.height) return;
+  const margin = Math.min(3 * r.height, view.height / 3);
+  box.scrollTop += r.top < view.top ? r.top - view.top - margin : r.bottom - view.bottom + margin;
+}
+
+/**
+ * Pans the floor plan, at the same zoom, to the highlight when none of it is
+ * on the screen: to the selected element if that is lit, else the first.
+ * Only when the cursor moved to a line: typing never moves the view.
+ */
+function revealLitOnMap() {
+  const lit = state.lit;
+  if (!lit || lit.reveal !== true) return;
+  lit.reveal = 'tree';                 // once
+  const shapes = renderer.litShapes();
+  if (!shapes || renderer.litInView()) return;
+  const sel = state.selected && lit.set.has(state.selected) ? renderer.standIn(state.selected) : null;
+  const target = sel && sel.box ? sel : shapes.first;
+  const c = centerOf(target);
+  const { scale } = renderer.camera;
+  renderer.camera.x = c.x - canvas.clientWidth / 2 / scale;
+  renderer.camera.y = c.y - canvas.clientHeight / 2 / scale;
+}
+
+{
+  const text = $('editor-text');
+  // Where the browser says so on the textarea itself, and where it says so
+  // only on the document; and, for one that says neither, after every key
+  // and click in the editor. Each is a no-op on the same line. Not on focus:
+  // a click in the editor focuses it before it moves the cursor, which would
+  // light the line the cursor is leaving.
+  text.addEventListener('selectionchange', () => syncLit());
+  document.addEventListener('selectionchange', () => { if (document.activeElement === text) syncLit(); });
+  for (const type of ['keyup', 'pointerup', 'select']) text.addEventListener(type, () => syncLit());
+}
 
 // The syntax reference: click a snippet to insert it at the cursor.
 renderReference($('editor-help'), (snippet, ownLine) => {
@@ -4325,12 +4482,27 @@ function frame() {
       `${state.model.all.length.toLocaleString()} elements · ${renderer.stats.drawn.toLocaleString()} drawn · ` +
       `${renderer.stats.links.toLocaleString()} links · ` +
       (renderer.stats.flows ? `${renderer.stats.flows.toLocaleString()} flows · ` : '') +
+      litStatus() +
       // How many cables have their figure printed, while that is asked for.
       (state.traffic.labels ? `${renderer.stats.labels.toLocaleString()} figures · ` : '') +
       `zoom ${renderer.camera.scale.toFixed(2)}× · ` +
       'drag pan · wheel zoom · dbl-click collapse · / filter · f fit';
   }
   requestAnimationFrame(frame);
+}
+
+/**
+ * What the editor's line makes, for the status bar (DV-036): how many, and
+ * how many boxes stand for them where that is not the same -- 204,800
+ * servers drawn as their 5,120 racks.
+ */
+function litStatus() {
+  const n = state.lit ? state.lit.els.length : 0;
+  if (!n) return '';
+  const shapes = renderer.litShapes();
+  const m = shapes ? shapes.count : 0;
+  const shown = m === n ? '' : m ? `, drawn as ${m.toLocaleString()}` : ', none drawn';
+  return `${n.toLocaleString()} highlighted${shown} · `;
 }
 
 function debounce(fn, ms) {
