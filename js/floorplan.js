@@ -30,6 +30,7 @@
 
 import { TILE_MM, tileRowLetters } from './parse.js';
 import { tileAisles, wallsOf } from './layout.js';
+import { bandOf, longestRun, outlineOf, trayPath } from './trays.js';
 import { VERSION } from './version.js';
 
 // ---------------------------------------------------------------- the sheet
@@ -89,6 +90,10 @@ export const LAYERS = [
   { name: 'AISLES-COLD', color: 5, stroke: '#555' },
   { name: 'AISLES-HOT', color: 1, stroke: '#555' },
   { name: 'NOGO', color: 8, stroke: '#666' },
+  // Cable trays round the walls (DV-032), and their names: over the tiles
+  // kept clear, under the columns and the racks, whose fill hides them.
+  { name: 'TRAYS', color: 30, stroke: '#000' },
+  { name: 'TRAY-NAMES', color: 30, stroke: '#000' },
   { name: 'COLUMNS', color: 7, stroke: '#000' },
   { name: 'RACKS', color: 7, stroke: '#000' },
   { name: 'RACK-FRONTS', color: 4, stroke: '#000' },
@@ -133,7 +138,8 @@ function notOnFloor(room) {
   const out = [];
   const visit = (el) => {
     for (const child of el.children) {
-      if (child.tile || child.tiles) continue;
+      // A cable tray (DV-032) runs round the walls: it needs no tile.
+      if (child.tile || child.tiles || child.tray) continue;
       if (child.kind === 'rack') out.push(child);
       else if (!child.children.length) { if (!HOLDERS.has(child.kind)) out.push(child); }
       else visit(child);
@@ -256,6 +262,10 @@ function notesOf(drawn, empty, paper) {
     const shown = missing.slice(0, 12).map((el) => el.name || el.id);
     const more = missing.length > shown.length ? `, and ${missing.length - shown.length} more` : '';
     notes.push(`Not drawn in ${called(d.room)}, having no tile: ${shown.join(', ')}${more}.`);
+  }
+  // What a tray's lines and label say (DV-032), where a room on the sheet has one.
+  if (drawn.some((d) => d.room.tiles.trays && d.room.tiles.trays.length)) {
+    notes.push('Cable trays: dashed overhead, solid under the floor; each named with its width and its run round the walls, L.');
   }
   for (const room of empty) notes.push(`${called(room)} is not drawn: nothing stands on a tile in it.`);
   for (const d of drawn) if (d.runsOff) notes.push(`At 1:${d.scale} ${called(d.room)} does not fit the ${paper} sheet.`);
@@ -489,6 +499,26 @@ function drawRoom(d, ox, oy, n, add) {
       add({ t: 'line', layer: 'COLUMNS', x1: b.x, y1: b.y, x2: b.x + b.w, y2: b.y + b.h, w: W.med });
       add({ t: 'line', layer: 'COLUMNS', x1: b.x + b.w, y1: b.y, x2: b.x, y2: b.y + b.h, w: W.med });
     }
+  }
+
+  // The cable trays round the walls (DV-032): each the edge of its band
+  // along its line of tiles, at its real width -- dashed overhead, solid
+  // under the floor -- and its name, its width and its run along the
+  // longest straight stretch of it, no smaller than can be read.
+  for (const tray of t.trays || []) {
+    const path = trayPath(shape || [{ i0: 0, i1: g.rows - 1, j0: 0, j1: g.cols - 1 }], tray.tray.depth);
+    if (!path.runs.length) continue;
+    const w = tray.tray.width.mm / T;
+    const overhead = tray.tray.level === 'overhead';
+    for (const e of outlineOf(bandOf(path.runs, w))) {
+      add({ t: 'line', layer: 'TRAYS', x1: X(e.x0), y1: Y(e.y0), x2: X(e.x1), y2: Y(e.y1), w: W.fine, ...(overhead ? { dash: true } : {}) });
+    }
+    const r = longestRun(path.runs);
+    const along = (r.x1 - r.x0 + r.y1 - r.y0) * T;
+    if (along <= 0) continue;
+    const s = `${called(tray).toUpperCase()} ${lengthText(tray.tray.width.mm, imperial)} L=${lengthText(path.length * T, imperial)}`;
+    const h = fitHeight(s, along * 0.9, Math.max(w * T * 0.8, P(1.2)), P(H.label));
+    add({ t: 'text', layer: 'TRAY-NAMES', x: X((r.x0 + r.x1) / 2), y: Y((r.y0 + r.y1) / 2), h, s, align: 'center', valign: 'middle', rot: r.y0 === r.y1 ? 0 : 90, fit: along * 0.9 });
   }
 
   // The racks, each its footprint at its real size from its own tile, which

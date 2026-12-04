@@ -37,6 +37,7 @@
 
 import { expand, subst } from './expand.js';
 import { compileSelector, globToRegExp, hasGlob, selectorIndex } from './select.js';
+import { asShape, trayFloor, trayPath } from './trays.js';
 
 // What a link rule takes. `bidir` and `label` were in here and read by
 // nothing: cables in this model are undirected -- a pair is deduped by a
@@ -56,7 +57,8 @@ const DEFAULT_CAP = 2000000;
 // A rack's tile_row= and tile_col= are where that rack stands, its
 // footprint= how much floor it covers, and a room's layout=, tile_start=,
 // tile= and floor (extent=, outline=, columns=, doors=, nogo=) how that room
-// is drawn: none of them says anything about what is inside. shift= moves
+// is drawn, and a cable tray's perimeter= where it runs round the walls
+// (DV-032): none of them says anything about what is inside. shift= moves
 // what is beneath it, but by adding up every line's (shiftOf), not by being
 // passed down: inherited, a row's shift= and its rack's would be one. Nor does cell=,
 // the cell an element takes in its parent's grid: inherited, a room's cell=3
@@ -65,7 +67,7 @@ const NON_INHERITED = new Set([
   'id', 'name', 'at', 'u', 'w', 'cols', 'dir', 'gap', 'label', 'size', 'seq', 'align', 'cables', 'if', 'gbps', 'pps',
   'buffer', 'ports', 'breakout', 'latency', 'stream', 'cpugbps', 'rxcost', 'busy', 'cores', 'addr',
   'layout', 'tile_start', 'tile_row', 'tile_col', 'grid', 'cell', 'tile', 'footprint', 'shift',
-  'extent', 'outline', 'columns', 'doors', 'nogo',
+  'extent', 'outline', 'columns', 'doors', 'nogo', 'perimeter',
 ]);
 
 const DEFAULT_NET_COLORS = ['#4fa3ff', '#ff9f43', '#4dd4ac', '#c986ff', '#ff6b8b', '#f5d442'];
@@ -982,6 +984,7 @@ function readTileRoom(el, attrs, what, model, line) {
         devices: [],          // and the devices outside any rack that do (DV-024)
         taken: new Map(),     // row * (TILE_COL_MAX + 1) + col -> the rack or device on that tile, or covering it
         floor: readFloor(attrs, what, model, line),   // its extent, outline, columns, doors and nogo, or null
+        trays: [],            // its cable trays round the walls (DV-032), in the order they were listed
       };
       return;
     }
@@ -1047,6 +1050,9 @@ function placeOnTile(el, attrs, what, model, line, leaf = true) {
         + `and goes on the line of ${where} -- ignored here`);
     }
   }
+  // A cable tray runs round the walls (DV-032), and stands on no one tile:
+  // readTray has said what of a tile its line gave.
+  if (el.tray) return;
   const device = !inRack && el.kind !== 'rack' && (el.kind === 'node' || (leaf && !FLOOR_HOLDERS.has(el.kind)));
   if (el.kind !== 'rack' && !device) {
     const which = 'a rack, or a device outside any rack,';
@@ -1199,6 +1205,129 @@ function placeOnTile(el, attrs, what, model, line, leaf = true) {
   // Standing where the room's floor says nothing should (DV-024): reported,
   // and drawn there all the same.
   if (room.tiles.floor) checkFloor(el, { r0: row, c0: col, r1: row + rows - 1, c1: col + cols - 1 }, room.tiles.floor, where, model, line);
+}
+
+// Perimeter cable trays (DV-032): a tray, or a ladder rack, round the walls of
+// a tile room, inside them, which cables come into the hall along and drop
+// off into the rows. One is a line of its own, of any kind (tray, ladder ...),
+// directly under the room's line, with nothing under it, that says
+// perimeter=N: it runs along the Nth line of tiles in from the walls -- 1 is
+// the line against them -- round every corner. width= is how wide it is (300
+// mm unless it says) and level= whether it is overhead (unless it says) or
+// underfloor. It follows the room's outline, or its extent, or, in a room that
+// gives neither, the edge of its grid; trays.js works out where.
+export const TRAY_LEVELS = ['overhead', 'underfloor'];
+export const TRAY_WIDTH_MM = 300;
+// A tray from 25 mm to 3 m wide. Outside that it is a typo, never a tray.
+export const TRAY_WIDTH_RANGE = [25, 3000];
+// What places a rack or a device on one tile, which a tray has no use for.
+const TRAY_REFUSED = ['grid', 'tile_row', 'tile_col', 'footprint', 'shift'];
+
+/** perimeter= as how many lines of tiles in from the walls a tray runs: a whole number from 1, or null. */
+export function readTrayDepth(raw) {
+  const s = String(raw ?? '').trim();
+  if (!/^\d+$/.test(s)) return null;
+  const n = Number(s);
+  return n >= 1 && n <= TILE_COL_MAX ? n : null;
+}
+
+/** Keys as a sentence names them: grid=, footprint= and shift=. */
+const keyList = (keys) => {
+  const k = keys.map((key) => `${key}=`);
+  return k.length < 2 ? k.join('') : `${k.slice(0, -1).join(', ')} and ${k[k.length - 1]}`;
+};
+
+/**
+ * Makes a line with perimeter= a cable tray round the walls of its tile room
+ * (DV-032), as el.tray = { depth, width: { mm, text, imperial }, level }, on
+ * the room's tiles.trays rather than standing on a tile. Outside a tile room
+ * perimeter= is a note, as footprint= is. A rack, a row, a line with lines
+ * under it, one in a rack or one not directly under the room's line is
+ * reported and stays what it was. width= and level= are read from the tray's
+ * own line (its details and its model= included), never from a line above
+ * it; a value that cannot be read is reported and the tray is drawn as if it
+ * were not written.
+ */
+function readTray(el, attrs, what, model, line, leaf) {
+  const raw = attrs.perimeter;
+  if (raw === undefined) return;
+  let room = null;
+  let inRack = null;
+  for (let p = el; p; p = p.parent) {
+    if (p !== el && p.kind === 'rack' && !inRack) inRack = p;
+    if (p.kind === 'room') { room = p; break; }
+  }
+  if (!room || !room.tiles) return;
+  const where = `room "${room.id}" (layout=tiles)`;
+  const isnt = inRack ? `this ${el.kind} is in rack "${inRack.id}"`
+    : el.kind === 'rack' ? 'this is a rack, which stands on a tile'
+      : FLOOR_HOLDERS.has(el.kind) ? `this is a ${el.kind}`
+        : !leaf ? `this ${el.kind} has lines under it`
+          : el.parent !== room ? `this ${el.kind} is in ${el.parent.kind} "${el.parent.id}"` : null;
+  if (isnt) {
+    warnOnce(model, `traynot\u0000${line}`, `line ${line}: ${what}: perimeter= makes a line a cable tray round the walls `
+      + `of ${where}, written on a line of its own directly under the room's line, and ${isnt} -- ignored`);
+    return;
+  }
+  const depth = readTrayDepth(raw);
+  if (depth === null) {
+    warnOnce(model, `tdepth\u0000${line}\u0000${raw}`, `line ${line}: ${what}: perimeter=${raw} is not a line of tiles in `
+      + 'from the walls -- write a whole number from 1, the line against them, as perimeter=1; read as 1');
+  }
+  let width = { mm: TRAY_WIDTH_MM, text: `${TRAY_WIDTH_MM} mm`, imperial: false };
+  if (attrs.width !== undefined) {
+    const mm = readLength(attrs.width);
+    const [least, most] = TRAY_WIDTH_RANGE;
+    const at = `line ${line}: ${what}: width=${attrs.width}`;
+    const fallback = `ignored, so it is ${TRAY_WIDTH_MM} mm wide`;
+    if (mm === null) {
+      warnOnce(model, `twidth\u0000${line}\u0000${attrs.width}`, `${at} is not a length -- write it with its unit, `
+        + `as width=300mm, 30cm, 0.3m or 12in -- ${fallback}`);
+    } else if (mm < least || mm > most) {
+      warnOnce(model, `twidth\u0000${line}\u0000${attrs.width}`, `${at} is outside ${least}mm..${most / 1000}m -- ${fallback}`);
+    } else {
+      const [, n, unit] = /^\s*([0-9]*\.?[0-9]+)\s*([a-z]+)\s*$/i.exec(String(attrs.width));
+      const u = unit.toLowerCase();
+      width = { mm, text: `${Number(n)} ${u}`, imperial: u === 'in' || u === 'ft' };
+    }
+  }
+  let level = TRAY_LEVELS[0];
+  if (attrs.level !== undefined) {
+    const v = String(attrs.level).trim().toLowerCase();
+    if (TRAY_LEVELS.includes(v)) level = v;
+    else {
+      warnOnce(model, `tlevel\u0000${line}\u0000${attrs.level}`, `line ${line}: ${what}: level=${attrs.level} is not `
+        + `${TRAY_LEVELS.join(' or ')} -- read as ${TRAY_LEVELS[0]}`);
+    }
+  }
+  const tileKeys = TRAY_REFUSED.filter((key) => attrs[key] !== undefined);
+  if (tileKeys.length) {
+    warnOnce(model, `traytile\u0000${line}`, `line ${line}: ${what}: ${keyList(tileKeys)} place${tileKeys.length === 1 ? 's' : ''} `
+      + 'what stands on a tile, and this is a cable tray (perimeter=), which runs round the walls -- ignored');
+  }
+  el.tray = { depth: depth ?? 1, width, level, what };
+  room.tiles.trays.push(el);
+}
+
+/**
+ * Once everything in a tile room is on its floor: a tray that cannot be drawn
+ * -- one deeper than the floor has lines of tiles in from its walls, or one
+ * in a room with nothing to go round -- is reported on its line.
+ */
+function checkTrays(room, model) {
+  const floor = trayFloor(room.tiles);
+  const shape = floor ? asShape(floor) : null;
+  for (const el of room.tiles.trays) {
+    const { depth, what } = el.tray;
+    const line = el.line;
+    if (!shape) {
+      warnOnce(model, `tnofloor\u0000${line}`, `line ${line}: ${what}: a cable tray runs round the walls of room "${room.id}", `
+        + 'which has no extent= or outline=, and nothing on a tile to draw its grid round -- the tray is not drawn');
+    } else if (!trayPath(shape, depth).runs.length) {
+      warnOnce(model, `tdeep\u0000${line}\u0000${depth}`, `line ${line}: ${what}: perimeter=${depth} is more lines of tiles `
+        + `in from the walls than room "${room.id}" has -- the tray is not drawn`);
+    }
+  }
 }
 
 /**
@@ -1581,6 +1710,7 @@ function materialize(syn, parent, model) {
     if (detail) model.details.elements.set(el, detail);
     readTileRoom(el, attrs, wrote, model, syn.line);
     checkShift(el, attrs, wrote, model, syn.line);
+    readTray(el, attrs, wrote, model, syn.line, !syn.children.length);
     placeOnTile(el, attrs, wrote, model, syn.line, !syn.children.length);
     claimCell(el, attrs, wrote, model, syn.line);
     // Which way a rack faces (DV-023): its own facing=, or the nearest one
@@ -1630,6 +1760,8 @@ function materialize(syn, parent, model) {
     for (const child of syn.children) materialize(child, el, model);
     // Which of its children took which cell matters only while they are made.
     if (el.cellTaken) el.cellTaken = undefined;
+    // A tile room's trays (DV-032), now that everything in it is on its floor.
+    if (el.tiles && el.tiles.trays.length) checkTrays(el, model);
 
     if (el.kind === 'rack') {
       // A u= that cannot be used falls back to 0, meaning "no declared
@@ -1650,13 +1782,15 @@ function materialize(syn, parent, model) {
 // numbers it or decides whether it is made at all -- its details say what it
 // is, never where, so the floor plan is the same with or without them. A
 // rack's tile, footprint=, facing= and shift=, its room's layout=, tile_start=,
-// tile= and floor (extent=, outline=, columns=, doors=, nogo=), and the cell=
-// an element takes in its parent's grid are where, too.
+// tile= and floor (extent=, outline=, columns=, doors=, nogo=), a cable tray's
+// perimeter= (DV-032), and the cell= an element takes in its parent's grid
+// are where, too. (A tray's width= and level= say what it is, as a datasheet
+// does, so its details may give them.)
 // On a cable: its link rule's options, which make the cables.
 export const DETAIL_REFUSED = new Set([
   'id', 'u', 'w', 'at', 'size', 'cols', 'dir', 'gap', 'align', 'seq', 'if', 'cables', 'model',
   'layout', 'tile_start', 'tile_row', 'tile_col', 'grid', 'cell', 'spread', 'tile', 'footprint', 'facing', 'shift',
-  'extent', 'outline', 'columns', 'doors', 'nogo',
+  'extent', 'outline', 'columns', 'doors', 'nogo', 'perimeter',
 ]);
 export const CABLE_DETAIL_REFUSED = LINK_OPTS;
 

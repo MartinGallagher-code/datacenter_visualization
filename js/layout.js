@@ -4,6 +4,7 @@
 // Geometry. Turns the element tree into absolute world-space boxes.
 
 import { NUMBERS, intAttr, tileRowLetters } from './parse.js';
+import { bandOf, longestRun, outlineOf, trayPath } from './trays.js';
 //
 // Layout is recomputed whenever collapse state or the visibility predicate
 // changes, and is cheap enough (one pass, no measurement of text) to redo on
@@ -840,7 +841,10 @@ function tileLayout(room, kids, isVisible, plan) {
     }
     return frame(el, ext);
   };
-  for (const child of kids) visit(child);
+  // A cable tray round the walls (DV-032) stands on no tile, and is not
+  // drawn beside the grid: from above it is a band along its line of tiles,
+  // laid out with the floor below, and from the front it is not drawn.
+  for (const child of kids) if (!child.tray) visit(child);
 
   let right = gridX + (cols ? cols * colPitch - colGap : 0);
   let bottom = gridY + (rows ? rows * rowPitch - rowGap : 0);
@@ -945,8 +949,72 @@ function tileLayout(room, kids, isVisible, plan) {
     rowMin, rowMax, colMin, colMax, flipX: t.flipX, flipY: t.flipY, x: gridX, y: gridY, colPitch, rowPitch,
   }) : null;
 
+  // From above, the room's cable trays (DV-032), each a band along its line
+  // of tiles round the walls -- the outline's, the extent's, or the grid's
+  // edge -- as wide as its width= on tiles of the room's size. A tray that
+  // is not drawn (from the front, or deeper than the floor goes) has no box,
+  // so nothing is drawn or outlined for it, and it is left out of what the
+  // room lays out: it moves nothing.
+  const trays = [];
+  const placed = [];
+  if (t.trays && t.trays.length) {
+    if (plan && rows && cols) {
+      const pageRow = (r) => (t.flipY ? rowMax - r : r - rowMin);
+      const pageCol = (c) => (t.flipX ? colMax - c : c - colMin);
+      const shape = floor && floor.shape
+        ? floor.shape.map((a) => {
+          const [ia, ib, ja, jb] = [pageRow(a.r0), pageRow(a.r1), pageCol(a.c0), pageCol(a.c1)];
+          return { i0: Math.min(ia, ib), i1: Math.max(ia, ib), j0: Math.min(ja, jb), j1: Math.max(ja, jb) };
+        })
+        : [{ i0: 0, i1: rows - 1, j0: 0, j1: cols - 1 }];
+      // Tile units to the room's: a tile's edge is in the middle of the gap.
+      const X = (k) => gridX + k * colPitch - PLAN_GAP / 2;
+      const Y = (k) => gridY + k * rowPitch - PLAN_GAP / 2;
+      const shown = new Set(kids);
+      t.trays.forEach((tray, index) => {
+        if (!shown.has(tray)) return;
+        const path = trayPath(shape, tray.tray.depth);
+        if (!path.runs.length) return;
+        const w = tray.tray.width.mm / t.mm;
+        const band = bandOf(path.runs, w);
+        const rects = band.map((r) => ({ x: X(r.x), y: Y(r.y), w: r.w * colPitch, h: r.h * rowPitch }));
+        let [bx, by, ex, ey] = [Infinity, Infinity, -Infinity, -Infinity];
+        for (const r of rects) {
+          bx = Math.min(bx, r.x);
+          by = Math.min(by, r.y);
+          ex = Math.max(ex, r.x + r.w);
+          ey = Math.max(ey, r.y + r.h);
+        }
+        const [bw, bh] = [ex - bx, ey - by];
+        const line = (r) => ({ x0: X(r.x0) - bx, y0: Y(r.y0) - by, x1: X(r.x1) - bx, y1: Y(r.y1) - by });
+        // Everything about the band relative to the tray's own box, which
+        // place() puts where it is drawn.
+        tray.band = {
+          rects: rects.map((r) => ({ x: r.x - bx, y: r.y - by, w: r.w, h: r.h })),
+          outline: outlineOf(band).map(line),
+          label: line(longestRun(path.runs)),
+          width: w * colPitch,
+          tiles: path.length,
+        };
+        tray.box = { x: 0, y: 0, w: bw, h: bh };
+        tray.shown = [];
+        at.set(tray, { x: bx, y: by });
+        placed.push(tray);
+        trays.push({ el: tray, index });
+      });
+    }
+    const drawn = new Set(placed);
+    for (const tray of t.trays) {
+      if (drawn.has(tray)) continue;
+      tray.box = null;
+      tray.band = null;
+      tray.shown = [];
+    }
+    room.shown = room.shown.filter((k) => !k.tray || drawn.has(k));
+  }
+
   const origin = { x: 0, y: 0 };
-  for (const list of [levels, closed, racks, beside]) {
+  for (const list of [levels, closed, racks, beside, placed]) {
     for (const el of list) {
       const mine = at.get(el);
       const up = el.parent === room ? origin : at.get(el.parent);
@@ -973,6 +1041,7 @@ function tileLayout(room, kids, isVisible, plan) {
     },
     aisles,
     floor: floorView,
+    trays,
     side,
     scale,
   };
@@ -1118,6 +1187,9 @@ export function drawnAs(node, isVisible = () => true) {
     if (!isVisible(p)) return null;
     if (p.collapsed || p.footprint) top = p;
   }
+  // A cable tray (DV-032) is drawn only from above, as a band round its
+  // room's walls: where it is not drawn it has no box, and nothing stands in.
+  if (top === node && node.tray && !node.box) return null;
   return top;
 }
 

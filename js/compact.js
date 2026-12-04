@@ -61,6 +61,7 @@ export const STANDARD_KEYS = new Set([
   'gbps', 'pps', 'buffer', 'ports', 'breakout', 'latency', 'stream', 'cpugbps', 'rxcost', 'busy', 'cores', 'addr',
   'nic_gbps', 'uplinks', 'uplink_gbps', 'color', 'role', 'layout', 'tile_start', 'tile_row', 'tile_col', 'grid', 'cell',
   'spread', 'tile', 'footprint', 'facing', 'shift', 'extent', 'outline', 'columns', 'doors', 'nogo',
+  'perimeter', 'width', 'level',
 ]);
 export const STANDARD_TAGS = new Set(['switch']);
 // Placeholders every line has, which a kind of the same name never reaches.
