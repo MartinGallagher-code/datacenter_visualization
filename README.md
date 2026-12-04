@@ -19,7 +19,7 @@ hostnames on request.
 
 No build step, no dependencies, no server-side anything. Static files only.
 
-Current version **2.0.1** — see [CHANGELOG.md](CHANGELOG.md). One number
+Current version **2.1.0** — see [CHANGELOG.md](CHANGELOG.md). One number
 covers the viewer, the file formats and the tools; the formats are the
 compatibility promise, so a file that loads today loads on every later 2.x
 ([how a release is cut](docs/releasing.md)). 2.0.0 is the one change from
@@ -62,6 +62,8 @@ Try the scale test: `?layout=examples/mega.dc` is a ~256,000-element
 campus with ~560,000 cables, described in 45 lines. A hall laid out by its
 floor tiles opens seen from above with `&view=plan`:
 `?layout=examples/tiles.dc&view=plan` (see [the plan view](#from-above-the-plan-view)),
+`&colorby=role` opens it with every device coloured by its `role=`
+([colour by](#colour-by-each-device-by-its-group)),
 and **Export plan** saves it as a drawing to scale, a DXF for CAD or a PDF
 or SVG sheets to print ([on paper](#on-paper-the-floor-plan-as-a-drawing-dxf-pdf-and-svg)).
 
@@ -666,6 +668,10 @@ instead, as a floor plan:
   again when the last one does. There, **P** and `?view=plan` do nothing,
   and the front view is drawn. A `?view=` that is neither `plan` nor `front`
   is reported, and the front view is drawn.
+- **Coloured by a group** ([colour by](#colour-by-each-device-by-its-group)),
+  a rack is drawn in the colour of the group most of its devices are in:
+  by `role=`, a rack of servers with a switch at the top is a server's
+  colour. The key and the inspector say which.
 - **To print it, or open it in a CAD program**, use **Export plan** beside
   the button: the same rooms as a drawing to scale, in DXF, or as a PDF or
   SVG sheets ([on paper](#on-paper-the-floor-plan-as-a-drawing-dxf-pdf-and-svg)).
@@ -4078,7 +4084,7 @@ quietly left stale.
 ## The viewer
 
 - **Every titled part of the side panels folds**: a section (Files,
-  Structure, Overlays, Networks, Load generator, Cable load, Findings,
+  Structure, Colour by, Overlays, Networks, Load generator, Cable load, Findings,
   Measured against the model, Inspector), a list inside one (Busiest
   cables, Run it for real, Where to look …) and each part of the
   inspector (Readings, Cable load, Findings, Measured flows). A click on a
@@ -4248,6 +4254,9 @@ quietly left stale.
   accumulate a metric over time, concatenate the runs into *one* file, which
   is what the append-only format is for. Loading the same file again re-reads
   it, replacing what it brought before rather than counting its samples twice.
+- **Colour by** — every device coloured by its kind, its name, its tags or
+  one attribute, with a key of the groups: see
+  [Colour by](#colour-by-each-device-by-its-group).
 - **Networks** — toggle each named fabric, or **Show all** / **Hide all** them
   at once; opacity slider for dense views.
 - **Measured flows** — `mx export --peers` and `iperf_orchestrator` write one
@@ -4282,6 +4291,74 @@ quietly left stale.
   The elements at either end of the surviving cables are marked with a faint
   wash and outline (a dot where they are too small to outline), so the far
   end of a hairline is visible without tracing it.
+
+### Colour by: each device by its group
+
+A hall of 2,000 devices drawn in one grey says where they are, not what they
+are. **Colour by**, the section under the Inspector, colours every device by
+a group, picked in its heading:
+
+- **kind** — `node`, `pdu`, `crah`: the word each device's line starts with.
+- **name** — the name with its numbers taken out, so `leaf1` to `leaf8` are
+  one group, `leaf#`, and `u01` to `u42` another, `u#`; the key gives the
+  first and the last of each (`u# u01 … u42`). A name with no number is a
+  group of its own.
+- **tag** — the device's tags, its own and its containers', together: the
+  servers tagged `+gpu` one group, those tagged `+gpu +nvme` another. A tag
+  every device carries (a `+prod` on the whole hall) says nothing about any
+  of them, so it is left out, and the key says so.
+- **an attribute** — `role=`, `model=`, then every other attribute some
+  device has, A to Z: `role=server`, `role=tor` and `role=spine` are three
+  groups. An attribute is read as the inspector shows it, inherited from a
+  container, from a [device model](#device-models-a-datasheet-written-once) or from the
+  [details part](#the-details-part); its case does not matter (`Server` and
+  `server` are one group). Layout keys (`at=`, `u=`, `cell=`, `facing=` …)
+  are not offered.
+
+Only devices are coloured — every line with nothing under it, other than an
+empty rack, row or room, or a [cable tray](#cable-trays-round-the-walls-perimeter) round a room's walls; a rack, a row,
+a room and a tray keep their own look. **A row takes a faint tinge** of the group
+most of its devices are in, over its empty floor and the band with its name,
+so a row of storage is told from a row of compute from far out. A rack closed
+to one block (and every rack in [the plan view](#from-above-the-plan-view))
+is drawn in the colour of the group most of its devices are in; when two
+groups have as many, the bigger group overall. The Structure tree shows each
+device's colour beside its name, and a container's as a ring.
+
+**The key** lists every group, the biggest first, with how many devices are
+in it, and those with none (`no role`) last, drawn plain. The first eight
+groups get eight colours, chosen to be told apart on both the dark and the
+light floor and by colour-blind eyes; past the eighth, groups share a grey,
+and the key says so. **Colours stay with their groups**: the same layout
+always gets the same colours, whatever order its lines are in, since the
+groups are ranked by their size and then by name.
+
+- **Click a colour in the key to choose another.** It is drawn at once and
+  kept, for that group of that colour-by choice (`role=server`), for next
+  time and in every layout, and the automatic colours move up to fill the
+  gap: a group given a colour by hand frees its slot, so one past the eighth
+  gets it. The **×** beside a group gives it back its automatic colour, and
+  **Reset colours** all of them.
+- **A device's own `color=` wins.** `color=` on a device's own line, its
+  model's or its `#~detail` line (any CSS colour, as on a `net` line) is
+  that device's colour, and colour by leaves it alone. A `color=` it only
+  inherits from a row or a rack gives way to its group's.
+- **Overlays draw over both.** While any overlay is ticked, its readings are
+  what the floor shows, and the groups are not drawn: devices with no
+  reading are drawn plain, so the readings stand out. The section says so,
+  and untick the overlays (**Hide all**) to see the groups again.
+- **The inspector says where a device's colour comes from**: `role=server
+  (colour by role)`, `#abcdef — its own color=, which colour by does not
+  change`, or for a rack, `most devices in it: role=server (colour by
+  role)`. A device name's label is written in black or white, whichever
+  reads on its colour.
+- **Off** draws exactly what was drawn before. The choice is not kept
+  between visits — a link keeps it instead: `?colorby=role` (or
+  `?colourby=`, `?colorby=tag`, `?colorby=name`) opens the layout coloured.
+  A `?colorby=` that no device has is reported, and everything is drawn
+  plain. **Restart** turns it off.
+- **Light or dark**, each colour is the same group in the other theme, a
+  step lighter or darker to read on its floor.
 
 ## Tests
 
@@ -4388,6 +4465,9 @@ js/floorplan.js           the tile rooms as a drawing to scale: Export plan
 js/dclinks.mjs            the .dc half of dcfabric links: each table name
                           found with the viewer's parser, and the check that
                           the file written is the old one plus its cables
+js/groups.js              Colour by: devices put in groups by kind, name,
+                          tag or an attribute, the groups' colours, and where
+                          each device's colour comes from; no DOM
 js/version.js             the project's version; python/dcviz/__init__.py
                           carries the other half and tests/run.mjs pins them
 python/dcviz/             the Python side: dcadd, dcimport, dcfabric, dcprobe

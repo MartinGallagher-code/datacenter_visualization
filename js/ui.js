@@ -23,6 +23,7 @@ import { bindProblem, MTUS, RUN_LABELS, RUN_TOOLS, runScript, runTar, scriptName
 import { foldAll, foldRuns, makeFold, pane, setNote } from './fold.js';
 import { facingOf, shiftText, tileRowLetters } from './parse.js';
 import { lineText, runText, trayFloor, trayRun } from './trays.js';
+import { colourSource, GROUP_COLORS, GROUP_KINDS, groupFill, isDevice } from './groups.js';
 
 // The formatters live with formatGbps in traffic.js, where modules that need
 // no page can reach them; the page's callers still find them here.
@@ -52,6 +53,10 @@ export function renderTree(state, host, actions) {
   if (!root) return;
 
   let budget = TREE_ROW_BUDGET;
+  // Colour by (DV-031): each device's colour beside its name, and a ring in
+  // the colour most of a container's devices are -- as the floor shows them,
+  // so not while an overlay is drawn in their place.
+  const groups = state.colour && !state.activeOverlays.length ? state.colour : null;
 
   const addRow = (node, depth) => {
     if (budget-- <= 0) return false;
@@ -71,6 +76,16 @@ export function renderTree(state, host, actions) {
     }
     row.append(caret);
 
+    if (groups) {
+      const fill = groupFill(groups, node);
+      if (fill) {
+        const swatch = el('span', `tree-swatch${isDevice(node) ? '' : ' mode'}`);
+        if (isDevice(node)) swatch.style.background = fill;
+        else swatch.style.borderColor = fill;
+        swatch.title = colourSource(groups, node, state.model).text;
+        row.append(swatch);
+      }
+    }
     const label = el('span', 'tree-name', node.name);
     row.append(label);
 
@@ -104,6 +119,131 @@ export function renderTree(state, host, actions) {
   if (!complete) {
     host.append(el('div', 'tree-more', '… tree truncated — collapse a level or narrow the filter'));
   }
+}
+
+// --------------------------------------------------------------- colour by
+
+// The legend lists this many groups; the rest are counted in one line.
+const LEGEND_ROWS = 40;
+
+const plural = (n, one, many = `${one}s`) => `${n.toLocaleString()} ${n === 1 ? one : many}`;
+
+/**
+ * Colour by (DV-031): what the devices are grouped by -- kind, name, tag or
+ * an attribute -- and the legend: every group, its colour and how many
+ * devices are in it. A group's swatch is a colour picker, and what is chosen
+ * is kept for that key and value, in every layout, until it is reset. Not
+ * shown until a layout has a device to colour.
+ */
+export function renderColourBy(state, host, actions) {
+  host.textContent = '';
+  const choices = state.colourChoices ? state.colourChoices() : [];
+  if (!choices.length) return;
+  const result = state.colour;
+  const key = state.colourBy;
+
+  const pick = el('select', 'colour-pick');
+  pick.title = 'Colour every device by its kind, its name with the numbers taken out (leaf1..leaf8 are one group), '
+    + 'its tags, or the value of one attribute';
+  const add = (value, label) => {
+    const opt = el('option', null, label);
+    opt.value = value;
+    if (value === (key || '')) opt.selected = true;
+    pick.append(opt);
+  };
+  add('', 'off');
+  for (const c of choices) add(c.key, GROUP_KINDS.includes(c.key) ? c.key : `${c.key}=`);
+  // A key this layout's devices do not have (a link's ?colorby=, or the one
+  // chosen on the last layout) stays chosen, and says so below.
+  if (key && !choices.some((c) => c.key === key)) add(key, GROUP_KINDS.includes(key) ? key : `${key}=`);
+  pick.addEventListener('change', () => actions.setColourBy(pick.value || null));
+
+  const coloured = result ? result.groups.filter((g) => !g.none).length : 0;
+  const box = pane(host, 'colour-by', 'Colour by', {
+    tools: [pick],
+    note: result ? `${key} · ${plural(coloured, 'group')}` : 'off',
+    cls: 'colour-by',
+  });
+
+  if (!result) {
+    box.append(el('p', 'muted', 'Off: every device is drawn plain. Pick kind, name, tag or an attribute above, '
+      + 'and every device is coloured by its group, with a key here.'));
+    return;
+  }
+  if (state.activeOverlays.length) {
+    box.append(el('p', 'muted colour-paused', 'Not drawn while an overlay is shown: the readings are drawn in their place. '
+      + 'Untick the overlays to see the groups again.'));
+  }
+  const nothing = result.none && result.none.count === result.devices;
+  const about = key === 'tag' && result.common.size
+    ? ` · ${[...result.common].map((t) => `+${t}`).join(' ')} ${result.common.size === 1 ? 'is' : 'are'} on every device, so left out`
+    : '';
+  box.append(el('div', 'muted colour-summary', nothing
+    ? `No device has ${key === 'tag' ? 'a tag' : `${key}=`}: all ${plural(result.devices, 'device')} are drawn plain`
+    : `${plural(result.devices, 'device')} in ${plural(coloured, 'group')}${about}`));
+
+  const list = el('div', 'colour-key');
+  const shown = result.groups.slice(0, LEGEND_ROWS);
+  for (const g of shown) list.append(legendRow(g, result, actions));
+  box.append(list);
+  if (result.groups.length > shown.length) {
+    const rest = result.groups.slice(shown.length);
+    const n = rest.reduce((sum, g) => sum + g.count, 0);
+    box.append(el('div', 'muted colour-more', `… ${plural(rest.length, 'more group')}, ${plural(n, 'device')}`));
+  }
+
+  if (nothing) return;
+  const notes = [];
+  if (result.groups.some((g) => g.other)) {
+    notes.push(`Past the ${GROUP_COLORS.dark.length}th, groups share the grey: choose a colour for one to give it its own.`);
+  }
+  notes.push('Click a colour to choose another; it is kept for next time.');
+  box.append(el('p', 'muted colour-hint', notes.join(' ')));
+
+  const edits = state.colourEdits && state.colourEdits[key];
+  if (edits && Object.keys(edits).length) {
+    const row = el('div', 'btnrow');
+    const reset = el('button', null, 'Reset colours');
+    const n = Object.keys(edits).length;
+    reset.title = `Give back the ${plural(n, 'colour')} chosen by hand for ${key}, here and in every layout`;
+    reset.addEventListener('click', () => actions.resetGroupColours());
+    row.append(reset);
+    box.append(row);
+  }
+}
+
+/** One group in the colour key: its swatch (a colour picker), its name, and its devices. */
+function legendRow(g, result, actions) {
+  const row = el('div', `colour-row${g.none ? ' none' : ''}${g.other ? ' other' : ''}`);
+  if (g.none) {
+    const plain = el('span', 'colour-swatch plain');
+    plain.title = 'Drawn plain, as without colour by';
+    row.append(plain);
+  } else {
+    const swatch = el('input', 'colour-swatch');
+    swatch.type = 'color';
+    swatch.value = /^#[0-9a-f]{6}$/i.test(g.fill) ? g.fill.toLowerCase() : '#888888';
+    swatch.title = g.edited ? `${g.fill}, chosen by hand: click to choose another`
+      : g.other ? 'The grey the groups past the eighth share: click to give this one its own colour'
+        : `${g.fill}: click to choose another colour for this group`;
+    swatch.addEventListener('change', () => actions.setGroupColour(g.value, swatch.value));
+    row.append(swatch);
+  }
+  const name = el('span', 'colour-name', g.label);
+  // Names grouped by their numbers: the first and the last of them, as the
+  // file lists them, say what the pattern stands for.
+  if (result.key === 'name' && !g.none && g.first !== g.last) name.append(el('span', 'colour-span', ` ${g.first} … ${g.last}`));
+  name.title = g.none ? `No ${result.key === 'tag' ? 'tag but those every device has' : `${result.key}=`}`
+    : result.key === 'name' ? `Names that differ from ${g.label} only in their numbers` : g.label;
+  row.append(name);
+  if (g.edited) {
+    const back = el('button', 'colour-auto', '×');
+    back.title = 'Give it back its automatic colour';
+    back.addEventListener('click', () => actions.setGroupColour(g.value, null));
+    row.append(back);
+  }
+  row.append(el('span', 'colour-count', g.count.toLocaleString()));
+  return row;
 }
 
 // ---------------------------------------------------------------- overlays
@@ -3902,6 +4042,24 @@ export function renderInspector(state, host, actions) {
   if (node.tiles && node.tiles.labels.length) {
     structural.append(el('dt', null, 'floor labels'));
     structural.append(el('dd', null, node.tiles.labels.map((l) => `${l.at} ${l.text}`).join(' · ')));
+  }
+  // Colour by (DV-031): where its colour comes from -- its own color=, the
+  // group colour by put it in, or for a container the group most of its
+  // devices are in.
+  if (state.colour) {
+    const source = colourSource(state.colour, node, state.model);
+    if (source) {
+      structural.append(el('dt', null, 'colour'));
+      const dd = el('dd', 'colour-from');
+      if (source.fill) {
+        const dot = el('span', 'dot');
+        dot.style.background = source.fill;
+        dd.append(dot);
+      }
+      dd.append(document.createTextNode(source.text));
+      if (state.activeOverlays.length) dd.append(el('span', 'muted', ' · not drawn while an overlay is shown'));
+      structural.append(dd);
+    }
   }
   // Cables hang off the leaf devices, so a rack or a room has none of its own:
   // summarise the whole subtree instead, split into the ones that stay inside

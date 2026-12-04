@@ -13,6 +13,7 @@
 import { labelOf, padOf, PLAN_PITCH, RACK_W } from './layout.js';
 import { tileRowLetters } from './parse.js';
 import { colorFor, contrastInk, ramp } from './palette.js';
+import { groupFill } from './groups.js';
 import { formatValue, isStandardized, overlayValue, zRangeOf, zScore } from './results.js';
 import { distanceTo, piecesOf, routeCables } from './route.js';
 import { cableFigure } from './traffic.js';
@@ -65,6 +66,10 @@ const THEMES = {
     // Cable trays round the walls (DV-032): one colour each, in the order the
     // room lists them, none a door's, a no-go area's or an aisle's.
     trays: ['#bc8cff', '#39c5cf', '#e3b341', '#f778ba'],
+    // Colour by (DV-031): how strongly a row takes the colour of the group
+    // most of its devices are in -- its floor, and its title band.
+    tingeFloor: 0.12,
+    tingeBand: 0.32,
   },
   light: {
     bg: '#f6f8fa',
@@ -100,6 +105,8 @@ const THEMES = {
     nogoLine: 'rgba(188,76,0,0.36)',
     nogoInk: '#953800',
     trays: ['#8250df', '#1b7c83', '#9a6700', '#bf3989'],
+    tingeFloor: 0.10,
+    tingeBand: 0.28,
   },
 };
 const THEME = { ...THEMES.dark };
@@ -394,7 +401,7 @@ export class Renderer {
     if (sw < 2.5 || sh < 2.5) {
       const overlays = state.activeOverlays;
       this.ctx.globalAlpha = dim ? 0.18 : 1;
-      this.ctx.fillStyle = (overlays.length && this.readingColor(overlays[0], el)) || THEME.leafFill;
+      this.ctx.fillStyle = (overlays.length && this.readingColor(overlays[0], el)) || this.groupFill(el) || THEME.leafFill;
       this.ctx.fillRect(b.x, b.y, b.w, b.h);
       this.ctx.globalAlpha = 1;
       return;
@@ -424,10 +431,15 @@ export class Renderer {
         this.ctx.strokeRect(b.x, b.y, b.w, b.h);
       }
       if (el.footprint && el.facing) this.drawFront(el.facing, b, sw, sh);
-      this.drawLeafName(el, b, sw, sh);
+      this.drawLeafName(el, b, sw, sh, this.groupFill(el));
     } else {
       this.ctx.fillStyle = KIND_TINT[el.kind] || THEME.containerFill;
       this.ctx.fillRect(b.x, b.y, b.w, b.h);
+      // Colour by (DV-031): a row takes a faint tinge of the group most of
+      // its devices are in, on its floor -- what shows between its racks --
+      // and its title band, so a hall's rows read apart from far off.
+      const tinge = el.kind === 'row' ? this.groupFill(el) : null;
+      if (tinge) this.tinge(tinge, THEME.tingeFloor, b.x, b.y, b.w, b.h);
       this.ctx.strokeStyle = THEME.containerStroke;
       this.ctx.lineWidth = 1 / scale;
       this.ctx.strokeRect(b.x, b.y, b.w, b.h);
@@ -436,6 +448,7 @@ export class Renderer {
       if (band > 0 && band * scale > 3) {
         this.ctx.fillStyle = THEME.labelBand;
         this.ctx.fillRect(b.x, b.y, b.w, band);
+        if (tinge) this.tinge(tinge, THEME.tingeBand, b.x, b.y, b.w, band);
         // The name takes only the width it needs and the readings take the
         // rest: painting both across the whole band printed one over the other.
         const used = this.drawLabel(el, b.x, b.y, b.w, band, sw, band * scale);
@@ -914,7 +927,7 @@ export class Renderer {
     return lo > 0 ? `${chars.slice(0, lo).join('')}…` : '';
   }
 
-  drawLeafName(el, b, sw, sh) {
+  drawLeafName(el, b, sw, sh, fill = null) {
     const collapsed = el.children.length > 0;
     const overlaysShown = this.state.activeOverlays.length > 0;
     if (!collapsed && overlaysShown) return;   // slice values own the space
@@ -923,12 +936,16 @@ export class Renderer {
     const scale = this.camera.scale;
     const px = Math.min(TEXT_MAX, Math.max(7, sh * (collapsed ? 0.28 : 0.6)));
     ctx.font = `${px / scale}px ui-sans-serif, system-ui, sans-serif`;
-    ctx.fillStyle = overlaysShown ? 'rgba(255,255,255,0.95)' : THEME.ink;
+    // On a group's colour (DV-031) the ink is whichever of dark and light
+    // reads on it; without one, the theme's own, as it always was.
+    ctx.fillStyle = overlaysShown ? 'rgba(255,255,255,0.95)' : fill ? this.inkOn(fill) : THEME.ink;
     if (overlaysShown) {
       ctx.shadowColor = 'rgba(0,0,0,0.8)';
       ctx.shadowBlur = 3 * this.dpr;
     }
-    const labelInk = overlaysShown ? 'rgba(255,255,255,0.75)' : THEME.inkDim;
+    // Its label (DV-034) in the dimmer ink -- but on a group's colour that
+    // grey all but vanishes, so there it takes the name's ink, which reads.
+    const labelInk = overlaysShown ? 'rgba(255,255,255,0.75)' : fill ? this.inkOn(fill) : THEME.inkDim;
     if (el.label && collapsed) {
       const pad = 2.5 / scale;
       const name = `${el.name} [+${countDescendants(el)}]`;
@@ -972,6 +989,45 @@ export class Renderer {
     ctx.shadowBlur = 0;
   }
 
+  /**
+   * What colour by (DV-031) fills an element with, or null: its own color=
+   * or its group's colour, while colour by is on and no overlay is shown --
+   * readings paint over every other colour, so the groups step aside.
+   */
+  groupFill(el) {
+    const groups = this.state.colour;
+    if (!groups || this.state.activeOverlays.length) return null;
+    return groupFill(groups, el);
+  }
+
+  /** A colour laid over a box at `alpha` of its strength, under whatever dims it. */
+  tinge(color, alpha, x, y, w, h) {
+    const ctx = this.ctx;
+    const was = ctx.globalAlpha;
+    ctx.globalAlpha = was * alpha;
+    ctx.fillStyle = color;
+    ctx.fillRect(x, y, w, h);
+    ctx.globalAlpha = was;
+  }
+
+  /**
+   * The ink that reads on a fill: any colour the canvas takes, a name
+   * (`teal`) as much as a hex, read back from the canvas as a hex first.
+   */
+  inkOn(fill) {
+    const inks = this.inks || (this.inks = new Map());
+    let ink = inks.get(fill);
+    if (!ink) {
+      const was = this.ctx.fillStyle;
+      this.ctx.fillStyle = fill;
+      const hex = this.ctx.fillStyle;
+      this.ctx.fillStyle = was;
+      ink = contrastInk(String(hex));
+      inks.set(fill, ink);
+    }
+    return ink;
+  }
+
   readingColor(overlay, el) {
     const reading = overlayValue(overlay, el);
     return reading ? colorFor(overlay, reading) : null;
@@ -985,7 +1041,9 @@ export class Renderer {
   paintSlices(el, x, y, w, h, sw, sh, isLeaf) {
     const ctx = this.ctx;
     const overlays = this.state.activeOverlays;
-    const base = el.attrsEff.color || (isLeaf ? THEME.leafFill : null);
+    // Colour by (DV-031) fills what it groups; anything it says nothing
+    // about keeps its colour= or the plain fill. Off while an overlay is shown.
+    const base = (isLeaf && this.groupFill(el)) || el.attrsEff.color || (isLeaf ? THEME.leafFill : null);
 
     if (!overlays.length) {
       if (base) { ctx.fillStyle = base; ctx.fillRect(x, y, w, h); }

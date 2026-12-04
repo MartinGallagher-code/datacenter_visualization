@@ -448,6 +448,38 @@ button.danger:hover { color: var(--bad-ink-hi); border-color: var(--bad-line-hi)
 .tree-name { overflow: hidden; text-overflow: ellipsis; }
 .tree-kind { color: var(--ink-faint); font-size: 10px; }
 .tree-more { padding-left: 20px; color: var(--ink-dim); font-style: italic; }
+/* Colour by (DV-031): a device's group colour beside its name; a ring for
+   the colour most of a container's devices are. */
+.tree-swatch { width: 8px; height: 8px; border-radius: 2px; flex: none; box-sizing: border-box; }
+.tree-swatch.mode { background: none; border: 2px solid transparent; }
+
+/* --------------------------------------------------------------- colour by */
+
+.head-tools .colour-pick { font-size: 11px; padding: 1px 4px; max-width: 120px; }
+.colour-summary { font-size: 11px; margin: 2px 0 5px; }
+.colour-paused { font-size: 11px; margin: 2px 0 5px; }
+.colour-key { display: grid; gap: 1px; font-family: var(--mono); font-size: 11px; }
+.colour-row { display: flex; align-items: center; gap: 6px; padding: 1px 0; min-width: 0; }
+.colour-row.none .colour-name, .colour-row.other .colour-name { color: var(--ink-dim); }
+.colour-swatch {
+  width: 14px; height: 14px; flex: none; padding: 0; margin: 0; box-sizing: border-box;
+  border: 1px solid var(--line); border-radius: 3px; background: none; cursor: pointer;
+}
+.colour-swatch::-webkit-color-swatch-wrapper { padding: 0; }
+.colour-swatch::-webkit-color-swatch { border: none; border-radius: 2px; }
+.colour-swatch::-moz-color-swatch { border: none; border-radius: 2px; }
+.colour-swatch.plain { border-style: dashed; cursor: default; }
+.colour-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.colour-span { color: var(--ink-faint); }
+.colour-count { margin-left: auto; flex: none; color: var(--ink-dim); }
+.colour-auto {
+  flex: none; padding: 0 4px; line-height: 1.1; font-size: 12px; color: var(--ink-dim);
+  background: none; border: none; border-radius: 3px;
+}
+.colour-auto:hover { color: var(--ink); background: var(--hover); }
+.colour-more { font-size: 11px; margin-top: 3px; }
+.colour-hint { font-size: 10.5px; margin: 6px 0 4px; }
+.inspector dd.colour-from { line-height: 1.45; }
 
 /* ---------------------------------------------------------------- overlays */
 
