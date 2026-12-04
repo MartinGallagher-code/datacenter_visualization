@@ -28,7 +28,7 @@
 // about the paper -- text, line weights, gaps -- are given in paper mm and
 // multiplied by the scale where they are placed.
 
-import { TILE_MM, tileRowLetters } from './parse.js';
+import { TILE_MM, flushOf, tileRowLetters } from './parse.js';
 import { tileAisles, wallsOf } from './layout.js';
 import { VERSION } from './version.js';
 
@@ -160,10 +160,7 @@ function roomGrid(room) {
     colMin = Math.min(colMin, c0);
     colMax = Math.max(colMax, c1);
   };
-  for (const el of [...t.racks, ...t.devices]) {
-    const { row, col } = el.tile;
-    reach(row, col, row + (el.span ? el.span.rows : 1) - 1, col + (el.span ? el.span.cols : 1) - 1);
-  }
+  for (const { cover } of [...t.racks, ...t.devices]) reach(cover.r0, cover.c0, cover.r1, cover.c1);
   const floor = t.floor;
   if (floor) for (const a of [floor.extent, ...floor.outline, ...floor.columns, ...floor.doors, ...floor.nogo]) if (a) reach(a.r0, a.c0, a.r1, a.c1);
   if (rowMin > rowMax) return null;
@@ -491,16 +488,18 @@ function drawRoom(d, ox, oy, n, add) {
     }
   }
 
-  // The racks, each its footprint at its real size from its own tile, which
-  // is the footprint's corner: right and down the page from the top left
-  // corner, the other way where tile_start= turns the letters or numbers.
+  // The racks, each its footprint at its real size on the tiles it covers,
+  // against the edges of them flushOf says: its back and its left side, seen
+  // from its face, for a rack that says which way it faces (DV-033); the
+  // corner nearest tile A1 otherwise -- as the plan view draws it.
   const footprint = (el) => {
-    const { row, col } = el.tile;
+    const { r0, c0, r1, c1 } = el.cover;
     const w = (el.span ? el.span.w : 1) * T;
     const h = (el.span ? el.span.d : 1) * T;
-    const j = pageCol(col);
-    const i = pageRow(row);
-    return { x: t.flipX ? X(j + 1) - w : X(j), y: t.flipY ? Y(i + 1) - h : Y(i), w, h };
+    const x = X(pageCol(t.flipX ? c1 : c0));
+    const y = Y(pageRow(t.flipY ? r1 : r0));
+    const f = flushOf(el.kind === 'rack' ? el.facing : null, t.flipX, t.flipY);
+    return { x: f.right ? x + (c1 - c0 + 1) * T - w : x, y: f.bottom ? y + (r1 - r0 + 1) * T - h : y, w, h };
   };
   const named = (el, b, layer, second = '') => {
     const s = el.name || el.id;

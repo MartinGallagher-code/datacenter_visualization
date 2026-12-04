@@ -12,6 +12,59 @@ command-line tools**. A file that loads today loads on every later 1.x. The
 JavaScript modules are internal: they are read, forked and patched freely, but
 their shapes are not a promise.
 
+## 2.0.0 — 2026-12-04
+
+A rack that faces stands its footprint at its front-left tile, flush at its
+back, and a row or room can give its racks a footprint (DV-033). **Major**:
+a rack with `facing=` and a footprint bigger than one tile now covers
+different tiles than it did, so a 1.x file with such racks can draw
+differently — see *What changes for a 1.x file* below.
+
+- **The tile a rack that faces names is its front-left tile, seen looking
+  at its face** — the tile NetBox gives — and its footprint runs back from
+  it and on to the rack's right: facing south, the tile is the footprint's
+  bottom left on the plan; north, its top right; east, its bottom right;
+  west, its top left, under every `tile_start=` corner. A rack without
+  `facing=`, a device on the floor, and a rack one tile big stand as before:
+  the tile is the footprint's corner nearest tile A1.
+- **A real-size footprint smaller than its tiles is flush at its back**:
+  a rack that faces is drawn with its back on the far edge of the tiles it
+  covers and its left side on its tile's left edge, so a 1070 mm rack on
+  600 mm tiles leaves 130 mm of floor at its front, by the aisle — whichever
+  corner `tile_start=` names, which before decided whether the front or the
+  back came out flush. In the plan view, and in the DXF, PDF and SVG that
+  Export plan and `dcplan` write.
+- **`footprint=` on a row, a room or any line above a rack is every rack's
+  beneath it that does not give its own**; the nearest line that says wins,
+  and a rack's own line wins over them all. A value that cannot be used is
+  reported once, on the line that wrote it, and the racks that take it
+  cover one tile. A device on the floor takes only its own `footprint=`.
+- **The inspector says what a footprint covers**: `covers  Q154 to R154 ·
+  its front-left tile R154 · footprint=600x1070mm from row R`.
+- A footprint that would run off the floor from its tile, before row A or
+  tile 1, is reported and the rack covers one tile, as one running past the
+  last tile always was.
+- `examples/tiles.dc`'s spine racks name their front-left tiles, R157 and
+  R158 (`AI_HC_42_R157_68`, `AI_HC_42_R158_69`, once `…Q157_68` and
+  `…Q158_69`), in a row of their own whose `footprint=600x1070mm` spine 1
+  takes; spine 2 says `footprint=1x2`.
+- The editor's completions and the Syntax panel say all this.
+
+**What changes for a 1.x file.** Only racks that say which way they face
+(their own `facing=` or a row's) and have a footprint bigger than one tile:
+
+- they cover the tiles that run back from their tile, not on from it, so
+  they can now overlap a rack that was beside them (reported: one rack per
+  tile) or run off the floor (reported);
+- a file that used 1.77.0's `shift=` to turn NetBox's front-left tiles into
+  the corners the viewer counted from is now moved twice: drop that
+  `shift=` and give the tiles as NetBox does;
+- a real-size footprint is flush at the rack's back instead of at the
+  corner nearest A1.
+
+Every other file draws as it did, and `footprint=` on a row, which was
+reported and ignored, now sizes its racks.
+
 ## 1.77.0 — 2026-12-03
 
 Moving what is on the floor (DV-027): `shift=`, for rack tiles an inventory

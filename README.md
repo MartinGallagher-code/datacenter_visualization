@@ -19,10 +19,12 @@ hostnames on request.
 
 No build step, no dependencies, no server-side anything. Static files only.
 
-Current version **1.77.0** — see [CHANGELOG.md](CHANGELOG.md). One number
+Current version **2.0.0** — see [CHANGELOG.md](CHANGELOG.md). One number
 covers the viewer, the file formats and the tools; the formats are the
-compatibility promise, so a file that loads today loads on every later 1.x
-([how a release is cut](docs/releasing.md)).
+compatibility promise, so a file that loads today loads on every later 2.x
+([how a release is cut](docs/releasing.md)). 2.0.0 is the one change from
+1.x: a rack that says which way it faces now stands its footprint at its
+front-left tile (see its entry in the changelog).
 
 ## Run it
 
@@ -278,6 +280,9 @@ made either. A condition that cannot be read is reported and ignored, and
   [`spread`](#as-wide-as-the-parent-spread) is the one layout key that does,
   and [`facing`](#which-way-racks-face-facing-and-hot-and-cold-aisles),
   which way a rack's front is, inherits too: on a row, it is every rack's in it.
+  So, in its own way, does [`footprint`](#how-big-tile-and-footprint): on a
+  row or a room, it is the floor every rack in it covers that does not give
+  its own.
 - Attributes the viewer does not draw are still worth writing: they show in
   the inspector, and other tools read the same file. `nic_gbps=` on servers
   and `uplinks=` / `uplink_gbps=` on racks are the hardware binnacle's
@@ -465,9 +470,10 @@ rack's own line — `tile_row=`, the letters down the side of the hall, and
 `tile_col=`, the tile number along the top. Where the rack is listed in the
 file makes no difference, and nothing is read out of its name: a NetBox
 export writes the two values, and the viewer reads only those. (NetBox's
-tile is a rack's front left, seen from its face; for a rack bigger than one
-tile, [`shift=`](#moving-what-is-on-the-floor-shift) turns that into the
-corner the viewer counts from.)
+tile is a rack's front left, seen from its face. For a rack bigger than one
+tile that says which way it faces, that is the tile the viewer
+[counts its footprint from](#how-big-tile-and-footprint) too, so NetBox's
+tiles go in as given.)
 
 ```
 dc B42 name="Building 42"
@@ -615,6 +621,9 @@ put the real sizes in:
     row Q
       rack AI_HC_42_Q157_68 u=48 grid=Q157 footprint=1x2
       rack AI_HC_42_Q158_69 u=48 grid=Q158 footprint=800x1200mm
+    row R facing=south footprint=600x1070mm
+      rack AI_HC_42_R154_73 u=48 grid=R154
+      rack AI_HC_42_R156_74 u=48 grid=R156
 ```
 
 - **`tile=` on the room line is how big a floor tile is**, a number and its
@@ -632,20 +641,46 @@ put the real sizes in:
   tiles, letting off the last 5% of a tile: a 24-inch rack (609.6 mm)
   stands on one 600 mm tile, and an 800 mm rack covers two. `x`, `×` and `*`
   all read.
-- **The tile a rack names is the corner of its footprint**, and the
-  footprint runs on from it along the numbers and the letters — right and
-  down the page from the top-left corner, and whichever way `tile_start=`
-  turns them otherwise. In the example, Q157 covers Q157 and R157. An
-  inventory that gives another corner — NetBox gives the front left — is
-  put right with [`shift=`](#moving-what-is-on-the-floor-shift).
+- **On a row, a room or any line above a rack, `footprint=` is every rack's
+  beneath it that does not give its own**, so a row of racks all the same
+  size says it once. The nearest line that says wins, as for
+  [`facing=`](#which-way-racks-face-facing-and-hot-and-cold-aisles), and a
+  rack's own line wins over them all. A real size counts against each
+  rack's own room's `tile=`. In the example every rack in row R is 600 x
+  1070 mm. It is not shown among a rack's own attributes in the inspector,
+  which says instead `covers  Q154 to R154 · its front-left tile R154 ·
+  footprint=600x1070mm from row R`. A [device on the
+  floor](#equipment-on-the-floor-a-device-at-its-tile) takes only its own:
+  a CRAH in a row of racks is not a rack's size.
+- **Which tile a rack names depends on whether it says which way it faces.**
+  - **With [`facing=`](#which-way-racks-face-facing-and-hot-and-cold-aisles)**
+    (its own or its row's), the tile is its **front-left tile, seen looking
+    at its face** — the tile NetBox gives — and the footprint runs back from
+    it, and on to the rack's right. Facing south, the tile is the
+    footprint's bottom left on the plan; north, its top right; east, its
+    bottom right; west, its top left. That holds under every `tile_start=`
+    corner, since north is always the top of the page. In the example, R154
+    faces south and covers Q154 and R154.
+  - **Without it**, the tile is the footprint's corner nearest tile A1, and
+    the footprint runs on from it along the numbers and the letters — right
+    and down the page from the top-left corner, and whichever way
+    `tile_start=` turns them otherwise. Q157 covers Q157 and R157.
+
+  An inventory whose tiles are off by whole tiles is put right with
+  [`shift=`](#moving-what-is-on-the-floor-shift).
 - **From above, a rack is drawn as big as it is.** A footprint in tiles
-  covers its tiles exactly, as that many racks' squares side by side would;
-  one in real units is drawn at its real size from its own tile, so the
+  covers its tiles exactly, as that many racks' squares side by side would.
+  One in real units is drawn at its real size on the tiles it covers: the
   800 mm rack is a third wider than its 600 mm neighbours, and the rest of
-  the second tile it covers is floor. The grid reaches as far as the
-  farthest footprint, a closed row covers its racks' footprints, and a rack
-  drawn beside the grid (it has no tile) is drawn at its footprint there
-  too.
+  the second tile it covers is floor. **A rack that faces is flush at its
+  back**: its back on the far edge of its tiles and its left side on its
+  tile's own left edge, so what it leaves of a tile is at its front (and to
+  its right). R154, 1070 mm deep, has its back on the top edge of Q154 and
+  leaves 130 mm of R154 in front of it, whatever corner `tile_start=` names.
+  One that does not face is drawn from the corner of its tile nearest A1.
+  The grid reaches as far as the farthest footprint, a closed row covers
+  its racks' footprints, and a rack drawn beside the grid (it has no tile)
+  is drawn at its footprint there too.
 - **One rack per tile counts every tile a footprint covers.** A rack whose
   footprint reaches a tile that a rack listed before it already stands on or
   covers is reported once, naming both racks and the first such tile, and is
@@ -655,20 +690,31 @@ put the real sizes in:
   there; the grid from the front is as big as the racks' own tiles, as
   before. The one thing a footprint changes from the front is that a rack
   whose footprint overlaps another's is drawn beside the grid, in both views.
-- A rack with no `footprint=` covers one tile, so a file that loaded before
-  draws exactly as it did. Each problem is one warning on its line, and the
-  value is ignored (the room has no scale bar; the rack covers one tile): a
-  `tile=` that is not a length with its unit or is outside 100 mm to 3 m;
-  a `footprint=` that is neither two whole numbers of tiles nor two
-  lengths, is outside 1 to 50 tiles a side or under 100 mm, or would run
-  past the last tile; `footprint=` on a line in a tile room that is not a
-  rack; `tile=` on a room line without `layout=tiles`; and a length in
-  `tile=` on a line inside a tile room (it goes on the room's line).
-  Anywhere else `tile=` is the note it always was — `tile=R154` on a rack
-  included — and `footprint=` outside a tile room is a note too.
-- Neither inherits, a `#~detail` line may not set either, `dccompact` keeps
-  both on their lines, and a [`model`](#device-models-a-datasheet-written-once) line may give a rack
+- A rack with no `footprint=`, its own or from above, covers one tile. Each
+  problem is one warning on its line, and the value is ignored (the room
+  has no scale bar; the rack covers one tile): a `tile=` that is not a
+  length with its unit or is outside 100 mm to 3 m; a `footprint=` that is
+  neither two whole numbers of tiles nor two lengths, or is outside 1 to 50
+  tiles a side or under 100 mm (on a row's or a room's line, reported there,
+  once, and every rack that takes it covers one tile); a footprint that
+  would run off the floor from its tile, before row A or tile 1 or past the
+  last tile; `footprint=` on a line inside a rack (the rack stands on the
+  floor for what is in it); `tile=` on a room line without `layout=tiles`;
+  and a length in `tile=` on a line inside a tile room (it goes on the
+  room's line). Anywhere else `tile=` is the note it always was —
+  `tile=R154` on a rack included — and `footprint=` outside a tile room is
+  a note too.
+- Neither is inherited as an attribute is (a row's `footprint=` is not
+  among its racks' own), a `#~detail` line may not set either, `dccompact`
+  keeps both on their lines, and a
+  [`model`](#device-models-a-datasheet-written-once) line may give a rack
   model its `footprint=`.
+- **Before 2.0.0** a rack's tile was always its footprint's corner nearest
+  A1, whatever it faced, a real size was drawn from that corner, and
+  `footprint=` on a row was reported and ignored. A rack that faces, with a
+  footprint bigger than a tile, now covers different tiles; a file that
+  moved NetBox's tiles to those corners with `shift=` should drop the
+  `shift=`.
 
 #### Which way racks face: `facing=`, and hot and cold aisles
 
@@ -736,24 +782,25 @@ into. `facing=` says it, on a rack or once on its row:
 
 #### Moving what is on the floor: `shift=`
 
-The tile a rack names is the corner of its footprint nearest tile A1. An
-inventory may give another corner: NetBox gives every rack its **front-left
-tile, seen looking at its face**. For a rack one tile big that is the same
-tile; for a bigger one it is not, and rows that stand level on the floor
-come out out of line. `shift=` moves everything beneath it by whole tiles,
-so the inventory's tiles go in as they are given:
+An inventory's tiles may be off by a whole tile or more: counted from
+another corner of the hall, or from a building grid that starts a tile in.
+`shift=` moves everything beneath it by whole tiles, so the inventory's
+tiles go in as they are given. (NetBox's front-left tiles need no `shift=`:
+a rack that says which way it faces
+[stands its footprint there](#how-big-tile-and-footprint) itself.)
 
 ```
   room HC layout=tiles tile=600mm
-    row N facing=south shift=north      # NetBox B1: drawn at A1
+    row N facing=south                  # NetBox's tiles, as given
       rack N01 grid=B1 footprint=2x2
       rack N02 grid=B3 footprint=2x2
-    row S facing=north shift=west       # NetBox D2: drawn at D1
-      rack S01 grid=D2 footprint=2x2
-      rack S02 grid=D4 footprint=2x2
+    row S facing=north shift=west       # an inventory a tile east
+      rack S01 grid=D3 footprint=2x2
+      rack S02 grid=D5 footprint=2x2
 ```
 
-N01 and S01 then stand level, across a cold aisle in row C.
+N01 covers A1 to B2 and S01, moved to D2, covers D1 to E2: level, across a
+cold aisle in row C.
 
 - **The value is a direction**, for one tile, or a direction, a colon and
   a number of tiles: `shift=north`, `shift=west:2`. Several, with commas
@@ -773,23 +820,16 @@ N01 and S01 then stand level, across a cold aisle in row C.
   [Export plan](#on-paper-the-floor-plan-as-a-drawing-dxf-pdf-and-svg) and
   [`dcplan`](#dcplan--the-floor-plan-as-a-drawing) write. A message about a
   tile names the one it was moved to, and the one its line gives.
-- **The inspector shows both tiles**: `tile  D1 · D2 on its line, moved 1 tile
+- **The inspector shows both tiles**: `tile  D2 · D3 on its line, moved 1 tile
   west by row S`, so the inventory's stays in view.
 - **A rack moved off the floor** (before row A or tile 1, or past the last
   tile) is reported on its line and drawn beside the grid.
-- **How far is up to the file**: the viewer does not work out the
-  inventory's corner from `facing=` and `footprint=`. For NetBox's front-left
-  tile and a rack `footprint=WxD`, with tile A1 at the top left:
-
-  | `facing=` | NetBox's tile is the footprint's | `shift=` |
-  |---|---|---|
-  | south | bottom left | `north:D-1` |
-  | north | top right | `west:W-1` |
-  | east | bottom right | `north:D-1,west:W-1` |
-  | west | top left | none |
-
-  So a row whose racks are all 2x2 needs one `shift=`; a rack of another
-  size in it takes its own (which adds to its row's).
+- **A footprint stands at the tile it was moved to**: for a rack that faces,
+  that tile is its front left, as it would be unmoved.
+- **In 1.77.0 `shift=` turned NetBox's front-left tiles into the corners
+  the viewer then counted from**, with a table of how far. Since 2.0.0 a
+  rack that faces counts from its front left itself, so such a `shift=` now
+  moves it twice: drop it. What that runs off the floor is reported.
 - A value it cannot read, and `shift=` on a line inside a rack (the rack
   stands on the floor for what is in it), are reported on their line and
   ignored. Outside a tile room `shift=` is a note, as `footprint=` is.
@@ -929,9 +969,10 @@ What is on it, room by room:
 - **Every rack at its real size, from its tile.** A tile is as big as the
   room's [`tile=`](#how-big-tile-and-footprint) says — 600 mm where it says
   nothing, which the sheet's notes say — and a rack is its
-  [`footprint=`](#how-big-tile-and-footprint) from the tile it names, the
-  corner of its footprint, the way `tile_start=` runs the letters and
-  numbers. So a rack with `footprint=800x1200mm` measures 800 x 1200 in the
+  [`footprint=`](#how-big-tile-and-footprint) on the tiles it covers, from
+  its front-left tile if it faces and from the corner nearest A1 if not,
+  flush at its back as the plan view draws it. So a rack with
+  `footprint=800x1200mm` measures 800 x 1200 in the
   file, and racks on neighbouring tiles touch, with none of the plan view's
   gap between them. Tile A1 is where the viewer draws it, and north is the
   top of the sheet, as in [the plan view](#which-way-racks-face-facing-and-hot-and-cold-aisles).

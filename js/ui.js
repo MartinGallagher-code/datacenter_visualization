@@ -3853,6 +3853,19 @@ export function renderInspector(state, host, actions) {
     structural.append(el('dt', null, 'tile'));
     structural.append(el('dd', null, `${tile(node.tile)} · ${tile(node.tileGiven)} on its line, moved ${shiftText(node.tileShift)} by ${by}`));
   }
+  // The tiles a footprint covers (DV-033): for a rack that says which way it
+  // faces, from its front-left tile; and the line it takes the footprint
+  // from, when that is not its own (its own is among its attributes above).
+  if (node.cover && node.span) {
+    const { r0, c0, r1, c1 } = node.cover;
+    const name = (r, c) => `${tileRowLetters(r)}${c}`;
+    const parts = [`${name(r0, c0)} to ${name(r1, c1)}`];
+    if (node.kind === 'rack' && node.facing) parts.push(`its front-left tile ${name(node.tile.row, node.tile.col)}`);
+    const from = node.spanFrom;
+    if (from && from !== node) parts.push(`footprint=${from.attrs.footprint} from ${from.kind} ${from.name}`);
+    structural.append(el('dt', null, 'covers'));
+    structural.append(el('dd', null, parts.join(' · ')));
+  }
   // Cables hang off the leaf devices, so a rack or a room has none of its own:
   // summarise the whole subtree instead, split into the ones that stay inside
   // and the ones that leave, which is the interesting number for a container.

@@ -29,6 +29,7 @@ import {
   DETAIL_REFUSED, FOOTPRINT_TILES, readFootprint, readLength, TILE_MM, tilesCovered, FACINGS, facingOf, facingSide,
   readShift, shiftOf, shiftText,
   FLOOR_KEYS, readTileArea, tileOutside,
+  coverFrom, flushOf, footprintFrom,
 } from '../js/parse.js';
 import {
   parseResults, bindOverlay, overlayValue, AGGREGATIONS, extent,
@@ -1990,14 +1991,22 @@ const segsOf = (cache, net) => {
     const ex = parseLayout(readFileSync(join(root, 'examples/tiles.dc'), 'utf8'));
     plan(ex);
     const racks = ex.all.filter((el) => el.kind === 'rack');
-    // Its two spine racks are a tile across and two deep (DV-022).
+    // Its two spine racks are a tile across and deeper than one (DV-022):
+    // spine 1 1070 mm, its row's footprint, and spine 2 two tiles, its own
+    // (DV-033). Both face south from their tile in row R, their front left,
+    // and run back into row Q, so their backs are level, on Q's top edge.
+    const round = (v) => Math.round(v * 1000) / 1000;
     const deep = racks.filter((r) => r.span);
-    eq(deep.map((r) => r.id), ['AI_HC_42_Q157_68', 'AI_HC_42_Q158_69'], 'examples/tiles.dc: the spine racks have a footprint');
+    eq(deep.map((r) => r.id), ['AI_HC_42_R157_68', 'AI_HC_42_R158_69'], 'examples/tiles.dc: the spine racks have a footprint');
     eq(racks.filter((r) => !r.span && r.footprint && r.box.w === RACK_W && r.box.h === RACK_W).length, racks.length - 2,
        'examples/tiles.dc: every other rack a square');
-    eq(deep.map((r) => [r.footprint, r.box.w, r.box.h]), [[true, RACK_W, 2 * PLAN_PITCH - 2], [true, RACK_W, 2 * PLAN_PITCH - 2]],
-       'and each spine a tile across and two deep');
+    eq(deep.map((r) => [r.footprint, r.box.w, round(r.box.h)]), [[true, RACK_W, round((1070 / 600) * PLAN_PITCH - 2)], [true, RACK_W, 2 * PLAN_PITCH - 2]],
+       'and each spine a tile across, spine 1 1070 mm deep and spine 2 two tiles');
     const ab = (name) => ex.all.find((el) => el.id === name).box;
+    const [s1, s2, q155] = ['AI_HC_42_R157_68', 'AI_HC_42_R158_69', 'AI_HC_42_Q155_67'].map(ab);
+    eq([round(s1.y), round(s1.y + s1.h) < round(s2.y + s2.h)], [round(s2.y), true],
+       'spine 1\'s back is level with spine 2\'s, on the top edge of row Q, and what it leaves of tile R157 is at its front');
+    eq(round(s1.y), round(q155.y), 'which is where row Q\'s racks start');
     const g = ex.byKey.get('B42/HC42').tileView.grid;
     eq([ab('AI_HC_42_R154_73').x - ab('AI_HC_42_P150_56').x, ab('AI_HC_42_R154_73').y - ab('AI_HC_42_P150_56').y],
        [4 * g.colPitch, 2 * g.rowPitch], 'R154 four tiles across from P150 and two rows down, as from the front');
@@ -2096,17 +2105,19 @@ const segsOf = (cache, net) => {
     'line 8: rack "f": footprint=600x40m covers more than 50 tiles one way, on tiles of 600 mm -- ignored, so it covers one tile',
     'line 9: rack "g": footprint=2x1 from tile A10000 runs past the last tile (ZZZZZZZZZZ, 10000) -- ignored, so it covers one tile',
     'line 10: rack "h": footprint=1x2 from tile ZZZZZZZZZZ1 runs past the last tile (ZZZZZZZZZZ, 10000) -- ignored, so it covers one tile',
-    'line 11: "R": footprint= is the floor a rack, or a device outside any rack, covers, and this is a row -- ignored; it goes on the line of each rack or device in it',
     'line 13: rack "loose" in room "H" (layout=tiles) has no tile_row= or tile_col= -- drawn beside the grid',
   ], 'each footprint= that cannot be used is reported on its line');
   eq(['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'].map((k) => [spanOf(badFeet, `D/H/${k}`), !!badFeet.byKey.get(`D/H/${k}`).tile]),
      ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'].map(() => [null, true]), 'and ignored: each rack still stands on its tile, covering that one');
   eq(sp(spanOf(badFeet, 'D/H/loose')), [2, 2, 2, 2], 'a rack with no tile keeps its footprint, to be drawn beside the grid at it');
+  eq(sp(spanOf(badFeet, 'D/H/R/r')), [1, 2, 1, 2], 'and footprint= on a row is its racks\' (DV-033), not a misplaced value');
   const outside = parseLayout(['dc D', '  room H', '    rack r u=42 footprint=nonsense', '    rack s u=42 footprint=1x2'].join('\n'));
   eq([outside.warnings, spanOf(outside, 'D/H/r'), spanOf(outside, 'D/H/s'), outside.byKey.get('D/H/s').attrs.footprint],
      [[], null, null, '1x2'], 'outside a tile room footprint= is a note, unread, as a tile is');
 
-  // Not inherited, not from a details line, from a model line if it says.
+  // Not inherited as an attribute is -- a rack takes a footprint= from the
+  // nearest line above it that says one (DV-033), but nothing shows it as its
+  // own -- not from a details line, and from a model line if it says.
   const kept = parseLayout(['dc D', '  room H layout=tiles tile=600mm', '    row R footprint=1x2', '      rack r u=42 grid=A1',
     '      rack s u=42 grid=A3 footprint=1x2', '#~detail D/H/R/r footprint=2x2 serial=SN1', '#~detail D/H tile=24in'].join('\n'));
   eq([kept.byKey.get('D/H/R').attrsEff.tile, kept.byKey.get('D/H/R/r').attrsEff.tile, kept.byKey.get('D/H/R/r').attrsEff.footprint,
@@ -2116,8 +2127,8 @@ const segsOf = (cache, net) => {
     'line 6: #~detail D/H/R/r: footprint= shapes the floor plan, so it belongs on the element’s own line, not in the details -- ignored',
     'line 7: #~detail D/H: tile= shapes the floor plan, so it belongs on the element’s own line, not in the details -- ignored',
   ], 'a details line setting either is reported');
-  eq([spanOf(kept, 'D/H/R/r'), kept.byKey.get('D/H/R/r').attrs.serial, kept.byKey.get('D/H').tiles.size.text], [null, 'SN1', '600 mm'],
-     'and the room and the rack are as their own lines say');
+  eq([sp(spanOf(kept, 'D/H/R/r')), kept.byKey.get('D/H/R/r').spanFrom.key, kept.byKey.get('D/H/R/r').attrs.serial, kept.byKey.get('D/H').tiles.size.text],
+     [[1, 2, 1, 2], 'D/H/R', 'SN1', '600 mm'], 'and the rack takes its row\'s footprint, not its details line\'s, and the room its own tile=');
   ok(['tile', 'footprint'].every((k) => DETAIL_REFUSED.has(k) && STANDARD_KEYS.has(k)), 'both are keys a details line may not set, and dccompact keeps on the line');
   const modelled = parseLayout(['model deep-rack footprint=1x2', 'dc D', '  room H layout=tiles', '    rack r u=42 grid=A1 model=deep-rack'].join('\n'));
   eq([modelled.warnings, sp(spanOf(modelled, 'D/H/r'))], [[], [1, 2, 1, 2]], 'a model line can give a rack model its footprint');
@@ -2392,9 +2403,10 @@ const segsOf = (cache, net) => {
   eq(TILE_STARTS.map((s) => aislesOf(cols(s))), TILE_STARTS.map((s) => (s.endsWith('right') ? 'y2:hot' : 'y2:cold')),
      'an aisle down the page, from every corner: tile 1 on the right turns the same racks\' backs to it');
 
-  // A footprint counts every tile it covers: the 1x2 rack on A1 reaches row B,
-  // so its front is what faces the aisle in row C, and a2's does not.
-  const deep = tileRoom(['rack a1 grid=A1 facing=south footprint=1x2', 'rack a2 grid=A2 facing=north', 'rack d1 grid=D1 facing=north', 'rack d2 grid=D2 facing=north']);
+  // A footprint counts every tile it covers: the 1x2 rack facing south from
+  // B1, its front left, reaches back to row A, so its front is what faces the
+  // aisle in row C, and a2's does not.
+  const deep = tileRoom(['rack a1 grid=B1 facing=south footprint=1x2', 'rack a2 grid=A2 facing=north', 'rack d1 grid=D1 facing=north', 'rack d2 grid=D2 facing=north']);
   eq(aislesOf(deep), 'xC:cold', 'a footprint counts every tile it covers');
   const deepAisle = deep.byKey.get('D/H').tileView.aisles[0];
   eq([deepAisle.from, deepAisle.to, deepAisle.start, deepAisle.end], [2, 2, 0, 1], 'the aisle runs as far along as the racks either side of it');
@@ -2453,31 +2465,42 @@ const segsOf = (cache, net) => {
   // the racks' last line and column makes the front's grid smaller than the
   // plan's. The aisle stays between the racks either side, as wide as their
   // own tiles, from every corner -- including those that count from the far
-  // end of the grid.
+  // end of the grid. Both face the aisle in row B, and c's tile is its front
+  // left (DV-033), so it covers C1 to D2 from every corner: from the top,
+  // facing up the page, its front left is on the right; from the bottom,
+  // facing down, on the left.
   for (const s of TILE_STARTS) {
-    const m2 = tileRoom(['rack a grid=A1 facing=south', 'rack c grid=C1 facing=north footprint=2x2'], `room H layout=tiles tile_start=${s}`);
+    const top = s.startsWith('top');
+    const col = (s.endsWith('left') === top) ? 2 : 1;
+    const m2 = tileRoom([`rack a grid=A${col} facing=${top ? 'south' : 'north'}`, `rack c grid=C${col} facing=${top ? 'north' : 'south'} footprint=2x2`],
+      `room H layout=tiles tile_start=${s}`);
     plan(m2);
     const [pa] = m2.byKey.get('D/H').tileView.aisles;
     const [fa] = front(m2);
     const r2 = m2.byKey.get('D/H').box;
     const [ra, rc] = ['a', 'c'].map((k) => m2.byKey.get(`D/H/${k}`).box);
     const [upper, lower] = ra.y < rc.y ? [ra, rc] : [rc, ra];
-    const top = r2.y + fa.box.y;
-    const bottom = top + fa.box.h;
-    eq([m2.warnings, `${fa.lines.join('')}:${fa.kind}`, r2.x + fa.box.x, fa.box.w, pa.box.w > 1.5 * RACK_W],
-       [[], `B:${s.startsWith('bottom') ? 'hot' : 'cold'}`, ra.x, RACK_W, true],
+    const c = m2.byKey.get('D/H/c').cover;
+    const from = r2.y + fa.box.y;
+    const to = from + fa.box.h;
+    eq([m2.warnings, [c.r0, c.c0, c.r1, c.c1], `${fa.lines.join('')}:${fa.kind}`, r2.x + fa.box.x, fa.box.w, pa.box.w > 1.5 * RACK_W],
+       [[], [3, 1, 4, 2], 'B:cold', ra.x, RACK_W, true],
        `from ${s}, a footprint two tiles across leaves the aisle from the front as wide as the racks' own tiles (from above, as wide as the footprint)`);
-    ok(top >= upper.y + upper.h && bottom <= lower.y && top - (upper.y + upper.h) < 40 && lower.y - bottom < 40,
-       `and fills the gap between the racks either side  (${s}: aisle ${top}..${bottom}, racks end ${upper.y + upper.h} and start ${lower.y})`);
+    ok(from >= upper.y + upper.h && to <= lower.y && from - (upper.y + upper.h) < 40 && lower.y - to < 40,
+       `and fills the gap between the racks either side  (${s}: aisle ${from}..${to}, racks end ${upper.y + upper.h} and start ${lower.y})`);
   }
   // A grid bigger than its racks (DV-024): an extent= past them on every
   // side and a CRAH on the floor. The aisle from the front is still the one
   // from above, in the gap between the racks either side, from every corner:
-  // across the page, and down it.
+  // across the page, and down it. Each rack faces the aisle, so the 2x2
+  // footprint runs back from it, away from the aisle (DV-033).
   for (const s of TILE_STARTS) {
     const roomLine = `room H layout=tiles tile_start=${s} extent=A1..H7`;
-    const across = tileRoom(['rack a grid=C3 facing=south', 'rack c grid=E3 facing=north footprint=2x2', 'crah K u=40 grid=G6'], roomLine);
-    const down = tileRoom(['rack w grid=C2 facing=east', 'rack e grid=C4 facing=west footprint=2x2', 'crah K u=40 grid=G6'], roomLine);
+    const [top, left] = [s.startsWith('top'), s.endsWith('left')];
+    const across = tileRoom([`rack a grid=C3 facing=${top ? 'south' : 'north'}`, `rack c grid=E3 facing=${top ? 'north' : 'south'} footprint=2x2`,
+      'crah K u=40 grid=G6'], roomLine);
+    const down = tileRoom([`rack w grid=C2 facing=${left ? 'east' : 'west'}`, `rack e grid=C4 facing=${left ? 'west' : 'east'} footprint=2x2`,
+      'crah K u=40 grid=G6'], roomLine);
     for (const [m2, keys, line] of [[across, ['a', 'c'], 'D'], [down, ['w', 'e'], '3']]) {
       plan(m2);
       const [pa] = m2.byKey.get('D/H').tileView.aisles;
@@ -2616,10 +2639,10 @@ const segsOf = (cache, net) => {
 // ------------------------------------------ moving what is on the floor (DV-027)
 // shift= on a tile room's line, on any container in it, or on the line of a
 // rack or a device on the floor, moves everything beneath it that stands on a
-// tile, by whole tiles, on the page as drawn. It is for an inventory's tiles:
-// NetBox gives a rack's front-left tile, seen from its face, where the viewer
-// counts a footprint from its corner nearest tile A1. Shifts add up, from a
-// rack's own line to its room's.
+// tile, by whole tiles, on the page as drawn: for an inventory's tiles that
+// are off by whole tiles. (NetBox's front-left tile needs none since DV-033,
+// for a rack that says which way it faces.) Shifts add up, from a rack's own
+// line to its room's.
 {
   const tileRoom = (lines, room = 'room H layout=tiles') => parseLayout(['dc D', `  ${room}`, ...lines.map((l) => `    ${l}`)].join('\n'));
   const at = (m) => m.all.filter((el) => el.kind === 'rack' || el.tile)
@@ -2636,33 +2659,39 @@ const segsOf = (cache, net) => {
      ['1 tile west', '2 tiles north and 1 tile east', 'nowhere'], 'shiftText says how far, in words');
 
   // The owner's NetBox rows: 2x2 racks facing each other, at NetBox's tiles,
-  // moved to the corners the viewer counts from. They draw exactly as the
-  // same racks written at those corners do: from above, from the front, the
-  // aisle between, and the drawing Export plan and dcplan write.
+  // each its front left, seen from its face. Since DV-033 a rack that says
+  // which way it faces stands there itself, so they go in as given, with no
+  // shift=, and cover the tiles the same racks written at their corners
+  // nearest A1, saying nothing of which way they face, cover.
   const room = 'room H layout=tiles tile=600mm';
-  const netbox = tileRoom(['row N facing=south shift=north', '  rack N01 grid=B1 footprint=2x2', '  rack N02 grid=B3 footprint=2x2',
-    'row S facing=north shift=west', '  rack S01 grid=D2 footprint=2x2', '  rack S02 grid=D4 footprint=2x2'], room);
-  const corners = tileRoom(['row N facing=south', '  rack N01 grid=A1 footprint=2x2', '  rack N02 grid=A3 footprint=2x2',
-    'row S facing=north', '  rack S01 grid=D1 footprint=2x2', '  rack S02 grid=D3 footprint=2x2'], room);
-  eq([netbox.warnings, at(netbox)], [[], 'N01:A1 N02:A3 S01:D1 S02:D3'], 'NetBox front-left tiles B1, B3 (facing south) and D2, D4 (facing north) are drawn at A1, A3, D1, D3');
-  const drawn = (m, plan) => {
-    layout(m.root, undefined, { plan });
-    return JSON.stringify([m.all.map((el) => [el.key, el.box]), m.byKey.get('D/H').tileView.aisles.map((a) => [a.along, a.lines, a.kind, a.box])]);
+  const netbox = tileRoom(['row N facing=south', '  rack N01 grid=B1 footprint=2x2', '  rack N02 grid=B3 footprint=2x2',
+    'row S facing=north', '  rack S01 grid=D2 footprint=2x2', '  rack S02 grid=D4 footprint=2x2'], room);
+  const corners = tileRoom(['row N', '  rack N01 grid=A1 footprint=2x2', '  rack N02 grid=A3 footprint=2x2',
+    'row S', '  rack S01 grid=D1 footprint=2x2', '  rack S02 grid=D3 footprint=2x2'], room);
+  const covers = (m) => m.all.filter((el) => el.cover)
+    .map(({ id, cover: c }) => `${id}:${tileRowLetters(c.r0)}${c.c0}-${tileRowLetters(c.r1)}${c.c1}`).join(' ');
+  eq([netbox.warnings, at(netbox), covers(netbox)], [[], 'N01:B1 N02:B3 S01:D2 S02:D4', 'N01:A1-B2 N02:A3-B4 S01:D1-E2 S02:D3-E4'],
+     'NetBox front-left tiles B1, B3 (facing south) and D2, D4 (facing north) go in as given, and cover A1 to B4 and D1 to E4');
+  eq(covers(netbox), covers(corners), 'the tiles the same racks written at their corners nearest A1 cover');
+  const boxes = (m) => {
+    layout(m.root, undefined, { plan: true });
+    return JSON.stringify(m.all.map((el) => [el.key, el.box]));
   };
-  eq(drawn(netbox, true), drawn(corners, true), 'from above, they draw exactly as the racks written at those corners');
-  eq(drawn(netbox, false), drawn(corners, false), 'and from the front');
-  layout(netbox.root, undefined, { plan: true });
+  eq(boxes(netbox), boxes(corners), 'and from above they draw where those do');
   eq(netbox.byKey.get('D/H').tileView.aisles.map((a) => `${a.along}${a.lines.join('')}:${a.kind}`), ['xC:cold'], 'level, across a cold aisle in row C');
-  const DATE = '2026-12-03';
-  const draw = (m) => floorPlan(m, { date: DATE, file: 'netbox.dc' });
-  eq([toDXF(draw(netbox)), toSVG(draw(netbox)), toPDF(draw(netbox))], [toDXF(draw(corners)), toSVG(draw(corners)), toPDF(draw(corners))],
-     'the DXF, SVG and PDF are the same bytes as the racks written at those corners');
-  const n01 = netbox.byKey.get('D/H/N/N01');
-  eq([n01.tile, n01.tileGiven, n01.tileShift.east, n01.tileShift.south, n01.tileShift.from.map((p) => p.key)],
-     [{ row: 1, col: 1 }, { row: 2, col: 1 }, 0, -1, ['D/H/N']], 'a moved rack keeps the tile its line gives, and what moved it, for the inspector');
+  // A file written for 1.77.0, which moved NetBox's tiles to those corners
+  // with shift=, is moved twice now: what that runs off the floor is said.
+  eq(tileRoom(['row N facing=south shift=north', '  rack N01 grid=B1 footprint=2x2'], room).warnings,
+     ['line 4: rack "N01": footprint=2x2 from tile A1 as its front-left tile, facing south, runs off the floor, before row A or tile 1 -- ignored, so it covers one tile'],
+     'a row still shifted as 1.77.0 asked is moved twice, and what runs off the floor is reported');
+  const shifted = tileRoom(['row N facing=south shift=east', '  rack N01 grid=B1 footprint=2x2'], room);
+  const n01 = shifted.byKey.get('D/H/N/N01');
+  eq([shifted.warnings, n01.tile, n01.tileGiven, n01.tileShift.east, n01.tileShift.south, n01.tileShift.from.map((p) => p.key), n01.cover],
+     [[], { row: 2, col: 2 }, { row: 2, col: 1 }, 1, 0, ['D/H/N'], { r0: 1, c0: 2, r1: 2, c1: 3 }],
+     'a moved rack keeps the tile its line gives, and what moved it, for the inspector; its footprint stands at the tile it was moved to');
   const c01 = corners.byKey.get('D/H/N/N01');
   eq([c01.tileGiven, c01.tileShift], [undefined, undefined], 'and a rack nothing moved has neither');
-  eq([n01.attrsEff.shift, netbox.byKey.get('D/H/N').attrsEff.shift], [undefined, 'north'], 'shift= is not inherited as an ordinary attribute is');
+  eq([n01.attrsEff.shift, shifted.byKey.get('D/H/N').attrsEff.shift], [undefined, 'east'], 'shift= is not inherited as an ordinary attribute is');
 
   // North is up the page under every tile_start= corner, as for facing=.
   for (const s of TILE_STARTS) {
@@ -2723,9 +2752,10 @@ const segsOf = (cache, net) => {
      [['line 4: #~detail D/H/r: shift= shapes the floor plan, so it belongs on the element’s own line, not in the details -- ignored'], 'r:B1'],
      'a details line may not set it');
   ok(DETAIL_REFUSED.has('shift') && STANDARD_KEYS.has('shift'), 'it is a key a details line may not set, and one dccompact keeps on its line');
-  const text = ['dc D', '  room H layout=tiles', '    row N facing=south shift=north',
-    ...[1, 3, 5, 7].map((n) => `      rack n${n} u=42 serial=SN${n} grid=B${n} footprint=2x2`), '    row S facing=north shift=west',
+  const text = ['dc D', '  room H layout=tiles', '    row N facing=south shift=east',
+    ...[1, 3, 5, 7].map((n) => `      rack n${n} u=42 serial=SN${n} grid=B${n} footprint=2x2`), '    row S facing=north shift=east',
     ...[1, 3, 5, 7].map((n) => `      rack s${n} u=42 serial=SN${n + 8} grid=D${n + 1} footprint=2x2`)].join('\n');
+  eq(parseLayout(text).warnings, [], 'a hall shifted a tile east, every rack on the floor');
   const short = compactLayout(text).text;
   eq(sameDrawing(short, text), null, 'dccompact on a hall with shift= draws the same');
   ok(short.split('\n').filter((l) => /^\s*#~detail/.test(l)).every((l) => !/\bshift=/.test(l)), 'and moves no shift= into the details part');
@@ -2741,6 +2771,123 @@ const segsOf = (cache, net) => {
   ok(referenceSnippets().some((s) => /\bshift=west\b/.test(s)) && referenceSnippets().some((s) => /\bshift=north:2,west\b/.test(s)),
      'and the Syntax panel shows it');
   ok(!offer('dc D\n  room H\n#~detail D/H foo=1 ').some((t) => /^shift=/.test(t)), 'and never on a details line');
+}
+
+// ------------------------- facing footprints, and footprints from above (DV-033)
+// A rack that says which way it faces stands its footprint at its front-left
+// tile, seen looking at its face -- NetBox's tile -- and it runs back from it;
+// one smaller than its tiles is drawn flush at its back, its left side on its
+// tile's left edge. A rack that does not face, and a device on the floor,
+// stand as before, at the corner nearest A1. footprint= on a row, a room or
+// any line above a rack is every rack's beneath it that gives none.
+{
+  const tileRoom = (lines, room = 'room H layout=tiles tile=600mm') => parseLayout(['dc D', `  ${room}`, ...lines.map((l) => `    ${l}`)].join('\n'));
+  const sp = (s) => s && [s.cols, s.rows];
+  const round3 = (v) => Math.round(v * 1000) / 1000;
+  const name = (r, c) => `${tileRowLetters(r)}${c}`;
+  const covers = (el) => (el.cover ? `${name(el.cover.r0, el.cover.c0)}-${name(el.cover.r1, el.cover.c1)}` : '-');
+
+  // Which edges: facing, its back and its left side seen from its face;
+  // otherwise the corner nearest A1, as tile_start= puts it.
+  eq(['south', 'north', 'east', 'west'].map((f) => flushOf(f, true, true)),
+     [{ right: false, bottom: false }, { right: true, bottom: true }, { right: false, bottom: true }, { right: true, bottom: false }],
+     'flushOf: south back up and left side left; north back down, left side right; east back left, left side down; west back right, left side up -- whatever the corner');
+  eq([[false, false], [true, false], [false, true], [true, true]].map(([x, y]) => flushOf(null, x, y)),
+     [{ right: false, bottom: false }, { right: true, bottom: false }, { right: false, bottom: true }, { right: true, bottom: true }],
+     'and with no facing, the corner nearest A1');
+  eq(coverFrom(5, 5, 1, 1, 'north', true, false), { r0: 5, c0: 5, r1: 5, c1: 5 }, 'coverFrom: one tile is its own tile, whatever it faces');
+  eq([null, 'south', 'north', 'east', 'west'].map((f) => coverFrom(5, 5, 3, 2, f, false, false)).map(({ r0, c0, r1, c1 }) => `${name(r0, c0)}-${name(r1, c1)}`),
+     ['E5-G6', 'C5-E6', 'E4-G5', 'C4-E5', 'E5-G6'],
+     'from the top-left corner, two across and three deep from E5: on from it with no facing; facing, back from its front left');
+
+  // Where it is drawn, from above and on the drawing, under every corner and
+  // facing: a footprint 1300 x 1500 mm on 600 mm tiles covers 3 x 3 tiles and
+  // fills part of both, so every edge shows. The tile its line gives is the
+  // square at its front left; its back is on the far edge of the 3 x 3 tiles.
+  const placed = (b, t, P, S, facing, flipX, flipY) => {
+    const near = (a, c) => Math.abs(a - c) < 1e-6;
+    const within = (v, lo) => v > lo + 1e-6 && v < lo + S - 1e-6;
+    if (facing === 'south') return near(b.x, t.x) && near(b.y, t.y - 2 * P) && within(b.y + b.h, t.y);
+    if (facing === 'north') return near(b.x + b.w, t.x + S) && near(b.y + b.h, t.y + 2 * P + S) && within(b.y, t.y);
+    if (facing === 'east') return near(b.y + b.h, t.y + S) && near(b.x, t.x - 2 * P) && within(b.x + b.w, t.x);
+    if (facing === 'west') return near(b.y, t.y) && near(b.x + b.w, t.x + 2 * P + S) && within(b.x, t.x);
+    return (flipX ? near(b.x + b.w, t.x + S) : near(b.x, t.x)) && (flipY ? near(b.y + b.h, t.y + S) : near(b.y, t.y));
+  };
+  const FACES = [null, 'south', 'north', 'east', 'west'];
+  const at = (s, f) => tileRoom([`rack r grid=E5 footprint=1300x1500mm${f ? ` facing=${f}` : ''}`], `room H layout=tiles tile=600mm tile_start=${s} extent=A1..J10`);
+  for (const s of TILE_STARTS) {
+    const fromAbove = FACES.map((f) => {
+      const m = at(s, f);
+      layout(m.root, undefined, { plan: true });
+      const room = m.byKey.get('D/H').box;
+      const g = m.byKey.get('D/H').tileView.grid;
+      const t = {
+        x: room.x + g.x + (g.flipX ? g.colMax - 5 : 5 - g.colMin) * g.colPitch,
+        y: room.y + g.y + (g.flipY ? g.rowMax - 5 : 5 - g.rowMin) * g.rowPitch,
+      };
+      return [m.warnings.length, placed(m.byKey.get('D/H/r').box, t, PLAN_PITCH, RACK_W, f, g.flipX, g.flipY)];
+    });
+    eq(fromAbove, FACES.map(() => [0, true]),
+       `from ${s}, from above: facing, E5 is the rack's front left and its back is on the far edge of its tiles; not facing, E5 is its corner nearest A1`);
+    const onPaper = FACES.map((f) => {
+      const m = at(s, f);
+      const p = floorPlan(m, { date: '2026-12-04' });
+      const g = p.sheets[0].grids[0];
+      const [it] = p.sheets[0].items.filter((i) => i.key === 'D/H/r' && i.layer === 'RACKS');
+      const b = { x: it.pts[0][0] - g.x, y: it.pts[0][1] - g.y, w: it.pts[1][0] - it.pts[0][0], h: it.pts[2][1] - it.pts[1][1] };
+      const [flipX, flipY] = [s.endsWith('right'), s.startsWith('bottom')];
+      const t = { x: (flipX ? 10 - 5 : 5 - 1) * 600, y: (flipY ? 10 - 5 : 5 - 1) * 600 };
+      return [round3(b.w), round3(b.h), placed(b, t, 600, 600, f, flipX, flipY)];
+    });
+    eq(onPaper, FACES.map(() => [1300, 1500, true]), `and on the drawing Export plan and dcplan write, in mm, 1300 x 1500`);
+  }
+
+  // From the front nothing moves: a rack stands on the tile its line gives.
+  const front = at('top-left', 'south');
+  layout(front.root, undefined, { plan: false });
+  const fg = front.byKey.get('D/H').tileView.grid;
+  eq([fg.rowMin, fg.colMin, front.byKey.get('D/H/r').tile], [1, 1, { row: 5, col: 5 }], 'from the front the rack stands on E5, its own tile');
+
+  // A footprint from above: the row's, the room's, the dc's, nearest first,
+  // and a rack's own over them all. A device on the floor takes only its own.
+  const up = parseLayout(['dc D footprint=1x3', '  room H layout=tiles footprint=1x2', '    row A footprint=2x1',
+    '      rack a1 grid=A1', '      rack a2 grid=A5 footprint=1x1', '    row B', '      rack b1 grid=C1', '    node crah grid=H1',
+    '  room G layout=tiles', '    rack g grid=A1'].join('\n'));
+  eq(up.warnings, [], 'footprint= on a dc, a room and a row parse clean');
+  eq(['D/H/A/a1', 'D/H/A/a2', 'D/H/B/b1', 'D/H/crah', 'D/G/g'].map((k) => {
+    const el = up.byKey.get(k);
+    return [sp(el.span), el.spanFrom ? el.spanFrom.key : null, covers(el)];
+  }), [[[2, 1], 'D/H/A', 'A1-A2'], [[1, 1], 'D/H/A/a2', 'A5-A5'], [[1, 2], 'D/H', 'C1-D1'], [null, null, 'H1-H1'], [[1, 3], 'D', 'A1-C1']],
+     'each rack takes the nearest footprint= above it, its own first; the CRAH none');
+  eq([footprintFrom(up.byKey.get('D/H/A/a1')).key, footprintFrom(up.byKey.get('D/H/crah'))], ['D/H/A', null], 'footprintFrom names the line');
+  eq([up.byKey.get('D/H/A/a1').attrsEff.footprint, up.byKey.get('D/H/A').attrsInherit.footprint], [undefined, undefined],
+     'and nothing shows it among a rack\'s own attributes');
+  const facingRow = tileRoom(['row R facing=north footprint=600x1070mm', '  rack r1 grid=C1', '  rack r2 grid=C2']);
+  eq([facingRow.warnings, ['r1', 'r2'].map((k) => covers(facingRow.byKey.get(`D/H/R/${k}`)))], [[], ['C1-D1', 'C2-D2']],
+     'a row facing north, 1070 mm deep: each rack covers its tile and the one behind it, down the page');
+
+  // What cannot be used is said once, on the line that wrote it.
+  const bad = tileRoom(['row R footprint=junk', '  rack r1 grid=A1', '  rack r2 grid=A2', 'row S facing=south footprint=1x2', '  rack s1 grid=A5', '  rack s2 grid=C5']);
+  eq(bad.warnings, [
+    'line 3: row "R": footprint=junk is not a footprint -- write it in tiles across and deep, as footprint=1x2, or in real units, as footprint=600x1200mm (mm, cm, m, in or ft) -- ignored, so the racks beneath it that take it cover one tile',
+    'line 7: rack "s1": footprint=1x2 (from row "S", line 6) from tile A5 as its front-left tile, facing south, runs off the floor, before row A or tile 1 -- ignored, so it covers one tile',
+  ], 'a row\'s value that cannot be read is reported once, on the row\'s line; one that runs a rack off the floor, on the rack\'s');
+  eq(['R/r1', 'R/r2', 'S/s1', 'S/s2'].map((k) => [sp(bad.byKey.get(`D/H/${k}`).span), covers(bad.byKey.get(`D/H/${k}`))]),
+     [[null, 'A1-A1'], [null, 'A2-A2'], [null, 'A5-A5'], [[1, 2], 'B5-C5']], 'and those racks cover one tile; the others take it');
+  const huge = parseLayout(['dc D footprint=600x40m', '  room H layout=tiles tile=600mm', '    rack a grid=A1', '    rack b grid=A2'].join('\n'));
+  eq(huge.warnings, ['line 1: dc "D": footprint=600x40m covers more than 50 tiles one way, on tiles of 600 mm -- ignored, so the racks beneath it that take it cover one tile'],
+     'one too big for the room is reported once, on the line above that gave it');
+  const inRack = tileRoom(['rack r grid=A1', '  node n footprint=2x2']);
+  eq(inRack.warnings, ['line 4: "n": footprint= is the floor a rack, or a device outside any rack, covers, and this node is in rack "r", which stands on the floor for it -- ignored'],
+     'inside a rack it is still reported: the rack stands on the floor for what is in it');
+
+  // dccompact keeps a row's footprint= on the row, and the hall draws the same.
+  const hallText = ['dc D', '  room H layout=tiles tile=600mm', '    row R facing=south footprint=600x1070mm',
+    ...[1, 2, 3, 4].map((n) => `      rack r${n} u=42 grid=B${n}`), '    row T facing=north footprint=600x1070mm',
+    ...[1, 2, 3, 4].map((n) => `      rack t${n} u=42 grid=D${n}`)].join('\n');
+  const short = compactLayout(hallText).text;
+  eq(sameDrawing(short, hallText), null, 'dccompact on a hall whose rows give their racks a footprint draws the same');
+  ok(/row R .*footprint=600x1070mm/.test(short) && /row T .*footprint=600x1070mm/.test(short), 'and keeps each footprint= on its row');
 }
 
 // ---------------------------------- the floor itself, and what stands on it (DV-024)
@@ -3161,8 +3308,10 @@ const segsOf = (cache, net) => {
   const q150 = racks.get('AI_HC_42_Q150_62');
   eq([p150.w, p150.h, p151.x - p150.x, p150.x + p150.w === p151.x, q150.y + q150.h === p150.y], [600, 600, 600, true, true],
      'a rack is a 600 mm tile, and racks on neighbouring tiles touch, along a row and across one (DXF y runs up)');
-  eq(['AI_HC_42_Q157_68', 'AI_HC_42_Q158_69'].map((id) => [racks.get(id).w, racks.get(id).h]), [[600, 1200], [600, 1200]],
-     'footprint=1x2 and footprint=600x1200mm are both 600 x 1200');
+  const [s1, s2] = ['AI_HC_42_R157_68', 'AI_HC_42_R158_69'].map((id) => racks.get(id));
+  eq([[s1.w, s1.h], [s2.w, s2.h]], [[600, 1070], [600, 1200]], 'its row\'s footprint=600x1070mm is 600 x 1070, and footprint=1x2 600 x 1200');
+  eq([s1.y + s1.h, s1.y > s2.y], [s2.y + s2.h, true],
+     'facing south, both backs are on the far edge of their tiles, and spine 1 leaves 130 mm of floor at its front (DXF y runs up)');
   const grid = plan.sheets[0].grids[0];
   const top = plan.model.h;
   eq([p150.x - grid.x, top - (p150.y + p150.h) - grid.y], [600, 600], 'P150 is one tile in from the grid\'s corner at O149, both ways');
@@ -3217,7 +3366,7 @@ const segsOf = (cache, net) => {
   // tile_start= puts A1 in its corner, and a footprint runs on from its tile
   // the way the letters and numbers run; north is the top of the sheet.
   const cornerOf = (start) => {
-    const m = parseLayout(['dc D', `  room H layout=tiles tile_start=${start}`, '    rack a grid=A1 footprint=2x1 facing=north', '    rack c grid=C4'].join('\n'));
+    const m = parseLayout(['dc D', `  room H layout=tiles tile_start=${start}`, '    rack a grid=A1 footprint=2x1', '    rack c grid=C4'].join('\n'));
     const p = floorPlan(m, { date: DATE });
     const g = p.sheets[0].grids[0];
     const [a] = p.sheets[0].items.filter((it) => it.key === 'D/H/a').map((it) => ({ x: it.pts[0][0] - g.x, y: it.pts[0][1] - g.y, w: it.pts[1][0] - it.pts[0][0], h: it.pts[2][1] - it.pts[1][1] }));
