@@ -724,6 +724,10 @@ function tileLayout(room, kids, isVisible, plan) {
     const marks = plan ? [...floor.columns, ...floor.doors, ...floor.nogo] : [];
     for (const a of [floor.extent, ...floor.outline, ...marks]) if (a) reach(a.r0, a.c0, a.r1, a.c1);
   }
+  // Its labels (DV-034), from either side: each stands over tiles of the
+  // grid, so the grid reaches them, as it does an extent= -- never further,
+  // in a room whose extent or outline holds them all, as it must.
+  for (const a of t.labels || []) reach(a.r0, a.c0, a.r1, a.c1);
   const any = rowMin <= rowMax;
   // A floor with nothing standing on it still has lines a rack tall.
   if (any && !tallest) tallest = rackHeight({});
@@ -1018,6 +1022,24 @@ function tileLayout(room, kids, isVisible, plan) {
     room.shown = room.shown.filter((k) => !k.tray || drawn.has(k));
   }
 
+  // The labels on its floor (DV-034), each over the tiles it names: from
+  // above, the tiles' own squares; from the front, its lines of tiles, top
+  // to bottom, across its columns. Drawn over what stands there.
+  const lineFull = rowPitch - rowGap;
+  const labels = (t.labels || []).map((a) => {
+    const p = cellOf({ row: a.r0, col: a.c0 });
+    const q = cellOf({ row: a.r1, col: a.c1 });
+    const x = Math.min(p.x, q.x);
+    const y = Math.min(p.y, q.y);
+    return { text: a.text, at: a.at, line: a.line, box: { x, y, w: Math.max(p.x, q.x) + RACK_W - x, h: Math.max(p.y, q.y) + lineFull - y } };
+  });
+  // A label over the middle of an aisle names it: the aisle keeps its tint,
+  // and leaves out its own "cold aisle", which the label would be written over.
+  const over = (b, x, y) => x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h;
+  for (const a of aisles) {
+    if (labels.some((l) => over(l.box, a.name.x + a.name.w / 2, a.name.y + a.name.h / 2))) a.labelled = true;
+  }
+
   const origin = { x: 0, y: 0 };
   for (const list of [levels, closed, racks, beside, placed]) {
     for (const el of list) {
@@ -1047,6 +1069,7 @@ function tileLayout(room, kids, isVisible, plan) {
     aisles,
     floor: floorView,
     trays,
+    labels,
     side,
     scale,
   };

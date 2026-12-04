@@ -57,7 +57,7 @@ const TB_H = 52;
 const ROOM_GAP = 20;      // between two rooms on one sheet
 
 // Text heights on paper, in mm.
-const H = { name: 2.5, label: 2.0, dim: 2.5, room: 4.0, note: 2.0, aisle: 2.5, field: 3.0, fieldLabel: 1.6, heading: 5.0 };
+const H = { name: 2.5, label: 2.0, dim: 2.5, room: 4.0, note: 2.0, aisle: 2.5, field: 3.0, fieldLabel: 1.6, heading: 5.0, floorLabel: 3.0 };
 const CHAR_W = 0.62;      // a character's width, as a share of its height: Helvetica's, near enough
 // A CAD program draws text in a font of its own, wider than Helvetica:
 // LibreCAD's standard font is 0.86 of its height to a character, and
@@ -102,6 +102,10 @@ export const LAYERS = [
   { name: 'DOORS', color: 3, stroke: '#000' },
   { name: 'RACK-NAMES', color: 7, stroke: '#000' },
   { name: 'EQUIPMENT-NAMES', color: 6, stroke: '#000' },
+  // The labels a .dc writes (DV-034): on the floor, and after a rack's,
+  // a device's or a room's name. Only in a drawing that has one, so a
+  // layout without labels exports exactly as it did.
+  { name: 'LABELS', color: 7, stroke: '#000' },
   { name: 'GRID-LABELS', color: 8, stroke: '#444' },
   { name: 'DIMENSIONS', color: 2, stroke: '#000' },
   { name: 'ROOM-NAMES', color: 7, stroke: '#000' },
@@ -169,6 +173,8 @@ function roomGrid(room) {
   for (const { cover } of [...t.racks, ...t.devices]) reach(cover.r0, cover.c0, cover.r1, cover.c1);
   const floor = t.floor;
   if (floor) for (const a of [floor.extent, ...floor.outline, ...floor.columns, ...floor.doors, ...floor.nogo]) if (a) reach(a.r0, a.c0, a.r1, a.c1);
+  // Its labels (DV-034), as the plan view's grid reaches them.
+  for (const a of t.labels || []) reach(a.r0, a.c0, a.r1, a.c1);
   if (rowMin > rowMax) return null;
   return { rowMin, rowMax, colMin, colMax, rows: rowMax - rowMin + 1, cols: colMax - colMin + 1 };
 }
@@ -415,7 +421,18 @@ export function floorPlan(model, opts = {}) {
     plan.sheets.push(sheet);
   });
   plan.model = { w: left, h: tallest };
+  plan.layers = layersOf(plan);
   return plan;
+}
+
+/**
+ * The layers a drawing is written with: every one, but LABELS (DV-034) only
+ * where something is on it, so a layout with no labels has the layer table
+ * it always had.
+ */
+export function layersOf(plan) {
+  const labelled = plan.sheets.some((sheet) => sheet.items.some((it) => it.layer === 'LABELS'));
+  return LAYERS.filter((layer) => layer.name !== 'LABELS' || labelled);
 }
 
 /** The world mm of a room's tiles, from its grid's top left corner (ox, oy). */
@@ -462,6 +479,9 @@ function drawRoom(d, ox, oy, n, add) {
   // Hot and cold aisles (DV-023): a dashed edge just inside the aisle, and
   // its name along it. An aisle the racks either side do not agree on is
   // not marked, as in the plan view.
+  // The labels on the floor (DV-034), where they are on the page: one over the
+  // middle of an aisle names it, in place of the aisle's own name.
+  const labelled = (t.labels || []).map((label) => boxOf(onPage(label)));
   for (const a of tileAisles(t, g)) {
     if (!a.kind) continue;
     const box = a.along === 'x'
@@ -471,6 +491,8 @@ function drawRoom(d, ox, oy, n, add) {
     const inset = Math.min(P(0.8), Math.min(box.w, box.h) / 6);
     const inner = { x: box.x + inset, y: box.y + inset, w: box.w - 2 * inset, h: box.h - 2 * inset };
     add({ t: 'poly', layer, pts: rect(inner), closed: true, w: W.fine, dash: true });
+    const [mx, my] = [box.x + box.w / 2, box.y + box.h / 2];
+    if (labelled.some((b) => mx >= b.x && mx <= b.x + b.w && my >= b.y && my <= b.y + b.h)) continue;
     const text = a.kind === 'cold' ? 'COLD AISLE' : 'HOT AISLE';
     const along = a.along === 'x' ? inner.w : inner.h;
     const width = a.along === 'x' ? inner.h : inner.w;
@@ -565,6 +587,28 @@ function drawRoom(d, ox, oy, n, add) {
     add({ t: 'text', layer, x: cx + dx, y: cy + dy, h, s, align: 'center', valign: 'middle', rot, fit });
     add({ t: 'text', layer, x: cx - dx, y: cy - dy, h: h2, s: second, align: 'center', valign: 'middle', rot, fit });
   };
+  // A name with its label (DV-034) under it, and anything else between: lines
+  // about the middle of the box, the name the largest, across it or turned
+  // to run along it, whichever lets the name be the larger.
+  const stacked = (el, b, layer, rest) => {
+    const s = el.name || el.id;
+    const most = P(H.name);
+    const n = 1 + rest.length;
+    const across = fitHeight(s, b.w * 0.88, (b.h * 0.9) / (n + 0.6), most);
+    const turned = fitHeight(s, b.h * 0.88, (b.w * 0.9) / (n + 0.6), most);
+    const rot = turned > across * 1.15 ? 90 : 0;
+    const h = rot ? turned : across;
+    const fit = (rot ? b.h : b.w) * 0.88;
+    const room = (rot ? b.w : b.h) * 0.9;
+    const hs = [h, ...rest.map((r) => Math.min(h * 0.8, fitHeight(r.s, fit, room / (n + 0.6), most)))];
+    let at = -hs.reduce((sum, v) => sum + v * 1.2, 0) / 2;
+    [{ s, layer }, ...rest].forEach((line, k) => {
+      const off = at + hs[k] * 0.6;
+      at += hs[k] * 1.2;
+      const [dx, dy] = rot ? [off, 0] : [0, off];
+      add({ t: 'text', layer: line.layer, x: b.x + b.w / 2 + dx, y: b.y + b.h / 2 + dy, h: hs[k], s: line.s, align: 'center', valign: 'middle', rot, fit });
+    });
+  };
   for (const rack of t.racks) {
     const b = footprint(rack);
     add({ t: 'poly', layer: 'RACKS', pts: rect(b), closed: true, w: W.med, fill: 'white', key: rack.key });
@@ -588,7 +632,8 @@ function drawRoom(d, ox, oy, n, add) {
         east: { x: b.x, y: b.y, w: b.w - k, h: b.h },
       }[rack.facing];
     }
-    named(rack, rest, 'RACK-NAMES');
+    if (rack.label) stacked(rack, rest, 'RACK-NAMES', [{ s: rack.label, layer: 'LABELS' }]);
+    else named(rack, rest, 'RACK-NAMES');
   }
   // Equipment on the floor (DV-024): its footprint, its name, and what it is.
   for (const device of t.devices) {
@@ -597,7 +642,23 @@ function drawRoom(d, ox, oy, n, add) {
     const inset = Math.min(P(0.6), Math.min(b.w, b.h) / 10);
     add({ t: 'poly', layer: 'EQUIPMENT', pts: rect({ x: b.x + inset, y: b.y + inset, w: b.w - 2 * inset, h: b.h - 2 * inset }), closed: true, w: W.thin });
     const what = String(device.attrs.role || (device.kind !== 'node' ? device.kind : '')).toUpperCase();
-    named(device, b, 'EQUIPMENT-NAMES', what);
+    if (device.label) stacked(device, b, 'EQUIPMENT-NAMES', [...(what ? [{ s: what, layer: 'EQUIPMENT-NAMES' }] : []), { s: device.label, layer: 'LABELS' }]);
+    else named(device, b, 'EQUIPMENT-NAMES', what);
+  }
+
+  // The labels on the floor (DV-034): each in the middle of the tiles it
+  // names, along the longer side of them, on a mask so it reads over the
+  // racks and lines under it.
+  for (const [k, label] of (t.labels || []).entries()) {
+    const b = labelled[k];
+    const down = b.h > b.w;
+    const along = (down ? b.h : b.w) * 0.9;
+    const h = fitHeight(label.text, along, (down ? b.w : b.h) * 0.6, P(H.floorLabel));
+    const tw = Math.min(textWidth(label.text, h), along);
+    const [mw, mh] = [tw + h * 0.6, h * 1.4];
+    add({ t: 'poly', layer: 'LABELS', pts: rect(down ? { x: b.x + b.w / 2 - mh / 2, y: b.y + b.h / 2 - mw / 2, w: mh, h: mw }
+      : { x: b.x + b.w / 2 - mw / 2, y: b.y + b.h / 2 - mh / 2, w: mw, h: mh }), closed: true, mask: true });
+    add({ t: 'text', layer: 'LABELS', x: b.x + b.w / 2, y: b.y + b.h / 2, h, s: label.text, align: 'center', valign: 'middle', rot: down ? 90 : 0, fit: along });
   }
 
   // The walls round the floor, with an opening where a door is in one, and
@@ -676,6 +737,11 @@ function drawRoom(d, ox, oy, n, add) {
 
   // The room's name, above it all.
   add({ t: 'text', layer: 'ROOM-NAMES', x: X(0), y: top - P(H.dim + 3), h: P(H.room), s: called(room).toUpperCase(), align: 'left', valign: 'baseline', rot: 0 });
+  // And its label (DV-034) after the name, on the same line.
+  if (room.label) {
+    const after = X(0) + textWidth(called(room).toUpperCase(), P(H.room)) + P(3);
+    add({ t: 'text', layer: 'LABELS', x: after, y: top - P(H.dim + 3), h: P(H.name), s: room.label, align: 'left', valign: 'baseline', rot: 0 });
+  }
 }
 
 /**
@@ -1049,9 +1115,10 @@ export function toDXF(plan) {
     g(40, ratio(1.5 * k)); g(49, ratio(1.0 * k)); g(49, ratio(-0.5 * k));
   }
   g(0, 'ENDTAB');
-  g(0, 'TABLE'); g(2, 'LAYER'); g(70, LAYERS.length + 1);
+  const layers = plan.layers || layersOf(plan);
+  g(0, 'TABLE'); g(2, 'LAYER'); g(70, layers.length + 1);
   g(0, 'LAYER'); g(2, '0'); g(70, 0); g(62, 7); g(6, 'CONTINUOUS');
-  for (const layer of LAYERS) {
+  for (const layer of layers) {
     g(0, 'LAYER'); g(2, layer.name); g(70, 0); g(62, layer.color); g(6, 'CONTINUOUS');
   }
   g(0, 'ENDTAB');
@@ -1069,7 +1136,7 @@ export function toDXF(plan) {
   g(0, 'SECTION'); g(2, 'BLOCKS'); g(0, 'ENDSEC');
 
   g(0, 'SECTION'); g(2, 'ENTITIES');
-  for (const layer of LAYERS) {
+  for (const layer of layers) {
     for (const sheet of plan.sheets) {
       // Each sheet's own corner in model space; y turned round, as DXF's runs up.
       const X = (x) => sheet.x + x;
@@ -1169,7 +1236,7 @@ export function toSVG(plan, k = 0) {
     `<title>${xmlText(title)}</title>`,
     `<rect width="${pw}" height="${ph}" fill="#fff"/>`,
   ];
-  for (const layer of LAYERS) {
+  for (const layer of plan.layers || layersOf(plan)) {
     const items = sheet.items.filter((it) => it.layer === layer.name);
     if (!items.length) continue;
     out.push(`<g id="${layer.name.toLowerCase()}" inkscape:groupmode="layer" inkscape:label="${layer.name}" `
@@ -1317,7 +1384,7 @@ export function pdfTextSize(codes, h, fit) {
 }
 
 /** One sheet's drawing, as the operators of a PDF page. */
-function pdfPage(sheet) {
+function pdfPage(sheet, layers) {
   const n = sheet.scale;
   const X = (x) => (x / n) * PT;
   const Y = (y) => (sheet.ph - y / n) * PT;
@@ -1343,7 +1410,7 @@ function pdfPage(sheet) {
       + `${pt(dx)} ${pt(-drop)} Td ${pdfString(codes)} Tj ET`);
   };
   const path = (pts, closed) => pts.map(([x, y], k) => `${xy(x, y)} ${k ? 'l' : 'm'}`).join(' ') + (closed ? ' h' : '');
-  LAYERS.forEach((layer, i) => {
+  layers.forEach((layer, i) => {
     const items = sheet.items.filter((it) => it.layer === layer.name);
     if (!items.length) return;
     const ink = rgb(layer.stroke);
@@ -1416,10 +1483,11 @@ function pdfPage(sheet) {
  * no compression, nothing but ASCII.
  */
 export function toPDF(plan) {
-  const L = LAYERS.length;
+  const layers = plan.layers || layersOf(plan);
+  const L = layers.length;
   const first = 5 + L;     // 1 catalog, 2 pages, 3 font, 4 information, then the layers
   const pages = plan.sheets.map((_, k) => first + 2 * k);
-  const ocgs = LAYERS.map((_, i) => `${5 + i} 0 R`).join(' ');
+  const ocgs = layers.map((_, i) => `${5 + i} 0 R`).join(' ');
   const of = plan.sheets.length > 1
     ? `${plan.sheets.length} sheets of ${plan.paper} (${plan.sheets.map((s) => `1:${s.scale}`).join(', ')})`
     : `1:${plan.sheets[0].scale} on ${plan.paper}`;
@@ -1430,11 +1498,11 @@ export function toPDF(plan) {
     `<< /Type /Pages /Kids [${pages.map((p) => `${p} 0 R`).join(' ')}] /Count ${pages.length} >>`,
     '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>',
     `<< /Title ${pdfInfoText(title)} /Subject ${pdfInfoText(`Floor plan, ${of}`)} /Creator ${pdfInfoText(producer)} /Producer ${pdfInfoText(producer)} >>`,
-    ...LAYERS.map((layer) => `<< /Type /OCG /Name (${layer.name}) >>`),
+    ...layers.map((layer) => `<< /Type /OCG /Name (${layer.name}) >>`),
   ];
-  const properties = LAYERS.map((_, i) => `/L${i} ${5 + i} 0 R`).join(' ');
+  const properties = layers.map((_, i) => `/L${i} ${5 + i} 0 R`).join(' ');
   plan.sheets.forEach((sheet, k) => {
-    const content = pdfPage(sheet);
+    const content = pdfPage(sheet, layers);
     objects.push(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${pt(sheet.pw * PT)} ${pt(sheet.ph * PT)}] `
       + `/Resources << /Font << /F1 3 0 R >> /Properties << ${properties} >> >> /Contents ${pages[k] + 1} 0 R >>`);
     objects.push(`<< /Length ${content.length} >>\nstream\n${content}\nendstream`);

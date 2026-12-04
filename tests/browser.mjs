@@ -4715,6 +4715,107 @@ await test('Export plan: the tile rooms as a DXF, a PDF and an SVG sheet', async
   ok(off.disabled && /has none/.test(off.title), `a layout with no tile room has it off, saying why  (${off.title})`);
 }, { url: '?layout=examples/tiles.dc' });
 
+// Labels (DV-034): label= on an element, drawn after its name, and #~label
+// lines, drawn over the tiles they name. What the canvas is given to write is
+// read off the page's own fillText calls during the redraw an action causes;
+// where each thing is comes from the viewer's own modules, as above.
+const textsDrawn = async (action) => {
+  await page.evaluate(() => {
+    if (!window.__texts) {
+      window.__texts = [];
+      const fill = CanvasRenderingContext2D.prototype.fillText;
+      CanvasRenderingContext2D.prototype.fillText = function (text, ...rest) {
+        window.__texts.push(String(text));
+        return fill.call(this, text, ...rest);
+      };
+    }
+    window.__texts.length = 0;
+  });
+  await action();
+  await page.waitForTimeout(300);
+  return page.evaluate(() => [...new Set(window.__texts)]);
+};
+const wheelAt = (p, times) => page.evaluate(([x, y, n]) => {
+  const c = document.querySelector('#view');
+  for (let i = 0; i < n; i++) c.dispatchEvent(new WheelEvent('wheel', { deltaY: -120, clientX: x, clientY: y, bubbles: true }));
+}, [p.x, p.y, times]);
+const zoomHere = () => page.locator('#inspector button', { hasText: 'Zoom here' }).click();
+// The label, whole or cut short to fit (a piece of it and an ellipsis).
+const showsLabel = (texts, label) => texts.some((t) => t === label || (t.endsWith('…') && t.length > 4 && label.startsWith(t.slice(0, -1))));
+const LABELS_DC = readFileSync(join(root, 'examples/labels.dc'), 'utf8');
+
+await test('labels: words of your own, on elements and on the floor', async () => {
+  ok(await page.evaluate(() => document.querySelector('#notices').hidden), 'examples/labels.dc loads with no warning');
+
+  // From the front: a rack's label= after its name, in the inspector under it.
+  const f = await geometryOf(LABELS_DC, false);
+  eq(await inspected(f.centre('B7/H1/B/B3')), 'B3', 'rack B3 is picked from the front');
+  eq(await page.evaluate(() => document.querySelector('#inspector .label')?.textContent), 'Do not power off',
+     'the inspector shows its label, from its #~detail line, under its name');
+  let texts = await textsDrawn(zoomHere);
+  ok(texts.includes('B3') && showsLabel(texts, 'Do not power off'), `fitted to B3, its label is drawn after its name  (${texts.join(' | ')})`);
+  ok(texts.filter((t) => showsLabel([t], 'Production')).length <= 1 && texts.filter((t) => showsLabel([t], 'Do not power off')).length === 1,
+     'each label is drawn for its own element only: B3\'s once, the row\'s not on its racks');
+
+  // Closed, the rack keeps its label.
+  texts = await textsDrawn(() => page.locator('#inspector button', { hasText: 'Collapse' }).click());
+  ok(texts.some((t) => /^B3\s+\[\+5\]$/.test(t)) && showsLabel(texts, 'Do not power off'),
+     `closed, B3 shows its count and, tall and narrow, its label on a line of its own  (${texts.join(' | ')})`);
+  await page.locator('#inspector button', { hasText: 'Expand' }).click();
+  await page.waitForTimeout(300);
+
+  // A floor label from the front: in its line of tiles, row C, between the racks.
+  const cold = f.model.byKey.get('B7/H1').tileView.labels.find((l) => l.at === 'C1..C10').box;
+  const hall = f.boxOf('B7/H1');
+  await key('0');
+  await page.waitForTimeout(300);
+  texts = await textsDrawn(() => wheelAt(f.toScreen(hall.x + cold.x + cold.w / 2, hall.y + cold.y + cold.h / 2), 7));
+  ok(texts.includes('Cold aisle H1-C'), `from the front, the cold aisle's label is drawn in row C, {room} made H1  (${texts.join(' | ')})`);
+
+  // From above: every floor label, and the room's and the row's own.
+  await key('p');
+  await page.waitForTimeout(300);
+  texts = await textsDrawn(() => key('0'));
+  for (const label of ['Customer X cage', 'Production', 'Cold aisle H1-C', 'Hot aisle', 'Cable route', 'Spare']) {
+    ok(texts.includes(label), `from above, "${label}" is drawn`);
+  }
+  ok(!texts.some((t) => /^(cold|hot) aisle$/.test(t)), `and no aisle names itself where a label already does  (${texts.join(' | ')})`);
+  const g = await geometryOf(LABELS_DC, true);
+  eq(await inspected(g.centre('B7/H1/B/B3')), 'B3', 'B3 is picked on its square from above');
+  texts = await textsDrawn(zoomHere);
+  ok(texts.includes('Do not power off'), `fitted to it from above, its label is drawn whole  (${texts.join(' | ')})`);
+
+  // A floor label is not something to pick: the floor under one is the room's,
+  // and the room lists its floor labels. Their boxes are the room's own.
+  await key('0');
+  await page.waitForTimeout(300);
+  const room = g.boxOf('B7/H1');
+  const onFloor = (at) => {
+    const b = g.model.byKey.get('B7/H1').tileView.labels.find((l) => l.at === at).box;
+    return g.toScreen(room.x + b.x + b.w / 2, room.y + b.y + b.h / 2);
+  };
+  eq(await inspected(onFloor('D10')), 'Hall', 'a click on the spare tile, past the end of row D, picks the room, not the label');
+  eq(await inspected(onFloor('A12..F12')), 'Hall', 'and one on the cable route likewise');
+  const inspector = await page.evaluate(() => document.querySelector('#inspector').innerText);
+  ok(/Customer X cage/.test(inspector) && /floor labels\s+C1\.\.C10 Cold aisle H1-C · A1\.\.A10 Hot aisle · E1\.\.E10 Hot aisle · A12\.\.F12 Cable route · D10 Spare/.test(inspector),
+     `the room's inspector shows its label and lists its floor labels  (${inspector.replace(/\n/g, ' | ').slice(0, 300)})`);
+
+  // Labels are searched; each is its element's own.
+  const found = async (term) => {
+    await page.fill('#filter', term);
+    await page.waitForTimeout(300);
+    return page.evaluate(() => document.querySelector('#filter-count').textContent);
+  };
+  ok(/^1 \//.test(await found('power off')), 'searching for words of a label finds its element');
+  ok(/^1 \//.test(await found('Production')), 'and a row\'s label finds the row, not the racks in it');
+  await page.fill('#filter', '');
+
+  // Without the #~label lines, the aisles name themselves again.
+  await openLayout(LABELS_DC.split('\n').filter((line) => !/#~label/.test(line)).join('\n'));
+  texts = await textsDrawn(() => key('0'));
+  ok(texts.includes('cold aisle') && !texts.includes('Cold aisle H1-C'), `with no floor labels, the cold aisle is named as before  (${texts.join(' | ')})`);
+}, { url: '?layout=examples/labels.dc' });
+
 // ------------------------------------------------------------------ done
 
 await finish();

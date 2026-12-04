@@ -547,6 +547,7 @@ button.danger:hover { color: var(--bad-ink-hi); border-color: var(--bad-line-hi)
   display: flex; align-items: center; gap: 2px;
 }
 .inspector .fold-run > h2:hover { color: var(--ink); }
+.inspector .label { font-style: italic; color: var(--ink-dim); margin: -2px 0 4px; word-break: break-word; }
 .inspector .path { font-family: var(--mono); font-size: 10.5px; color: var(--ink-dim); word-break: break-all; margin-bottom: 8px; }
 .tags { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 8px; }
 .tag {

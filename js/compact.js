@@ -1579,8 +1579,9 @@ export const normalWarning = (w) => String(w)
  * What a parsed layout draws, as lists that compare with ===: the title;
  * every element in order, with its path, kind, id, name, parent, own
  * attributes and tags, rack slot and the box layout.js gives it; the nets;
- * every cable, with its details, as a sorted list; the device models; and
- * the warnings, by what they say rather than which line they name.
+ * every cable, with its details, as a sorted list; the device models; the
+ * labels on each tile room's floor (DV-034); and the warnings, by what they
+ * say rather than which line they name.
  *
  * An element's attributes and tags are compared as sets, sorted: a value
  * from its details line is applied after those on its own line, and is the
@@ -1597,7 +1598,12 @@ export function drawingOf(model, extra = null) {
     [n.name, n.label, n.color, n.style, n.width, n.gbps, n.traffic, n.bond ?? null, n.balance ?? null, n.enabled]));
   const models = [...model.models.values()].map((m) => JSON.stringify([m.name, Object.entries(m.attrs), m.tags]));
   const warnings = [...new Set(model.warnings.map(normalWarning))].sort();
-  return { title: model.title, elements, nets, cables: cablesOf(model, extra), models, warnings };
+  // The labels on each tile room's floor (DV-034), in file order: its room,
+  // its text and the tiles it stands over.
+  const labels = model.all.filter((el) => el.tiles).flatMap((room) => room.tiles.labels.map((l) => [
+    room.path, JSON.stringify(l.text), l.r0, l.c0, l.r1, l.c1,
+  ].join('\u0001')));
+  return { title: model.title, elements, nets, cables: cablesOf(model, extra), models, labels, warnings };
 }
 
 const byKey = (x, y) => (x[0] < y[0] ? -1 : x[0] > y[0] ? 1 : 0);
@@ -1640,6 +1646,7 @@ export function drawingDifference(a, b) {
     || (a.cables.length !== b.cables.length ? `${a.cables.length} cables became ${b.cables.length}` : null)
     || firstDifference(a.cables, b.cables, 'cable')
     || firstDifference(a.models, b.models, 'device model')
+    || firstDifference(a.labels || [], b.labels || [], 'floor label')
     || firstDifference(a.warnings, b.warnings, 'warning');
 }
 

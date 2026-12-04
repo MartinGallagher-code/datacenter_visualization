@@ -1003,6 +1003,70 @@ along:
   drawn beside the grid. A room without `perimeter=` on any line draws
   exactly as before.
 
+#### Labels: words of your own on the drawing
+
+The drawing names what it draws, and nothing more. A label puts your own
+words on it — whose cage this is, which aisle, what not to switch off. There
+are two kinds:
+
+```
+dc B7 name="Building 7"
+  room H1 name="Hall 1" layout=tiles tile=600mm extent=A1..F12 label="Customer X cage"
+    #~label C1..C10 "Cold aisle {room}-C"
+    #~label A12..F12 "Cable route"
+    row B facing=south label="Production"
+      rack B[1..10] u=42 tile_row=B tile_col={i}
+    row D facing=north
+      rack D[1..9] u=42 tile_row=D tile_col={i}
+      #~label D10 Spare
+
+#~detail B7/H1/B/B3 label="Do not power off"
+```
+
+- **`label=` is an element's own label**, on its line or on its
+  [`#~detail` line](#the-details-part), on any element: the dc, a room, a
+  row, a rack, a device. It is drawn after the element's name, in the
+  dimmer ink, wherever the name is drawn — in a container's band, on a
+  device, on a rack from above, under the name when there is room for a
+  second line — from the front and from above, and in Export plan (on a
+  rack, a device on the floor, or a room). It is hidden, filtered and
+  closed with its element, found by a search, and shown in the inspector
+  under the element's name. It is that element's alone: a row's label is not
+  every rack's in it. `label=""` is reported, and draws nothing.
+- **A `#~label` line is a label on the floor** of a
+  [`layout=tiles`](#racks-at-their-floor-tiles-layouttiles) room: the tile it
+  stands over — or a range of tiles, as its two corners, as `doors=` and
+  `nogo=` write them — then its text. The words after the tiles are the
+  text, quoted or not. It is indented under the room, or under anything in
+  it, and belongs to that room: under a ranged room (`room H[1..8]`) each
+  room has it, and `{room}` and the other
+  [placeholders](#placeholders) of the line it is under work in it.
+- **It is drawn over the tiles it names**, over whatever stands on them,
+  its text along the longer side of them — down the page for a column of
+  tiles — and no larger than any other label, with a halo so it reads over
+  racks and their readings. From above that is the tiles' squares; from the
+  front, its lines of tiles across its columns. A label over the middle of
+  a [hot or cold aisle](#which-way-racks-face-facing-and-hot-and-cold-aisles)
+  names it: the aisle keeps its tint and leaves out its own "cold aisle".
+- **It takes no tile**, so a rack or device can stand where it is. The grid
+  reaches it as it reaches an `extent=`: in a room with no `extent=` or
+  `outline=`, a label past the racks stretches the grid to it.
+- **To any reader before it, a `#~label` line is a comment**, so no file
+  changes meaning: it closes no block, and the lines under it belong where
+  they did. Old viewers skip it.
+- **What cannot be drawn is reported once on its line, and left out**: no
+  tiles or no text, tiles that cannot be read, several places with commas
+  (give each its own line), a range off the room's `extent=` or `outline=`,
+  and a `#~label` that is in no `layout=tiles` room — at the top of the
+  file, under a `net` or `link` line, or in a room without one.
+- **In Export plan** both kinds are on a `LABELS` layer of their own, which
+  a drawing has only when something is on it. A row's or the dc's label is
+  not drawn there, since rows and sites are not.
+- `dccompact` keeps both, and its check — like `dcfabric links`', behind
+  `arista-tools layout --onto` — fails if a label on the floor is lost or
+  changed. A `#~label` line inside a block stops it merging, as a comment
+  does.
+
 #### On paper: the floor plan as a drawing (DXF, PDF and SVG)
 
 The plan view is a picture of the screen: the viewer's colours, what is in
@@ -1117,8 +1181,10 @@ What is on it, room by room:
   in the `.dc` format, and the canvas draws as it did.
 - **The DXF's layers**: `SHEET`, `GRID`, `AISLES-COLD`, `AISLES-HOT`, `NOGO`,
   `TRAYS`, `TRAY-NAMES`, `COLUMNS`, `RACKS`, `RACK-FRONTS`, `EQUIPMENT`, `WALLS`, `DOORS`,
-  `RACK-NAMES`, `EQUIPMENT-NAMES`, `GRID-LABELS`, `DIMENSIONS`,
-  `ROOM-NAMES`, `SCALE`, `NOTES` and `TITLE`, each with a colour of its own.
+  `RACK-NAMES`, `EQUIPMENT-NAMES`, `LABELS` (only in a drawing with
+  [labels](#labels-words-of-your-own-on-the-drawing)), `GRID-LABELS`,
+  `DIMENSIONS`, `ROOM-NAMES`, `SCALE`, `NOTES` and `TITLE`, each with a
+  colour of its own.
   The frame and title block are drawn in model space at the scale, so
   plotting the file at 1:N gives the sheet, and its text is sized for that.
   The file says so itself: its paper limits are the first sheet's paper

@@ -3773,6 +3773,8 @@ export function renderInspector(state, host, actions) {
   }
 
   host.append(el('h3', null, node.name));
+  // Its own label (DV-034), under its name as the drawing puts it after it.
+  if (node.label) host.append(el('div', 'label', node.label));
   host.append(el('div', 'path', `${node.kind} · ${node.path}`));
 
   const btns = el('div', 'btnrow');
@@ -3882,6 +3884,11 @@ export function renderInspector(state, host, actions) {
       ? `${runText(run.mm, imperial)} round ${room.kind} ${room.name}${room.tiles.size ? '' : `, on ${room.tiles.mm} mm tiles (the room gives no tile=)`}`
       : trayFloor(room.tiles) ? `not drawn: perimeter=${depth} is more lines of tiles in from the walls than the room has`
         : 'not drawn: the room has no extent= or outline=, and nothing on a tile to draw its grid round'));
+  }
+  // The labels on a tile room's floor (DV-034), with the tiles each stands over.
+  if (node.tiles && node.tiles.labels.length) {
+    structural.append(el('dt', null, 'floor labels'));
+    structural.append(el('dd', null, node.tiles.labels.map((l) => `${l.at} ${l.text}`).join(' · ')));
   }
   // Cables hang off the leaf devices, so a rack or a room has none of its own:
   // summarise the whole subtree instead, split into the ones that stay inside

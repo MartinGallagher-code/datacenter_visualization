@@ -15,10 +15,10 @@ their shapes are not a promise.
 ## 2.0.1 — 2026-12-04
 
 DV-033 brought up to date with `main`, which took 1.78.0 (DV-032, cable
-trays round the walls) and 1.78.1 (DV-030, quieter hot and cold aisles)
-while it waited for review. 2.0.0 and 2.0.1 share one pull request, so 2.0.0
-is not published on its own: this release carries its changes, and is built
-on 1.78.1.
+trays round the walls), 1.78.1 (DV-030, quieter hot and cold aisles) and
+1.79.0 (DV-034, labels on the layout) while it waited for review. 2.0.0 and
+2.0.1 share one pull request, so 2.0.0 is not published on its own: this
+release carries its changes, and is built on 1.79.0.
 
 - Nothing new of its own. A tile room can have both a rack that stands at
   its front-left tile and a cable tray round its walls, from above, from the
@@ -80,6 +80,46 @@ differently — see *What changes for a 1.x file* below.
 
 Every other file draws as it did, and `footprint=` on a row, which was
 reported and ignored, now sizes its racks.
+
+## 1.79.0 — 2026-12-04
+
+Labels on the layout (DV-034): words of your own on the drawing, on an
+element or on the floor.
+
+- **`label=` on any element** — the dc, a room, a row, a rack, a device —
+  or on its `#~detail` line is its label: drawn after its name, in the
+  dimmer ink, wherever the name is drawn, from the front and from above --
+  under the name instead where there is height for a second line and not
+  width for both, as on a device or a closed rack seen from the front;
+  searched; shown in the inspector under its name; and hidden, filtered and
+  closed with it. It is that element's alone and is not inherited.
+  `label=""` is reported. `label=` was a reserved key that nothing read, so a
+  file that wrote one now shows it.
+- **A `#~label` line is a label on the floor** of a `layout=tiles` room,
+  indented under the room or anything in it: `#~label C1..C40 "Cold aisle 3"`.
+  It stands over one tile or a range of them, drawn over whatever stands
+  there along the longer side of its tiles, and takes no tile. Under a
+  ranged room each room has it, with `{room}` and the other placeholders.
+  A label over the middle of a hot or cold aisle names it, in place of the
+  aisle's own "cold aisle".
+- **It is a comment to every older reader**, and to the tree: it closes no
+  block, so no file that does not use it changes meaning.
+- What cannot be drawn is one warning on its line, and left out: no tiles,
+  no text, tiles that cannot be read, several places, a range off the
+  room's extent or outline, or no tile room to stand in.
+- **Export plan** draws both kinds on a `LABELS` layer of their own (DXF,
+  PDF and SVG): the floor's over their tiles, on a mask; a rack's or a
+  device's under its name; a room's after its name. A drawing has the
+  layer only when something is on it, so a layout without labels exports
+  exactly as before.
+- The editor completes `label=` and `#~label`, and the Syntax panel has a
+  Labels section. `dccompact`'s check, and `dcfabric links`' (behind
+  `arista-tools layout --onto`), compare the labels on the floor, so one
+  lost or changed fails them.
+- `examples/labels.dc` shows both kinds.
+- Built on 1.78.1 (DV-030), after DV-032 (1.78.0). This work was first
+  numbered 1.78.0, which DV-032 took while it waited for review, so it
+  is 1.79.0; it was never published as 1.78.0.
 
 ## 1.78.1 — 2026-12-04
 

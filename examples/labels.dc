@@ -1,0 +1,38 @@
+# Labels on the layout (DV-034): words of your own on the drawing, of two kinds.
+#
+# A label on an element is label= on its line -- any element: the dc, a room,
+# a row, a rack, a device -- or on its #~detail line. It is drawn after the
+# element's name, wherever the name is, from the front and from above, and in
+# Export plan; it is searched, shown in the inspector, and hidden, filtered
+# and closed with its element. It is that element's own: a row's label is not
+# every rack's in it.
+#
+# A label on the floor is a #~label line under a room with layout=tiles (or
+# under anything in it): the tile or range of tiles it stands over, written as
+# doors= and nogo= write them, then its text. It is drawn over those tiles,
+# along the longer side of them, over whatever stands there, and takes no
+# tile, so a rack can still stand on one. To any older reader it is a
+# comment. Under a ranged room it is made for each room, and {room} and the
+# other placeholders of the line it is under work in it.
+#
+# Here the hall has two lines of racks facing each other across a cold aisle
+# (row C), hot aisles behind them, a cable route down the last column, and a
+# spare tile with a word on it.
+
+dc B7 name="Building 7"
+  room H1 name="Hall 1" layout=tiles tile=600mm extent=A1..F12 doors=F2 label="Customer X cage"
+    #~label C1..C10 "Cold aisle {room}-C"
+    #~label A1..A10 "Hot aisle"
+    #~label E1..E10 "Hot aisle"
+    #~label A12..F12 "Cable route"
+    row B facing=south label="Production"
+      rack B[1..10] u=42 tile_row=B tile_col={i}
+        node tor at=42 role=tor +switch
+        node s[1..4] role=server
+    row D facing=north
+      rack D[1..9] u=42 tile_row=D tile_col={i}
+        node tor at=42 role=tor +switch
+        node s[1..4] role=server
+      #~label D10 "Spare"
+
+#~detail B7/H1/B/B3 label="Do not power off"

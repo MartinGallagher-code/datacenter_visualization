@@ -112,6 +112,10 @@ function ok(cond, name) {
   }
 }
 
+// The layers of a drawing with no labels on it: every one but LABELS (DV-034),
+// which a drawing has only when something is on it.
+const PLAIN_LAYERS = LAYERS.filter((l) => l.name !== 'LABELS');
+
 function skip(what, why) {
   if (!STRICT) {
     console.log(`  ${what}: skipped (${why})`);
@@ -3328,7 +3332,7 @@ const segsOf = (cache, net) => {
   eq(dxf.slice(-12), '0\nENDSEC\n0\nEOF\n'.slice(-12), 'and it ends 0 / EOF');
   ok(dxf.includes('$ACADVER\n1\nAC1009\n') && dxf.includes('$INSUNITS\n70\n4\n'), 'AutoCAD R12, in millimetres');
   ok(/^[\x20-\x7e\n]*$/.test(dxf), 'plain ASCII throughout');
-  eq(D.layers, ['0', ...LAYERS.map((l) => l.name)], 'every layer in the layer table');
+  eq(D.layers, ['0', ...PLAIN_LAYERS.map((l) => l.name)], 'every layer in the layer table');
   ok(D.entities.every((e) => D.layers.includes(e.codes['8'])), 'and every shape on one of them');
   const onLayer = (name) => D.entities.filter((e) => e.codes['8'] === name).length;
   eq(['RACKS', 'RACK-NAMES', 'RACK-FRONTS', 'EQUIPMENT', 'WALLS', 'DOORS', 'COLUMNS', 'NOGO', 'AISLES-COLD', 'GRID', 'GRID-LABELS', 'DIMENSIONS', 'TITLE', 'SCALE', 'TRAYS', 'TRAY-NAMES'].map((l) => onLayer(l) > 0),
@@ -3339,7 +3343,7 @@ const segsOf = (cache, net) => {
   // The sheet: sized in mm for A3, so it prints at its stated scale, and well formed.
   ok(svg.includes('width="420mm" height="297mm" viewBox="0 0 420 297"'), 'SVG: an A3 sheet in millimetres, one unit a millimetre');
   eq(wellFormed(svg), null, 'well-formed XML');
-  ok(LAYERS.filter((l) => l.name !== 'AISLES-HOT').every((l) => svg.includes(`<g id="${l.name.toLowerCase()}"`)), 'each layer a group');
+  ok(PLAIN_LAYERS.filter((l) => l.name !== 'AISLES-HOT').every((l) => svg.includes(`<g id="${l.name.toLowerCase()}"`)), 'each layer a group');
   const rackRect = /<polygon points="([\d.]+),([\d.]+) ([\d.]+),[\d.]+ [\d.]+,([\d.]+)/.exec(svg.slice(svg.indexOf('<g id="racks"')));
   eq([Math.round((rackRect[3] - rackRect[1]) * 50), Math.round((rackRect[4] - rackRect[2]) * 50)], [600, 600], 'a rack is 12 mm on paper: 600 mm at 1:50');
   ok(svg.includes('font-size="2.5"') && /SCALE 1:50 AT A3/.test(svg), 'and it says its scale');
@@ -3574,7 +3578,7 @@ const segsOf = (cache, net) => {
   ok(spText.startsWith('999\nFloor plan, 3 sheets of A3 (1:50, 1:100, 1:50), side by side,') && spText.includes('\n$EXTMAX\n10\n84000.0\n20\n29700.0\n'),
      'it says so at the top, and its extent is all three');
   ok(spText.includes('\n$PLIMMAX\n10\n420.0\n20\n297.0\n') && spText.includes('\n$PSVPSCALE\n40\n0.02\n'), 'the paper and the print scale: the first sheet\'s');
-  eq(spd.layers.length, LAYERS.length + 1, 'the same layers');
+  eq(spd.layers.length, PLAIN_LAYERS.length + 1, 'the same layers');
   ok(/\nLTYPE\n2\nDASHED-100\n70\n0\n3\nDashed __ __ __\n72\n65\n73\n2\n40\n3\.0\n49\n2\.0\n49\n-1\.0\n/.test(spText), 'a sheet at 1:100 dashes with a DASHED of its own, twice as long');
   const svgs = sp.sheets.map((_, k) => toSVG(sp, k));
   ok(svgs.every((x) => wellFormed(x) === null) && /SCALE 1:100 AT A3/.test(svgs[1]) && svgs[1].includes('>2 OF 3</text>') && svgs[1].includes('<title>Floor plan: BIG, sheet 2 of 3</title>'),
@@ -3670,11 +3674,11 @@ const segsOf = (cache, net) => {
   ok(pdf === toPDF(floorPlan(hall, { date: DATE, file: 'tiles.dc' })), 'the same bytes every time');
   ok(pdf.replaceAll(DATE, '2027-01-01') === toPDF(floorPlan(hall, { date: '2027-01-01', file: 'tiles.dc' })), 'but for the date');
   ok(pdf.startsWith(`%PDF-1.5\n% Floor plan, 1:50 on A3, written by datacenter_visualization ${VERSION}\n`), 'saying what it is at the top');
-  eq(LAYERS.map((_, i) => R.objects.get(5 + i)), LAYERS.map((l) => `<< /Type /OCG /Name (${l.name}) >>`), 'each of the drawing\'s layers a PDF layer, which a reader can turn off');
-  ok(pdf.includes(`/OCProperties << /OCGs [${LAYERS.map((_, i) => `${5 + i} 0 R`).join(' ')}]`) && R.pages[0].content.includes(`/OC /L${LAYERS.findIndex((l) => l.name === 'RACKS')} BDC`), 'and the page draws in them');
+  eq(PLAIN_LAYERS.map((_, i) => R.objects.get(5 + i)), PLAIN_LAYERS.map((l) => `<< /Type /OCG /Name (${l.name}) >>`), 'each of the drawing\'s layers a PDF layer, which a reader can turn off');
+  ok(pdf.includes(`/OCProperties << /OCGs [${PLAIN_LAYERS.map((_, i) => `${5 + i} 0 R`).join(' ')}]`) && R.pages[0].content.includes(`/OC /L${PLAIN_LAYERS.findIndex((l) => l.name === 'RACKS')} BDC`), 'and the page draws in them');
   // Every rack at its size and place: 600 mm at 1:50 is 12 mm on paper, 34.016 pt.
   const racksOn = (content, layer) => {
-    const part = content.slice(content.indexOf(`/OC /L${LAYERS.findIndex((l) => l.name === layer)} BDC`));
+    const part = content.slice(content.indexOf(`/OC /L${PLAIN_LAYERS.findIndex((l) => l.name === layer)} BDC`));
     return [...part.slice(0, part.indexOf('EMC')).matchAll(/([\d.]+) ([\d.]+) m ([\d.]+) ([\d.]+) l ([\d.]+) ([\d.]+) l ([\d.]+) ([\d.]+) l b/g)]
       .map((m) => m.slice(1).map(Number)).map(([x0, y0, x1, , , y2]) => [x0, y0, x1 - x0, y0 - y2]);
   };
@@ -11273,6 +11277,146 @@ if (python.error) {
     const off = spawnSync(process.execPath, [join(root, 'tools', 'dccompact'), '--no-details', '-q'], { encoding: 'utf8', input: floor({ unique: true }) });
     ok(off.status === 0 && !off.stdout.includes('#~'), 'dccompact --no-details writes no details part');
   }
+}
+
+// ------------------------------------------------------- labels (DV-034)
+// label= is an element's own words, drawn after its name; a #~label line is
+// words on the floor of a layout=tiles room, over the tiles it names. Neither
+// moves anything, and a file with neither draws exactly as it did.
+{
+  const parse = (lines) => parseLayout(lines.join('\n'));
+  const warned = (m, line) => m.warnings.filter((w) => w.startsWith(`line ${line}:`));
+  const hall = (extra, room = 'room H layout=tiles extent=A1..F10') => ['dc D', `  ${room}`, ...extra.map((l) => `    ${l}`)];
+
+  // An element's own label: read, trimmed, kept on it alone.
+  const m = parse([
+    'dc D label="Site"',
+    '  room H layout=tiles extent=A1..F10',
+    '    row A label="Production"',
+    '      rack r1 u=42 grid=A1 label="  Customer X  "',
+    '        node u01 role=server',
+    '      rack r2 u=42 grid=A2',
+    '      rack r3 u=42 grid=A3 label=""',
+    '#~detail D/H/A/r2 label="Do not power off"',
+  ]);
+  eq([m.byKey.get('D').label, m.byKey.get('D/H/A').label, m.byKey.get('D/H/A/r1').label], ['Site', 'Production', 'Customer X'],
+    'label= on any line is that element\'s label, trimmed');
+  eq([m.byKey.get('D/H').label, m.byKey.get('D/H/A/r1/u01').label, m.byKey.get('D/H/A/r1/u01').attrsEff.label], [undefined, undefined, undefined],
+    'and it is never passed down: not to the room under the dc, nor to a rack\'s devices');
+  eq(m.byKey.get('D/H/A/r2').label, 'Do not power off', 'a #~detail line may give one');
+  eq([m.byKey.get('D/H/A/r3').label, warned(m, 7).length], [undefined, 1], 'an empty label= is one warning on its line, and no label');
+  ok(warned(m, 7)[0].includes('label= is empty'), 'saying so');
+  const query = { hasOverlay: () => false, readingsOf: () => [], flowsOf: () => [] };
+  eq(m.all.filter(compileQuery('customer', query)).map((el) => el.key), ['D/H/A/r1'], 'a search finds an element by its label');
+
+  // A label on the floor: its tiles and its text, kept on its tile room.
+  const g = parse([
+    'dc D',
+    '  room H[1..2] layout=tiles extent=A1..F10',
+    '    #~label C1..C10 "Cold aisle {room}"',
+    '    #~label F10..E9 Two words',
+    '    row A',
+    '      rack r1 u=42 grid=A1',
+    '        #~label B1 "Under a rack"',
+  ]);
+  eq(g.warnings, [], 'a good #~label line is no warning');
+  eq(g.byKey.get('D/H1').tiles.labels.map(({ r0, c0, r1, c1, text, at, line }) => [r0, c0, r1, c1, text, at, line]), [
+    [3, 1, 3, 10, 'Cold aisle H1', 'C1..C10', 3],
+    [5, 9, 6, 10, 'Two words', 'F10..E9', 4],
+    [2, 1, 2, 1, 'Under a rack', 'B1', 7],
+  ], 'one tile or a range, either corner first; the words after the tiles are its text, and {room} works in it');
+  eq(g.byKey.get('D/H2').tiles.labels.map((l) => l.text), ['Cold aisle H2', 'Two words', 'Under a rack'], 'a ranged room makes each of its labels');
+  eq(g.all.map((el) => el.key), parse(hall(['row A', '  rack r1 u=42 grid=A1'], 'room H[1..2] layout=tiles extent=A1..F10')).all.map((el) => el.key),
+    'and no label is an element');
+
+  // A comment to the tree: the lines after it are read as if it were not there.
+  const after = ['dc D', '  room H layout=tiles', '    row A', '      rack r1 u=42 grid=A1', '  #~label A1 x', '        node u01', '      rack r2 u=42 grid=A2'];
+  eq(parse(after).all.map((el) => el.key), parse(after.filter((l) => !l.includes('#~label'))).all.map((el) => el.key),
+    'a #~label line closes no block: the lines under it belong where they did');
+
+  // It takes no tile.
+  const t = parse(hall(['#~label A1 "On a rack"', 'rack r1 u=42 grid=A1', 'rack r2 u=42 grid=A2']));
+  eq([t.warnings, t.byKey.get('D/H/r1').tile], [[], { row: 1, col: 1 }], 'a rack still stands on a tile with a label on it, with no warning');
+
+  // What cannot be drawn: one warning on its line, and left out.
+  const bad = [
+    ['#~label', 'names no tile'],
+    ['#~label C1', 'has no text'],
+    ['#~label C1,C2 two places', 'more than one place'],
+    ['#~label Q "no tile"', 'not a tile or a range of tiles'],
+    ['#~label A99999 big', 'outside the tiles a room can have'],
+    ['#~label Z1 off', 'outside the room\'s extent'],
+    ['#~label E9..G9 across', 'reaches outside the room\'s extent, at tile G9'],
+  ];
+  for (const [line, says] of bad) {
+    const b = parse(hall([line, 'rack r1 u=42 grid=A1'], 'room H[1..2] layout=tiles extent=A1..F10'));
+    eq([b.warnings.length, warned(b, 3).length, b.byKey.get('D/H1').tiles.labels.length], [1, 1, 0], `${line}: one warning on its line, in a range of two rooms, and no label`);
+    ok(warned(b, 3)[0].includes(says) && warned(b, 3)[0].endsWith('left out'), `${line}: ${says}`);
+  }
+  const outline = parse(hall(['#~label E8 off', 'rack r1 u=42 grid=A1'], 'room H layout=tiles outline=A1..F6,A7..C10'));
+  ok(warned(outline, 3).length === 1 && warned(outline, 3)[0].includes('outside the room\'s outline'), 'off the outline: one warning');
+  const nowhere = parse(['dc D', '#~label A1 top', 'net n1', '  #~label A1 under-net', '  room P', '    #~label A1 "in a plain room"']);
+  eq([warned(nowhere, 2).length, warned(nowhere, 4).length, warned(nowhere, 6).length, nowhere.warnings.length], [1, 1, 1, 3],
+    'under no line, under a net line, or in a room without layout=tiles: one warning each');
+  ok(warned(nowhere, 6)[0].includes('room with layout=tiles') && warned(nowhere, 4)[0].includes('under a net line'), 'each saying why');
+
+  // Laid out: over its tiles, from above and from the front, moving nothing.
+  const lines = ['rack a1 u=42 grid=A1 facing=south', 'rack a4 u=42 grid=A4 facing=south', 'rack c1 u=42 grid=C1 facing=north', 'rack c4 u=42 grid=C4 facing=north'];
+  for (const plan of [false, true]) {
+    const bare = parse(hall(lines));
+    const with2 = parse(hall(['#~label B1..B4 "Cold aisle"', '#~label F2 Spare', ...lines]));
+    layout(bare.root, undefined, { plan });
+    layout(with2.root, undefined, { plan });
+    const view = plan ? 'from above' : 'from the front';
+    eq(JSON.stringify(with2.all.map((el) => [el.key, el.box])), JSON.stringify(bare.all.map((el) => [el.key, el.box])), `${view}, labels move nothing`);
+    const room = with2.byKey.get('D/H');
+    const [aisle, spare] = room.tileView.labels;
+    const a1 = with2.byKey.get('D/H/a1');
+    const a4 = with2.byKey.get('D/H/a4');
+    const g2 = room.tileView.grid;
+    eq([aisle.box.x, aisle.box.w, aisle.box.y], [a1.rel.x, a4.rel.x + RACK_W - a1.rel.x, g2.y + g2.rowPitch],
+      `${view}, a label is over its tiles: as wide as tiles 1 to 4, in line B`);
+    eq([spare.box.w, plan ? spare.box.h : spare.box.h > g2.tallest], [RACK_W, plan ? RACK_W : true],
+      `${view}, one tile: a tile wide, and a tile deep from above or a line tall from the front`);
+    eq(room.tileView.aisles.filter((a) => a.kind).map((a) => !!a.labelled), [true], `${view}, a label over the middle of an aisle names it`);
+  }
+  const grows = parse(['dc D', '  room H layout=tiles', '    #~label D1 far', '    rack a1 u=42 grid=A1']);
+  layout(grows.root, undefined, { plan: true });
+  eq(grows.byKey.get('D/H').tileView.grid.rows, 4, 'with no extent, the grid reaches a label, as it does an extent');
+
+  // Export plan: a layer of their own, only when there are any.
+  const ex = parseLayout(readFileSync(join(root, 'examples', 'labels.dc'), 'utf8'));
+  eq(ex.warnings, [], 'examples/labels.dc reads with no warnings');
+  const xp = floorPlan(ex, { date: '2026-12-04' });
+  const onLabels = xp.sheets[0].items.filter((it) => it.layer === 'LABELS' && it.t === 'text');
+  eq(onLabels.map((it) => it.s).sort(), ['Cable route', 'Cold aisle H1-C', 'Customer X cage', 'Do not power off', 'Hot aisle', 'Hot aisle', 'Spare'],
+    'Export plan: every label on the LABELS layer, the floor\'s, a rack\'s and the room\'s');
+  eq(onLabels.filter((it) => it.rot === 90).map((it) => it.s), ['Cable route'], 'one down the page runs along it');
+  ok(xp.layers.some((l) => l.name === 'LABELS') && toDXF(xp).includes('\n2\nLABELS\n70\n0\n'), 'and the drawing has the layer');
+  ok(toSVG(xp).includes('<g id="labels"') && toPDF(xp).includes('/Name (LABELS)'), 'in the SVG and the PDF too');
+  ok(!xp.sheets[0].items.some((it) => it.s === 'COLD AISLE'), 'an aisle a label names does not say COLD AISLE under it');
+  const plain = floorPlan(parseLayout(readFileSync(join(root, 'examples', 'tiles.dc'), 'utf8')), { date: '2026-12-04' });
+  eq(plain.layers.map((l) => l.name), PLAIN_LAYERS.map((l) => l.name), 'a drawing with no labels has no LABELS layer');
+
+  // The editor offers both, and the Syntax panel shows both.
+  const offers = (text) => (suggestionsFor(text, text.length) || { options: [] }).options.map((o) => o.text);
+  ok(offers('dc D\n  room H layout=tiles\n    #~').includes('#~label'), 'the editor offers #~label');
+  ok(offers('dc D\n  rack r1 la').includes('label='), 'and label= on an element line');
+  ok(referenceSnippets().some((s) => /^#~label C1\.\.C40 "/.test(s)) && referenceSnippets().some((s) => /^rack .*\blabel="[^"]+"/.test(s)),
+    'and the Syntax panel shows both');
+
+  // Compaction and dcfabric links keep them, and notice one lost.
+  const kept = ['dc D', '  room H layout=tiles extent=A1..D8', '    #~label B1..B8 "Cold aisle"', '    row A'];
+  for (let i = 1; i <= 4; i++) kept.push(`      rack r${i} u=42${i === 3 ? ' label="Customer X"' : ''}`, '        node u01 role=server');
+  const text = kept.join('\n');
+  const small2 = compactLayout(text);
+  ok(small2.changed && small2.text.includes('#~label B1..B8 "Cold aisle"') && small2.text.includes('label="Customer X"'), 'compaction keeps both kinds');
+  eq(sameDrawing(text, small2.text), null, 'and draws the same');
+  ok(/floor label 1/.test(sameDrawing(text, text.replace('    #~label B1..B8 "Cold aisle"\n', ''))), 'a lost label on the floor is a difference');
+  eq(checkAdded({ before: text, after: text, net: 'x', added: [] }).problem, null, 'dcfabric links: labels kept is the drawing as before');
+  ok(/floor label 1: D\/H "Cold aisle" became D\/H "Hot aisle"/.test(checkAdded({ before: text, after: text.replace('"Cold aisle"', '"Hot aisle"'), net: 'x', added: [] }).problem),
+    'and one changed is not');
+  ok(/element \d+: D\/H\/A\/r3 rack/.test(checkAdded({ before: text, after: text.replace(' label="Customer X"', ''), net: 'x', added: [] }).problem || ''), 'nor is an element\'s label lost');
 }
 
 // ---------------------------------------------------- every module parses
