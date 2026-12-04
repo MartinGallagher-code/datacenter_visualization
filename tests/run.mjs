@@ -28,7 +28,7 @@ import {
   TILE_COL_MAX, TILE_ROW_LETTERS, TILE_STARTS, tileColNumber, tileGrid, tileRowLetters, tileRowNumber,
   DETAIL_REFUSED, FOOTPRINT_TILES, readFootprint, readLength, TILE_MM, tilesCovered, FACINGS, facingOf, facingSide,
   readShift, shiftOf, shiftText,
-  FLOOR_KEYS, readTileArea, tileOutside,
+  FLOOR_KEYS, readTileArea, tileOutside, LAYOUTS,
   coverFrom, flushOf, footprintFrom,
   readTrayDepth, TRAY_LEVELS, TRAY_WIDTH_MM,
 } from '../js/parse.js';
@@ -72,7 +72,7 @@ import {
 } from '../js/runfiles.js';
 import { asFile, layoutSha, modelBlock, readStamp, runStamp, sha256 } from '../js/stamp.js';
 import {
-  CAD_CHAR_W, dxfText, dxfTextSize, floorPlan, LAYERS, lengthText, pdfCodes, pdfTextSize, planFileName, shelve, splitName, TITLE_FIELDS, toDXF, toPDF, toSVG,
+  CAD_CHAR_W, dxfText, dxfTextSize, floorPlan, LAYERS, lengthText, pdfCodes, pdfTextSize, planFileName, shelve, splitName, tileRooms, TITLE_FIELDS, toDXF, toPDF, toSVG,
   xmlText,
 } from '../js/floorplan.js';
 import { sheetFile } from '../js/dcplan.mjs';
@@ -1624,9 +1624,9 @@ const segsOf = (cache, net) => {
     const odd = parseLayout(['dc D', '  room H layout=grid', '    rack a tile_row=A tile_col=1',
       '  room K tile_start=top-left', '  row L layout=tiles', '    rack b'].join('\n'));
     eq(odd.warnings, [
-      'line 2: "H": layout=grid is not a layout this viewer knows -- layout=tiles on a room line stands its racks at their floor tiles; ignored',
+      'line 2: "H": layout=grid is not a layout this viewer knows -- layout=tiles stands the racks of a room at their floor tiles, and layout=rows draws it as its file lists it; ignored',
       'line 4: "K": tile_start= says where tile A1 is in a room with layout=tiles, and this line has none -- ignored',
-      'line 5: "L": layout=tiles is for a room line, and this is a row -- ignored',
+      'line 5: "L": layout=tiles is for a room line, or a line with room lines beneath it, and this row has none beneath it -- ignored',
     ], 'layout= other than tiles, layout=tiles off a room line, and tile_start= without it are each reported');
     eq(odd.byKey.get('D/H').tiles, undefined, 'and none of them makes a tile room');
     eq(parseLayout('dc D\n  room H LAYOUT=Tiles\n    rack a tile_row=A tile_col=1').warnings, [], 'layout=tiles in any case');
@@ -1713,7 +1713,7 @@ const segsOf = (cache, net) => {
     const offer = (text) => (suggestionsFor(text, text.length) || { options: [] }).options.map((o) => o.text);
     const doc = 'dc D\n  room H ';
     ok(['layout=', 'tile_start='].every((k) => offer(doc).includes(k)), 'the editor offers layout= and tile_start= on a room line');
-    eq(offer(`${doc}layout=`), ['layout=tiles'], 'and layout=tiles');
+    eq(offer(`${doc}layout=`), ['layout=tiles', 'layout=rows'], 'and layout=tiles, and layout=rows to turn off one from above');
     eq(offer(`${doc}tile_start=`), TILE_STARTS.map((s) => `tile_start=${s}`), 'and every corner tile_start= takes, and only those');
     ok(['tile_row=', 'tile_col='].every((k) => offer('dc D\n  room H layout=tiles\n    rack r tile_').includes(k)),
        'and tile_row= and tile_col= on a rack line');
@@ -3926,6 +3926,219 @@ const segsOf = (cache, net) => {
   const pt1 = example.byKey.get('B42/HC42/PT1');
   eq([example.warnings, pt1.tray.depth, pt1.tray.width.mm, pt1.tray.level, trayRun(pt1)], [[], 1, 300, 'overhead', { tiles: 32, mm: 19200 }],
      'examples/tiles.dc: PT1, 300 mm wide and overhead, 19.2 m round the hall, in at the stair core\'s corner');
+}
+
+// ------------------------------------------- layout=tiles above the room (DV-029)
+// layout=tiles on the dc's line, or on any line with room lines beneath it,
+// makes every room beneath it a tile room, as if each room line said it; a
+// room's own layout= wins, then the nearest line above it, and layout=rows
+// turns it off for one room. tile_start= and tile= beside it pass down too.
+{
+  const DATE = '2026-12-04';
+  // One site, written with layout=tiles on the dc's line and on each room's.
+  // a3 faces south and is two tiles deep, so from B3, its front-left tile
+  // (2.0.0, DV-033), it covers A3 and B3, or B3 and C3 under bottom-right: on
+  // the floor under both corners.
+  const site = (onDc, extra = '') => [
+    `dc D${onDc ? ` layout=tiles${extra}` : ''}`,
+    `  room A${onDc ? '' : ` layout=tiles${extra}`}`,
+    '    row R facing=south',
+    '      rack a1 u=42 grid=A1',
+    '      rack a3 u=42 grid=B3 footprint=1x2',
+    '        node n',
+    '      rack loose u=42',
+    `  room B${onDc ? '' : ` layout=tiles${extra}`} extent=A1..D6 columns=B2`,
+    '    rack b1 u=42 grid=C4',
+    '    rack b2 u=42 grid=B2',
+    '    node CRAH role=crah grid=D1',
+  ].join('\n');
+  const boxes = (m, opts) => { layout(m.root, undefined, opts); return m.all.map((el) => [el.key, el.box && { ...el.box }]); };
+  for (const extra of ['', ' tile_start=bottom-right tile=24in']) {
+    const up = parseLayout(site(true, extra));
+    const each = parseLayout(site(false, extra));
+    const what = extra ? ', with tile_start= and tile= beside it' : '';
+    eq([!!up.byKey.get('D/A').tiles, !!up.byKey.get('D/B').tiles], [true, true], `dc D layout=tiles makes both its rooms tile rooms${what}`);
+    eq(up.warnings, each.warnings, `and warns exactly as layout=tiles on each room line${what}`);
+    eq(up.warnings.length, 2, 'the rack with no tile, and the rack on a column, once each');
+    eq(['D/A/R/a1', 'D/A/R/a3', 'D/A/R/loose', 'D/B/b1', 'D/B/b2', 'D/B/CRAH'].map((k) => up.byKey.get(k).tile),
+       ['D/A/R/a1', 'D/A/R/a3', 'D/A/R/loose', 'D/B/b1', 'D/B/b2', 'D/B/CRAH'].map((k) => each.byKey.get(k).tile), `every rack and device on the same tile${what}`);
+    eq(['start', 'mm', 'flipX', 'flipY'].map((k) => up.byKey.get('D/A').tiles[k]), ['start', 'mm', 'flipX', 'flipY'].map((k) => each.byKey.get('D/A').tiles[k]),
+       `the same corner and tile size${what}`);
+    eq(boxes(up), boxes(each), `the same boxes from the front${what}`);
+    eq(boxes(up, { plan: true }), boxes(each, { plan: true }), `and from above${what}`);
+    const [pu, pe] = [floorPlan(up, { date: DATE }), floorPlan(each, { date: DATE })];
+    eq([toDXF(pu) === toDXF(pe), toSVG(pu) === toSVG(pe), toPDF(pu) === toPDF(pe)], [true, true, true], `the same Export plan: DXF, SVG and PDF${what}`);
+    eq(tileRooms(up).map((r) => r.key), ['D/A', 'D/B'], 'and floorplan finds both rooms');
+  }
+  {
+    const up = parseLayout(site(true, ' tile_start=bottom-right tile=24in'));
+    const A = up.byKey.get('D/A').tiles;
+    eq([A.start, Math.round(A.mm * 10) / 10, A.from.key, A.startFrom.key, A.sizeFrom.key], ['bottom-right', 609.6, 'D', 'D', 'D'],
+       'tile_start= and tile= on the dc line reach the room, and it says which line made it a tile room');
+    const own = parseLayout(site(false)).byKey.get('D/A').tiles;
+    eq([own.from.key, own.startFrom, own.sizeFrom], ['D/A', null, null], 'a room that says it itself was made one by its own line');
+  }
+
+  // Only the rooms beneath the line that says it: a building's reaches its
+  // own rooms and no others.
+  const twoBuildings = parseLayout(['dc D', '  building B1 layout=tiles', '    room H', '      rack a grid=A1',
+    '    room [J,K]', '      rack b grid=B1', '  building B2', '    room L', '      rack c grid=A1'].join('\n'));
+  eq(twoBuildings.warnings, [], 'layout=tiles on a building line is not reported');
+  eq(['D/B1/H', 'D/B1/J', 'D/B1/K', 'D/B2/L'].map((k) => !!twoBuildings.byKey.get(k).tiles), [true, true, true, false],
+     'every room under building B1 is a tile room, and the room under B2 is not');
+  eq([twoBuildings.byKey.get('D/B1/H/a').tile, twoBuildings.byKey.get('D/B2/L/c').tile], [{ row: 1, col: 1 }, undefined],
+     'so its racks stand at their tiles, and B2’s do not');
+
+  // Nearest wins: a room's own layout=, then the nearest line above it.
+  {
+    const m = parseLayout(['dc D layout=tiles tile_start=bottom-left', '  room A', '  room B layout=rows', '  building C layout=rows',
+      '    room E', '    room F layout=tiles', '  building G', '    room H', '  room I layout=tiles tile_start=top-right',
+      '    room J'].join('\n'));
+    eq(m.warnings, [], 'layout=rows and layout=tiles anywhere above rooms parse clean');
+    const tiled = (k) => (m.byKey.get(k).tiles ? m.byKey.get(k).tiles.start : null);
+    eq(['D/A', 'D/B', 'D/C/E', 'D/C/F', 'D/G/H', 'D/I', 'D/I/J'].map(tiled),
+       ['bottom-left', null, null, 'bottom-left', 'bottom-left', 'top-right', 'top-right'],
+       'a room’s layout=rows beats the dc’s tiles, and a building’s; a room’s own tiles beat its building’s rows; a room inside a tile room is one too, nearest tile_start= first');
+    eq([m.byKey.get('D/C/F').tiles.from.key, m.byKey.get('D/C/F').tiles.startFrom.key, m.byKey.get('D/I/J').tiles.from.key],
+       ['D/C/F', 'D', 'D/I'], 'and each says which line made it one, and which gave where A1 is');
+    const flipped = parseLayout(['dc D layout=rows', '  building B layout=tiles', '    room H'].join('\n'));
+    eq([flipped.warnings, !!flipped.byKey.get('D/B/H').tiles], [[], true], 'a building’s layout=tiles beats the dc’s layout=rows');
+    const unknown = parseLayout(['dc D layout=tiles', '  room H layout=grid'].join('\n'));
+    eq([unknown.warnings.length, !!unknown.byKey.get('D/H').tiles], [1, true], 'a layout= that is not one is reported, and reads as if not written');
+  }
+
+  // Where it has no room beneath it, it is reported once on its line and
+  // changes nothing: a row, a rack, a device, a dc with no room under it.
+  {
+    const m = parseLayout(['dc D', '  room H layout=tiles', '    row [R,S] layout=tiles', '      rack r[1..3] grid={row}{i} layout=tiles',
+      '        node n layout=tiles', '    node CRAH grid=C1 layout=rows'].join('\n'));
+    eq(m.warnings, [
+      'line 3: "[R,S]": layout=tiles is for a room line, or a line with room lines beneath it, and this row has none beneath it -- ignored',
+      'line 4: "r[1..3]": layout=tiles is for a room line, or a line with room lines beneath it, and this rack has none beneath it -- ignored',
+      'line 5: "n": layout=tiles is for a room line, or a line with room lines beneath it, and this node has none beneath it -- ignored',
+      'line 6: "CRAH": layout=rows is for a room line, or a line with room lines beneath it, and this node has none beneath it -- ignored',
+    ], 'layout= on a row, a rack and a device inside a room is reported once a line');
+    eq([m.byKey.get('D/H').tiles.racks.length, m.byKey.get('D/H').tiles.devices.length], [6, 1], 'and the room still stands its racks and its CRAH at their tiles');
+    const noRoom = parseLayout(['dc D layout=tiles', '  hall X', '    row R', '      rack r grid=A1'].join('\n'));
+    eq(noRoom.warnings, ['line 1: "D": layout=tiles is for a room line, or a line with room lines beneath it, and this dc has none beneath it -- ignored'],
+       'a dc with no room line beneath it (a hall is not a room) is reported');
+    eq(noRoom.all.filter((el) => el.tiles).length, 0, 'and makes no tile room');
+    const plain = parseLayout(['dc D', '  hall X', '    row R', '      rack r grid=A1'].join('\n'));
+    layout(plain.root);
+    layout(noRoom.root);
+    eq(noRoom.all.map((el) => el.box), plain.all.map((el) => el.box), 'and draws exactly as without it');
+    // Room lines written beneath it, none of them made: reported once the
+    // file is made, and only where no element its line made has a room.
+    const gone = parseLayout(['dc D', '  building [1..2] layout=tiles', '    room H if={building}=3', '      rack r grid=A1'].join('\n'));
+    eq(gone.warnings, ['line 2: "[1..2]": layout=tiles is for a room line, or a line with room lines beneath it, and this building has none beneath it -- ignored'],
+       'a line whose room lines an if= leaves out is reported, once');
+    const half = parseLayout(['dc D', '  building [1..2] layout=tiles', '    room H if={building}=1', '      rack r grid=A1'].join('\n'));
+    eq([half.warnings, !!half.byKey.get('D/1/H').tiles], [[], true], 'and one whose line made a room under one building and not the other is not');
+  }
+
+  // A room that inherits it reads its own tile_start=, tile= and floor
+  // keys as one that says it, with no "this line has none"; the floor keys
+  // on the line above are its own rooms' and are reported there.
+  {
+    const m = parseLayout(['dc D layout=tiles tile_start=top-right tile=600mm', '  building B tile=24in layout=tiles',
+      '    room H tile_start=bottom-left extent=A1..C3 nogo=B2', '      rack r grid=B2', '  room K tile=2ft', '    rack s grid=A1'].join('\n'));
+    eq(m.warnings, ['line 4: rack "r" is on tile B2 in room "H" (layout=tiles), which nogo= keeps clear -- drawn there all the same'],
+       'no "this line has none" for tile_start=, tile= or extent= on a room that inherits layout=tiles');
+    const H = m.byKey.get('D/B/H').tiles;
+    const K = m.byKey.get('D/K').tiles;
+    eq([H.start, Math.round(H.mm * 10) / 10, H.floor.extent.text, H.from.key, H.startFrom.key, H.sizeFrom.key],
+       ['bottom-left', 609.6, 'A1..C3', 'D/B', 'D/B/H', 'D/B'], 'its own tile_start= and extent=, and the nearest tile= above it');
+    eq([K.start, Math.round(K.mm * 10) / 10, K.startFrom.key, K.sizeFrom.key], ['top-right', 609.6, 'D', 'D/K'], 'a room’s own tile= beats the dc’s');
+    const floorUp = parseLayout(['dc D layout=tiles extent=A1..B2 tile_start=nowhere tile=3cm', '  room H', '    rack r grid=A1'].join('\n'));
+    eq(floorUp.warnings, [
+      'line 1: "D": tile_start=nowhere is not top-left, top-right, bottom-left, bottom-right -- tile A1 is at the top left',
+      'line 1: "D": tile=3cm is outside 100mm..3m -- ignored',
+      'line 1: "D": extent= is part of the floor of one room, and goes on the line of each room it is for, not on a dc line above them -- ignored here',
+    ], 'on the dc line: a tile_start= or tile= that cannot be read, and a floor key, each reported once');
+    eq([floorUp.byKey.get('D/H').tiles.start, floorUp.byKey.get('D/H').tiles.mm, floorUp.byKey.get('D/H').tiles.floor], ['top-left', TILE_MM, null],
+       'and the room is laid out as if they were not written');
+    const noLayout = parseLayout(['dc D tile_start=bottom-right', '  room H layout=tiles', '    rack r grid=A1'].join('\n'));
+    eq([noLayout.warnings, noLayout.byKey.get('D/H').tiles.start],
+       [['line 1: "D": tile_start= says where tile A1 is in a room with layout=tiles, and this line has none -- ignored'], 'top-left'],
+       'tile_start= on a line above rooms that does not say layout=tiles is reported, as before, and passes nothing down');
+  }
+
+  // layout stays on its line: not inherited, not in the details, and
+  // dccompact neither hoists it nor pushes it down.
+  {
+    const m = parseLayout(['dc D layout=tiles tile_start=top-right', '  room H', '    row R', '      rack r grid=A1', '        node n',
+      '#~detail D layout=rows serial=SN1'].join('\n'));
+    eq(['D/H', 'D/H/R', 'D/H/R/r', 'D/H/R/r/n'].map((k) => [m.byKey.get(k).attrsEff.layout, m.byKey.get(k).attrsEff.tile_start]),
+       [[undefined, undefined], [undefined, undefined], [undefined, undefined], [undefined, undefined]],
+       'the rooms, rows, racks and devices beneath it do not get layout= or tile_start= among their attributes');
+    eq(m.warnings, ['line 6: #~detail D: layout= shapes the floor plan, so it belongs on the element’s own line, not in the details -- ignored'],
+       'a details line setting layout= is still refused');
+    eq([m.byKey.get('D').attrs.serial, !!m.byKey.get('D/H').tiles], ['SN1', true], 'and the dc line’s own layout=tiles still makes the room a tile room');
+    const text = ['dc D layout=tiles tile_start=bottom-left', '  room H', '    row A',
+      ...[1, 2, 3, 4].map((n) => `      rack a${n} u=42 serial=SN${n} grid=A${n * 2}`), '  room K', '    row A',
+      ...[1, 2].map((n) => `      rack k${n} u=42 serial=SN${n + 4} grid=B${n}`)].join('\n');
+    const short = compactLayout(text).text;
+    eq(sameDrawing(short, text), null, 'dccompact on a site with layout=tiles on its dc line draws the same');
+    eq([short.split('\n')[0], short.split('\n').filter((l) => /layout=/.test(l)).length], ['dc D layout=tiles tile_start=bottom-left', 1],
+       'and keeps layout=tiles on the dc line, and on no other');
+    eq(parseLayout(short).byKey.get('D/K').tiles.racks.map((r) => `${r.id}:${tileRowLetters(r.tile.row)}${r.tile.col}`), ['k1:B1', 'k2:B2'],
+       'so every rack still stands on its tile');
+  }
+
+  // A whole site of rooms with no tile values: one warning a rack line,
+  // however many racks it makes.
+  {
+    const lines = ['dc D layout=tiles'];
+    for (let h = 1; h <= 4; h++) lines.push(`  room H${h}`, '    row R[1..6]', '      rack r[1..10] u=42');
+    const m = parseLayout(lines.join('\n'));
+    eq([m.all.filter((el) => el.tiles).length, m.warnings.length], [4, 4], '4 rooms of 240 racks with no tiles: 4 warnings, one a rack line');
+    eq(m.warnings[0], 'line 4: rack "r[1..10]" in room "H1" (layout=tiles) has no tile_row= or tile_col= -- drawn beside the grid', 'each the one a room line would give');
+  }
+
+  // The editor offers both layouts, and the Syntax panel shows each, with
+  // layout=tiles on a dc line.
+  {
+    const offer = (text) => (suggestionsFor(text, text.length) || { options: [] }).options.map((o) => o.text);
+    eq(offer('dc D layout='), LAYOUTS.map((v) => `layout=${v}`), 'the editor offers layout=tiles and layout=rows on a dc line');
+    eq(offer('dc D\n  building B\n    room H layout='), ['layout=tiles', 'layout=rows'], 'and on a room line');
+    const snippets = referenceSnippets();
+    ok(snippets.some((s) => /^dc \S+ layout=tiles\b/.test(s)), 'the Syntax panel shows layout=tiles on a dc line');
+    ok(snippets.some((s) => /\blayout=rows\b/.test(s)), 'and layout=rows');
+  }
+  // With DV-032 (1.78.0): a room that is a tile room because of the dc's line
+  // takes cable trays round its walls as one whose own line says it does.
+  {
+    const trays = (onDc) => parseLayout([
+      `dc D${onDc ? ' layout=tiles' : ''}`,
+      `  room H${onDc ? '' : ' layout=tiles'} extent=A1..E10`,
+      '    tray T1 perimeter=1 width=300mm',
+      '    ladder T2 perimeter=2 level=underfloor',
+      '    rack a u=42 grid=C5',
+    ].join('\n'));
+    const [up, each] = [trays(true), trays(false)];
+    const of = (m) => m.byKey.get('D/H').tiles.trays.map((el) => [el.key, el.tray.depth, el.tray.width.mm, el.tray.level]);
+    eq([up.warnings, of(up)], [[], [['D/H/T1', 1, 300, 'overhead'], ['D/H/T2', 2, 300, 'underfloor']]],
+       'trays in a room that takes layout=tiles from the dc line: read, with no warning');
+    eq([each.warnings, of(each)], [up.warnings, of(up)], 'the same trays as with layout=tiles on the room line');
+    const [pu, pe] = [floorPlan(up, { date: DATE }), floorPlan(each, { date: DATE })];
+    eq([toDXF(pu) === toDXF(pe), toSVG(pu) === toSVG(pe), toPDF(pu) === toPDF(pe)], [true, true, true], 'and drawn the same on the exported plan');
+  }
+  // With DV-034 (1.79.0): #~label lines in a room that is a tile room because
+  // of the dc's line are kept on its floor, as in one whose own line says it.
+  {
+    const labelled = (onDc) => parseLayout([
+      `dc D${onDc ? ' layout=tiles' : ''}`,
+      `  room H${onDc ? '' : ' layout=tiles'} extent=A1..E10`,
+      '    #~label C1..C10 "Cold aisle 1"',
+      '    rack a u=42 grid=A1',
+      '      #~label B1 "Under a rack"',
+    ].join('\n'));
+    const [up, each] = [labelled(true), labelled(false)];
+    const of = (m) => m.byKey.get('D/H').tiles.labels.map(({ r0, c0, r1, c1, text, at }) => [r0, c0, r1, c1, text, at]);
+    eq([up.warnings, of(up)], [[], [[3, 1, 3, 10, 'Cold aisle 1', 'C1..C10'], [2, 1, 2, 1, 'Under a rack', 'B1']]],
+       'floor labels in a room that takes layout=tiles from the dc line: kept, with no warning');
+    eq([each.warnings, of(each)], [up.warnings, of(up)], 'the same labels as with layout=tiles on the room line');
+  }
 }
 
 // ------------------------------------------------------- named cells (DV-017)

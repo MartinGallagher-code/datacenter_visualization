@@ -3848,6 +3848,19 @@ export function renderInspector(state, host, actions) {
     const from = facing.from === node ? '' : ` · from ${facing.from.kind} ${facing.from.name}`;
     structural.append(el('dd', null, `${facing.side}: its ${FRONT_EDGES[facing.side]} edge from above${from}`));
   }
+  // A tile room that a line above it made one (DV-029), or whose tile_start=
+  // or tile= a line above it gave: which line. Its own say so among its
+  // attributes, as they always did.
+  const tiles = node.tiles;
+  const above = (p) => p && p !== node;
+  if (tiles && (above(tiles.from) || above(tiles.startFrom) || (above(tiles.sizeFrom) && tiles.size))) {
+    const line = (p) => `${p.kind} ${p.name}`;
+    const parts = [above(tiles.from) ? `tiles · from ${line(tiles.from)}` : 'tiles'];
+    if (above(tiles.startFrom)) parts.push(`tile_start=${tiles.start} from ${line(tiles.startFrom)}`);
+    if (above(tiles.sizeFrom) && tiles.size) parts.push(`tile=${tiles.size.text.replace(' ', '')} from ${line(tiles.sizeFrom)}`);
+    structural.append(el('dt', null, 'floor'));
+    structural.append(el('dd', null, parts.join(' · ')));
+  }
   // Where shift= moved it (DV-027): the tile it is drawn on, then the one its
   // line gives -- an inventory's, as written -- and what moved it there.
   if (node.tile && node.tileGiven) {
