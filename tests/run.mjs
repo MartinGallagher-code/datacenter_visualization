@@ -11869,6 +11869,29 @@ if (python.error) {
     eq([r.inkOn('#ffffff'), r.inkOn(GROUP_COLORS.dark[0]), r.inkOn('#000000')], ['#0d1117', contrastInk(GROUP_COLORS.dark[0]), '#ffffff'],
        'a name on a group colour is in the ink that reads on it');
   }
+  {
+    // A device's label= (DV-034) on its group's colour: in the ink its name
+    // takes there, not the theme's dim grey, which all but vanishes on it.
+    const lm = parseLayout(['dc D', '  rack r u=4', '    node n role=server label="GPU 7"'].join('\n'));
+    const n = lm.byKey.get('D/r/n');
+    const inks = (colour) => {
+      const r = new Renderer({ getContext: () => null }, { ...viewOf(lm), activeOverlays: [], colour });
+      const printed = [];
+      const sink = new Proxy({ fillStyle: '' }, {
+        get: (t, k) => (k in t ? t[k] : k === 'measureText' ? () => ({ width: 1 })
+          : k === 'fillText' ? (text) => printed.push([text, t.fillStyle]) : () => {}),
+        set: (t, k, v) => { t[k] = v; return true; },
+      });
+      r.ctx = sink;
+      r.camera.scale = 1;
+      r.drawLeafName(n, { x: 0, y: 0, w: 200, h: 40 }, 200, 40, r.groupFill(n));
+      return printed;
+    };
+    const fill = GROUP_COLORS.dark[0];
+    eq(inks(groupColours(lm, 'role')), [['n', contrastInk(fill)], ['GPU 7', contrastInk(fill)]],
+       'a label on a group colour is in the ink that reads on it, as its name is');
+    eq(inks(null), [['n', THEME.ink], ['GPU 7', THEME.inkDim]], 'colour by off: the label in the dim ink, as before');
+  }
 }
 
 // ---------------------------------------------------- every module parses

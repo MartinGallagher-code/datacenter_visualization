@@ -943,7 +943,9 @@ export class Renderer {
       ctx.shadowColor = 'rgba(0,0,0,0.8)';
       ctx.shadowBlur = 3 * this.dpr;
     }
-    const labelInk = overlaysShown ? 'rgba(255,255,255,0.75)' : THEME.inkDim;
+    // Its label (DV-034) in the dimmer ink -- but on a group's colour that
+    // grey all but vanishes, so there it takes the name's ink, which reads.
+    const labelInk = overlaysShown ? 'rgba(255,255,255,0.75)' : fill ? this.inkOn(fill) : THEME.inkDim;
     if (el.label && collapsed) {
       const pad = 2.5 / scale;
       const name = `${el.name} [+${countDescendants(el)}]`;
