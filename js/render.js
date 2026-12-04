@@ -44,12 +44,14 @@ const THEMES = {
     // The tiles of a hall seen from above (DV-021), under its racks.
     tileLine: 'rgba(255,255,255,0.07)',
     // From above (DV-023): the bar on a rack's front edge; and its aisles,
-    // from either side (DV-026).
+    // from either side (DV-026), kept faint (DV-030): a hint of blue or red
+    // under the racks, named in a softened ink, so an aisle reads as hot or
+    // cold without outweighing the racks either side of it.
     front: '#e6edf3',
-    coldFill: 'rgba(79,163,255,0.17)',
-    coldInk: '#79c0ff',
-    hotFill: 'rgba(255,123,114,0.17)',
-    hotInk: '#ffa198',
+    coldFill: 'rgba(79,163,255,0.085)',
+    coldInk: 'rgba(121,192,255,0.65)',
+    hotFill: 'rgba(255,123,114,0.085)',
+    hotInk: 'rgba(255,161,152,0.65)',
     // The floor itself (DV-024): its walls, the building's columns, its
     // doors, and the tiles kept clear.
     wall: 'rgba(230,237,243,0.62)',
@@ -85,10 +87,10 @@ const THEMES = {
     emptyFill: 'rgba(0,0,0,0.04)',
     tileLine: 'rgba(0,0,0,0.09)',
     front: '#1f2328',
-    coldFill: 'rgba(9,105,218,0.13)',
-    coldInk: '#0550ae',
-    hotFill: 'rgba(207,34,46,0.12)',
-    hotInk: '#a40e26',
+    coldFill: 'rgba(9,105,218,0.07)',
+    coldInk: 'rgba(5,80,174,0.65)',
+    hotFill: 'rgba(207,34,46,0.07)',
+    hotInk: 'rgba(164,14,38,0.65)',
     wall: 'rgba(31,35,40,0.62)',
     column: '#8c959f',
     columnLine: 'rgba(246,248,250,0.7)',
@@ -108,6 +110,13 @@ const THEME = { ...THEMES.dark };
 // made it any bigger. Sized from each element's on-screen height, so text
 // grows with the zoom and stops where a rack label would start shouting.
 const TEXT_MAX = 30;
+
+// The names written on a tile room's floor -- its doors, its no-go areas and
+// its hot and cold aisles (DV-030) -- are notes on the floor, not labels of
+// what stands on it, so they stop well short of that: no larger than this on
+// screen, however far you zoom, and 0.4 of the height they are given.
+export const FLOOR_NAME_MAX = 13;
+const floorNamePx = (space) => Math.min(FLOOR_NAME_MAX, space * 0.4);
 
 // Enough to read a floor at a glance; past this the marks are the noise.
 const MAX_ENDPOINT_MARKS = 4000;
@@ -496,10 +505,9 @@ export class Renderer {
     ctx.fillRect(b.x, b.y, b.w, b.h);
     const n = aisle.name;
     const across = aisle.along === 'x';
-    // The name is as tall as the aisle leaves room for, and no taller than
-    // any other label.
-    const space = (across ? n.h : n.w) * scale;
-    const px = Math.min(TEXT_MAX, space * 0.6);
+    // The name is sized as a door's or a no-go area's is, from the room the
+    // aisle leaves it, and no larger than they are.
+    const px = floorNamePx((across ? n.h : n.w) * scale);
     if (px < 7) return;
     ctx.font = `${px / scale}px ui-sans-serif, system-ui, -apple-system, Segoe UI, sans-serif`;
     const text = this.fitText(`${cold ? 'cold' : 'hot'} aisle`, (across ? n.w : n.h) * 0.9);
@@ -569,7 +577,7 @@ export class Renderer {
     const at = (b) => ({ x: room.box.x + b.x, y: room.box.y + b.y, w: b.w, h: b.h });
     // A word in the middle of a box, once there is room to read it.
     const name = (text, b, ink) => {
-      const px = Math.min(TEXT_MAX, Math.min(b.h * scale * 0.4, 13));
+      const px = floorNamePx(b.h * scale);
       if (px < 7) return;
       ctx.font = font(px);
       const fitted = this.fitText(text, b.w * 0.9);

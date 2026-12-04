@@ -15,14 +15,16 @@ their shapes are not a promise.
 ## 2.0.1 — 2026-12-04
 
 DV-033 brought up to date with `main`, which took 1.78.0 (DV-032, cable
-trays round the walls) while it waited for review. 2.0.0 and 2.0.1 share one
-pull request, so 2.0.0 is not published on its own: this release carries its
-changes, and is built on 1.78.0.
+trays round the walls) and 1.78.1 (DV-030, quieter hot and cold aisles)
+while it waited for review. 2.0.0 and 2.0.1 share one pull request, so 2.0.0
+is not published on its own: this release carries its changes, and is built
+on 1.78.1.
 
 - Nothing new of its own. A tile room can have both a rack that stands at
   its front-left tile and a cable tray round its walls, from above, from the
   front and on paper, and the inspector shows a footprint's `covers` line or
-  a tray's `tray` and `run` lines, whichever applies.
+  a tray's `tray` and `run` lines, whichever applies. Its aisles, which
+  follow from the tiles its racks cover, are drawn in 1.78.1's quieter tint.
 - `examples/tiles.dc` has both: the spines in row SP, and the overhead tray
   PT1.
 
@@ -78,6 +80,25 @@ differently — see *What changes for a 1.x file* below.
 
 Every other file draws as it did, and `footprint=` on a row, which was
 reported and ignored, now sizes its racks.
+
+## 1.78.1 — 2026-12-04
+
+Quieter hot and cold aisles (DV-030). Which aisles are hot, cold or unmarked,
+and where each is drawn, are unchanged; so are the exported floor plan
+(Export plan and `dcplan`) and every file format.
+
+- **An aisle's tint is about half as strong**, in the plan view and the
+  front view, in both looks: blue for a cold aisle and red for a hot one, as
+  before, but now a hint on the floor rather than the boldest thing on it.
+  From the front it no longer outshines the racks either side.
+- **Its name is no larger than a door's or a no-go area's**: sized as they
+  are, at most 13 pixels on screen however far you zoom, where it used to
+  grow to 30, and written in a softer, see-through ink. It still appears
+  only where the aisle has room for it.
+- The browser tests read the new tint in the light look as well as the dark
+  one, and fail if it is as strong as it was, or if a name grows past the
+  floor's names or is written in a solid ink.
+- Built on 1.78.0 (DV-032).
 
 ## 1.78.0 — 2026-12-04
 
