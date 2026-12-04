@@ -25,6 +25,9 @@
   --hover: #1c2330;
   --hover-2: #1e2531;
   --sel: #1f3350;
+  /* What the editor's line makes (DV-036): the floor plan's highlight colour. */
+  --lit: #22d3ee;
+  --lit-bg: rgba(34, 211, 238, 0.13);
   --field: #0f141c;
   --ink-faint: #6b7484;
   --accent-ink: #8cc4ff;
@@ -67,6 +70,8 @@
   --hover: #eef1f4;
   --hover-2: #e6eaee;
   --sel: #ddeaf8;
+  --lit: #0e7490;
+  --lit-bg: rgba(14, 116, 144, 0.12);
   --field: #eef1f4;
   --ink-faint: #6e7781;
   --accent-ink: #0969da;
@@ -438,6 +443,13 @@ button.danger:hover { color: var(--bad-ink-hi); border-color: var(--bad-line-hi)
 }
 .tree-row:hover { background: var(--hover); }
 .tree-row.sel { background: var(--sel); }
+/* DV-036: a row the editor's line makes, with a bar in the floor plan's
+   highlight colour that the selection's background leaves showing; a closed
+   container holding such rows, with the bar and a wash that fades out. */
+.tree-row.lit { background: var(--lit-bg); box-shadow: inset 3px 0 0 var(--lit); }
+.tree-row.lit.sel { background: var(--sel); }
+.tree-row.lit-in { box-shadow: inset 3px 0 0 var(--lit); background-image: linear-gradient(90deg, var(--lit-bg), transparent 60%); }
+.tree-more.lit-in { color: var(--lit); }
 .tree-row.nomatch { opacity: 0.35; }
 .caret {
   width: 13px; flex: none; text-align: center; color: var(--ink-dim);
