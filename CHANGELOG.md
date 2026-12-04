@@ -12,6 +12,53 @@ command-line tools**. A file that loads today loads on every later 1.x. The
 JavaScript modules are internal: they are read, forked and patched freely, but
 their shapes are not a promise.
 
+## 1.80.0 — 2026-12-04
+
+`layout=tiles` above the room (DV-029): written once, on the dc line or any
+line with rooms beneath it, for every room beneath it. Its pull request first
+numbered it 1.78.0 and then 1.79.0, numbers DV-032 and DV-034 took while it
+waited, so it is 1.80.0; it comes after DV-028 (1.77.1), DV-032 (1.78.0),
+DV-030 (1.78.1) and DV-034 (1.79.0).
+
+- **`layout=tiles` on the `dc` line, or on any line with room lines beneath
+  it** (a `building`, a `floor`), makes every room beneath that line a tile
+  room, exactly as if each room line said it: the same tiles, the same plan
+  view, the same Export plan and `dcplan` drawing, and the same warnings.
+- **`tile_start=` and `tile=` beside it reach those rooms too**, so one line
+  says where tile A1 is and how big a tile is for a whole site.
+- **The nearest says**: a room's own `layout=` wins over any line above it,
+  and the nearest line above a room over one further up; `tile_start=` and
+  `tile=` each the same way.
+- **`layout=rows`** is new: the room is drawn as its file lists it, as with
+  no `layout=`. It turns off a `layout=tiles` from above for one room (an
+  office, a meet-me room), or for every room beneath a line that says it.
+- Only a `room` line is made a tile room, as before. `layout=` on a line with
+  no room line beneath it (a row, a rack, a device, a dc with only halls) is
+  reported once and changes nothing, and the floor keys (`extent=`,
+  `outline=`, `columns=`, `doors=`, `nogo=`) on a line above the rooms that
+  says `layout=tiles` are reported: they go on each room's own line.
+- `layout`, `tile_start` and `tile` stay off the attributes of what is
+  beneath the line, a `#~detail` line still may not set them, and
+  `dccompact` keeps them where they are written. The inspector on a room
+  that is a tile room because of a line above it names that line.
+- **What reads differently**: only lines that used to be warned about.
+  `layout=tiles` (or `layout=rows`) above a room was reported as "for a room
+  line" or "not a layout" and the rooms drawn in rows; those rooms are now
+  tile rooms (or drawn in rows, without the warning). The one exception: a
+  room inside a room that says `layout=tiles` is now a tile room too, where
+  before its racks' tiles were notes.
+- A file with no `layout=` above a room draws exactly as before.
+- **With 1.77.1 (DV-028)**: a layout whose rooms are tile rooms only because
+  of `layout=tiles` on a line above them has the Plan view button, which
+  1.77.1 hides where no room is a tile room. A `layout=tiles` with no room
+  line beneath it makes no tile room, so it brings no button.
+- **With 1.78.0 (DV-032)**: a room that is a tile room because of a line
+  above it takes cable trays (`perimeter=`) as one whose own line says
+  `layout=tiles` does.
+- **With 1.79.0 (DV-034)**: `#~label` lines in a room that is a tile room
+  because of a line above it are drawn on its floor, as in one whose own
+  line says `layout=tiles`.
+
 ## 1.79.0 — 2026-12-04
 
 Labels on the layout (DV-034): words of your own on the drawing, on an

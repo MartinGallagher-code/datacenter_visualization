@@ -11,14 +11,15 @@
 // attribute keys and values, net names, container kinds already in use), so
 // the vocabulary of *this* layout is always on the list.
 
-// What a #~detail line may not set, which it is never offered, the corners
-// tile_start= takes and the sides facing= names: the parser's own lists, so
-// the two cannot drift.
-import { DETAIL_REFUSED, FACINGS, TILE_STARTS, TRAY_LEVELS } from './parse.js';
+// What a #~detail line may not set, which it is never offered, the layouts
+// layout= takes, the corners tile_start= takes, the sides facing= names and
+// the levels a tray's level= takes: the parser's own lists, so the two cannot
+// drift.
+import { DETAIL_REFUSED, FACINGS, LAYOUTS, TILE_STARTS, TRAY_LEVELS } from './parse.js';
 
 const KINDS = [
   ['dc', 'the root'],
-  ['room', 'a hall; cols= shapes its grid, layout=tiles stands its racks at their floor tiles'],
+  ['room', 'a hall; cols= shapes its grid, layout=tiles (on it or a line above it) stands its racks at their floor tiles'],
   ['row', 'lines racks up on a shared floor'],
   ['rack', 'stacks children into U-slots'],
   ['node', 'a device'],
@@ -57,12 +58,12 @@ const ELEMENT_KEYS = [
   ['busy=', 'the share of a server’s CPU other work takes, off its cpugbps= or its cores=: busy=20%'],
   ['model=', 'a device defined by a model line: its settings and tags are this one’s too'],
   ['addr=', 'the address the load tools reach a server at, when its name does not resolve: addr=10.1.{rack}.{id}'],
-  ['layout=', 'tiles, on a room line: each rack stands at its floor tile, from its tile_row= and tile_col='],
-  ['tile_start=', 'where tile A1 is in a layout=tiles room: top-left (the default), top-right, bottom-left or bottom-right'],
+  ['layout=', 'tiles, on a room line or a line above rooms (the dc’s, for the whole site): each rack stands at its floor tile, from its tile_row= and tile_col=; rows turns it off for one room'],
+  ['tile_start=', 'where tile A1 is in a layout=tiles room: top-left (the default), top-right, bottom-left or bottom-right; beside layout=tiles above rooms, for every room beneath'],
   ['tile_row=', 'the row of floor tiles a rack stands on, in letters: A to Z, then AA, BB … ZZ, then AAA'],
   ['tile_col=', 'the tile a rack stands on along its row, a whole number: tile_col=154'],
   ['grid=', 'the floor tile a rack, or a device outside any rack, stands on, as one value: grid=R154 is tile_row=R tile_col=154'],
-  ['tile=', 'how big a floor tile is, on a layout=tiles room line: tile=600mm, 60cm, 0.6m, 24in or 2ft -- the plan view is drawn to it'],
+  ['tile=', 'how big a floor tile is, on a layout=tiles room line (or beside layout=tiles above rooms): tile=600mm, 60cm, 0.6m, 24in or 2ft -- the plan view is drawn to it'],
   ['footprint=', 'the floor a rack (or a device outside any rack) covers in a layout=tiles room, across then deep: footprint=1x2 tiles, or footprint=600x1200mm'],
   ['facing=', 'which way a rack’s front is from above: north, south, east or west (up, down, right, left on the page); on a row, every rack in it'],
   ['shift=', 'moves every rack and device beneath it in a layout=tiles room by whole tiles: shift=north, shift=west:2, shift=north,west -- for tiles an inventory gives at another corner, such as NetBox’s front left'],
@@ -133,7 +134,6 @@ const YES_NO = ['yes', 'no', 'true', 'false'];
 const DIRS = ['x', 'y'];
 const ALIGNS = ['center', 'left', 'right'];
 const SPREADS = ['yes', 'no'];
-const LAYOUTS = ['tiles'];
 const TILE_SIZES = ['600mm', '24in', '500mm', '2ft'];          // the usual raised-floor tiles
 const FOOTPRINTS = ['1x2', '2x2', '600x1200mm', '800x1200mm', '24x48in'];
 // One tile each way, then the forms with a count and with two directions.
@@ -464,8 +464,10 @@ const REFERENCE = [
     ['room DH1 spread=yes', 'each row as wide as the room, its racks spaced evenly from edge to edge; inherited by all beneath'],
     ['spread=no', 'not this one or anything beneath it (spread=yes further down turns it on again)', true],
   ]],
-  ['Floor tiles', 'A room with layout=tiles stands each rack, and each device outside a rack, at its floor tile; empty tiles and empty rows of tiles are gaps. None of these inherit but facing=, and shift= adds up from the room down.', [
+  ['Floor tiles', 'A room with layout=tiles stands each rack, and each device outside a rack, at its floor tile; empty tiles and empty rows of tiles are gaps. None of these inherit but facing=, shift= adds up from the room down, and layout=tiles, tile_start= and tile= on a line above rooms reach every room beneath it.', [
     ['room HC42 layout=tiles', 'racks by floor tile: the room is as big as its outermost racks'],
+    ['dc B42 layout=tiles tile_start=bottom-right tile=600mm', 'every room in the site a tile room, A1 bottom right, 600 mm tiles: on the dc line, or any line above rooms; a room’s own wins'],
+    ['room OFFICE layout=rows', 'not this room: drawn as its file lists it, though a line above it says layout=tiles'],
     ['rack AI_HC_42_R154_73 u=48 tile_row=R tile_col=154', 'on tile R154: row R down the side, tile 154 along the top'],
     ['rack AI_HC_42_R154_73 u=48 grid=R154', 'the same tile as one value: its row letters, then its tile number'],
     ['room HC42 layout=tiles tile_start=bottom-right', 'tile A1 in the bottom right corner (top-left unless it says)'],
