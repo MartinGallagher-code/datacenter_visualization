@@ -29,7 +29,9 @@ import {
   DETAIL_REFUSED, FOOTPRINT_TILES, readFootprint, readLength, TILE_MM, tilesCovered, FACINGS, facingOf, facingSide,
   readShift, shiftOf, shiftText,
   FLOOR_KEYS, readTileArea, tileOutside,
+  readTrayDepth, TRAY_LEVELS, TRAY_WIDTH_MM,
 } from '../js/parse.js';
+import { bandOf, erode, lineText, longestRun, outlineOf, runText, trayPath, trayRun } from '../js/trays.js';
 import {
   parseResults, bindOverlay, overlayValue, AGGREGATIONS, extent,
   recomputeStats, zScore, formatValue, unitFor, zRangeOf, paletteOf, invertedOf, overlayKey,
@@ -3180,8 +3182,8 @@ const segsOf = (cache, net) => {
   eq(D.layers, ['0', ...LAYERS.map((l) => l.name)], 'every layer in the layer table');
   ok(D.entities.every((e) => D.layers.includes(e.codes['8'])), 'and every shape on one of them');
   const onLayer = (name) => D.entities.filter((e) => e.codes['8'] === name).length;
-  eq(['RACKS', 'RACK-NAMES', 'RACK-FRONTS', 'EQUIPMENT', 'WALLS', 'DOORS', 'COLUMNS', 'NOGO', 'AISLES-COLD', 'GRID', 'GRID-LABELS', 'DIMENSIONS', 'TITLE', 'SCALE'].map((l) => onLayer(l) > 0),
-     Array(14).fill(true), 'racks, their names and fronts, equipment, walls, doors, columns, no-go, the cold aisle, the grid, its labels, dimensions, title block and scale bar each on a layer');
+  eq(['RACKS', 'RACK-NAMES', 'RACK-FRONTS', 'EQUIPMENT', 'WALLS', 'DOORS', 'COLUMNS', 'NOGO', 'AISLES-COLD', 'GRID', 'GRID-LABELS', 'DIMENSIONS', 'TITLE', 'SCALE', 'TRAYS', 'TRAY-NAMES'].map((l) => onLayer(l) > 0),
+     Array(16).fill(true), 'racks, their names and fronts, equipment, walls, doors, columns, no-go, the cold aisle, the grid, its labels, dimensions, title block, scale bar and the cable tray each on a layer');
   eq(onLayer('AISLES-HOT'), 0, 'and no hot aisle, as there is none');
   eq(D.entities.filter((e) => e.type === 'ARC' && e.codes['8'] === 'DOORS').length, 1, 'the door on U150 swings into the hall');
 
@@ -3197,7 +3199,9 @@ const segsOf = (cache, net) => {
   const titled = D.entities.filter((e) => e.type === 'TEXT' && e.codes['8'] === 'TITLE').map((e) => e.codes['1']);
   ok(['Building 42 (B42)', 'Hall HC (HC42)', 'FLOOR PLAN', '1:50', 'A3 landscape', DATE, 'tiles.dc', `datacenter_visualization ${VERSION}`].every((s) => titled.includes(s)),
      'the title block: site, room, what it is, scale, sheet, date, source file and the viewer\'s version');
-  eq(plan.notes, ['Dimensions in millimetres.', 'Hall HC (HC42): tiles 600 mm square.'], 'the notes: the unit, and the tile size');
+  eq(plan.notes, ['Dimensions in millimetres.', 'Hall HC (HC42): tiles 600 mm square.',
+    'Cable trays: dashed overhead, solid under the floor; each named with its width and its run round the walls, L.'],
+    'the notes: the unit, the tile size, and how a cable tray is drawn');
   ok(D.entities.some((e) => e.type === 'TEXT' && e.codes['8'] === 'SCALE' && e.codes['1'] === 'N'), 'a north arrow');
 
   // The same file, the same drawing; the date is all that moves.
@@ -3518,7 +3522,7 @@ const segsOf = (cache, net) => {
   ok(pdf.replaceAll(DATE, '2027-01-01') === toPDF(floorPlan(hall, { date: '2027-01-01', file: 'tiles.dc' })), 'but for the date');
   ok(pdf.startsWith(`%PDF-1.5\n% Floor plan, 1:50 on A3, written by datacenter_visualization ${VERSION}\n`), 'saying what it is at the top');
   eq(LAYERS.map((_, i) => R.objects.get(5 + i)), LAYERS.map((l) => `<< /Type /OCG /Name (${l.name}) >>`), 'each of the drawing\'s layers a PDF layer, which a reader can turn off');
-  ok(pdf.includes(`/OCProperties << /OCGs [${LAYERS.map((_, i) => `${5 + i} 0 R`).join(' ')}]`) && R.pages[0].content.includes('/OC /L6 BDC'), 'and the page draws in them');
+  ok(pdf.includes(`/OCProperties << /OCGs [${LAYERS.map((_, i) => `${5 + i} 0 R`).join(' ')}]`) && R.pages[0].content.includes(`/OC /L${LAYERS.findIndex((l) => l.name === 'RACKS')} BDC`), 'and the page draws in them');
   // Every rack at its size and place: 600 mm at 1:50 is 12 mm on paper, 34.016 pt.
   const racksOn = (content, layer) => {
     const part = content.slice(content.indexOf(`/OC /L${LAYERS.findIndex((l) => l.name === layer)} BDC`));
@@ -3566,6 +3570,204 @@ const segsOf = (cache, net) => {
   // A sheet is one drawing: rooms of two sites never share one.
   const twoSites = parseLayout(['dc A', '  room H1 layout=tiles', '    rack a grid=A1', 'dc B', '  room H2 layout=tiles', '    rack b grid=A1', '  room H3 layout=tiles', '    rack c grid=A1'].join('\n'));
   eq(floorPlan(twoSites, { date: DATE }).sheets.map((s) => s.rooms.map((r) => r.id)), [['H1'], ['H2', 'H3']], 'two sites: a sheet each, the rooms of one together');
+}
+
+// ------------------------------------------- cable trays round the walls (DV-032)
+// A line of its own directly under a layout=tiles room's line, with nothing
+// under it, that says perimeter=N is a cable tray along the Nth line of tiles
+// in from the walls, round every corner of the floor: width= how wide (300 mm
+// unless it says), level= overhead (dashed) or underfloor (solid). Drawn from
+// above and on paper; from the front, not at all. Worked out on the floor's
+// rectangles, never tile by tile.
+{
+  const R = (i0, i1, j0, j1) => ({ i0, i1, j0, j1 });
+  const total = (runs) => runs.reduce((s, r) => s + Math.abs(r.x1 - r.x0) + Math.abs(r.y1 - r.y0), 0);
+
+  // The geometry: the centre line of the Nth ring of tiles in from the edge.
+  const box = trayPath([R(0, 3, 0, 4)], 1);
+  eq([box.runs.length, box.length, total(box.runs)], [4, 14, 14], 'a floor 4 tiles by 5: the first ring is four straight runs, 14 tiles round');
+  eq(box.runs.map((r) => [r.x0, r.y0, r.x1, r.y1]).sort(), [[0.5, 0.5, 0.5, 3.5], [0.5, 0.5, 4.5, 0.5], [0.5, 3.5, 4.5, 3.5], [4.5, 0.5, 4.5, 3.5]].sort(),
+     'along the middle of the tiles against the edge');
+  eq(trayPath([R(0, 3, 0, 4)], 2).length, 6, 'the second ring, one tile in: 6 tiles round');
+  eq(trayPath([R(0, 3, 0, 4)], 3).runs, [], 'and there is no third: nothing is left that far in');
+  eq(trayPath([R(0, 0, 0, 5)], 1), { runs: [{ x0: 0.5, y0: 0.5, x1: 5.5, y1: 0.5 }], length: 5 }, 'a strip one tile wide is one run, end to end');
+  eq(trayPath([R(0, 0, 0, 0)], 1).length, 0, 'and a single tile a point');
+  const ell = [R(0, 4, 0, 9), R(0, 1, 10, 14)];
+  eq([trayPath(ell, 1).length, trayPath(ell, 2).length], [36, 18], 'an L turns at its inside corner: 36 tiles round, and 18 one line in');
+  eq(trayPath([R(0, 4, 0, 9), R(0, 1, 5, 14)], 1).length, 36, 'the same L from rectangles that overlap');
+  eq(erode([R(0, 4, 0, 9), R(0, 1, 10, 14)], 1).map((r) => [r.i0, r.i1, r.j0, r.j1]), [[1, 3, 1, 8]], 'the floor one line in: its arm, two tiles deep, is gone');
+  const ring = bandOf(trayPath([R(0, 3, 0, 4)], 1).runs, 1);
+  eq(outlineOf(ring).length, 8, 'a band one tile wide round a rectangle: an outline outside and one inside');
+  eq(longestRun(trayPath([R(0, 3, 0, 4)], 1).runs), { x0: 0.5, y0: 0.5, x1: 4.5, y1: 0.5 }, 'its name goes on its longest run');
+  const t0 = Date.now();
+  eq(trayPath([R(0, 259, 0, 9999), R(260, 519, 0, 4999)], 1).length, 2 * (519 + 9999), 'a hall of millions of tiles');
+  ok(Date.now() - t0 < 50, 'is worked out on its rectangles, not tile by tile');
+
+  // The line: read.
+  const hall = (lines, roomLine = 'room H layout=tiles extent=A1..E10') => parseLayout(['dc D', `  ${roomLine}`, ...lines.map((l) => `    ${l}`)].join('\n'));
+  const two = hall(['tray T1 name="Data tray" perimeter=1 width=300mm', 'ladder T2 perimeter=2 width=18in level=underfloor', 'rack a u=42 grid=A1']);
+  const T = (m, id) => m.byKey.get(`D/H/${id}`);
+  eq(two.warnings, [], 'two trays, of any kind, parse clean');
+  eq([T(two, 'T1').tray, T(two, 'T2').tray].map(({ depth, width, level }) => ({ depth, width, level })), [
+    { depth: 1, width: { mm: 300, text: '300 mm', imperial: false }, level: 'overhead' },
+    { depth: 2, width: { mm: 457.2, text: '18 in', imperial: true }, level: 'underfloor' },
+  ], 'each with its line of tiles, its width as written and its level');
+  const tiles = two.byKey.get('D/H').tiles;
+  eq([tiles.trays.map((t) => t.id), tiles.devices.map((d) => d.id), T(two, 'T1').tile], [['T1', 'T2'], [], undefined],
+     'on the room\'s trays, not standing on a tile');
+  eq([TRAY_LEVELS, TRAY_WIDTH_MM, ['1', '2', ' 3 ', '0', '-1', '1.5', 'x', ''].map(readTrayDepth)], [['overhead', 'underfloor'], 300, [1, 2, 3, null, null, null, null, null]],
+     'its levels, the width it has unless it says, and a line of tiles as a whole number from 1');
+  eq(hall(['tray T[1..2] perimeter={i}']).byKey.get('D/H').tiles.trays.map((t) => [t.id, t.tray.depth]), [['T1', 1], ['T2', 2]], 'a range makes several');
+  const modelled = parseLayout(['model t450 width=450mm level=underfloor', 'dc D', '  room H layout=tiles extent=A1..E10', '    tray T model=t450 perimeter=1'].join('\n'));
+  eq([modelled.warnings, T(modelled, 'T').tray.width.mm, T(modelled, 'T').tray.level], [[], 450, 'underfloor'], 'a model line can give its width and level');
+  const same = hall(['tray T1 perimeter=1', 'tray T2 perimeter=1']);
+  eq([same.warnings, same.byKey.get('D/H').tiles.trays.length], [[], 2], 'two trays on one line of tiles are two trays');
+  const dt = parseLayout(['dc D', '  room H layout=tiles extent=A1..E10', '    tray T1 perimeter=1', '#~detail D/H/T1 perimeter=2 width=450mm level=underfloor'].join('\n'));
+  eq([dt.warnings, T(dt, 'T1').tray.depth, T(dt, 'T1').tray.width.mm, T(dt, 'T1').tray.level],
+     [['line 4: #~detail D/H/T1: perimeter= shapes the floor plan, so it belongs on the element’s own line, not in the details -- ignored'], 1, 450, 'underfloor'],
+     'a details line may not set perimeter=, and may give width= and level=');
+  ok(DETAIL_REFUSED.has('perimeter') && STANDARD_KEYS.has('perimeter') && STANDARD_KEYS.has('width') && STANDARD_KEYS.has('level'),
+     'perimeter= is a key a details line may not set, and dccompact keeps all three on their line');
+
+  // What cannot be read is reported, and the rest drawn.
+  eq(hall(['tray T perimeter=x width=3 level=under grid=A1 footprint=2x1']).warnings, [
+    'line 3: "T": perimeter=x is not a line of tiles in from the walls -- write a whole number from 1, the line against them, as perimeter=1; read as 1',
+    'line 3: "T": width=3 is not a length -- write it with its unit, as width=300mm, 30cm, 0.3m or 12in -- ignored, so it is 300 mm wide',
+    'line 3: "T": level=under is not overhead or underfloor -- read as overhead',
+    'line 3: "T": grid= and footprint= place what stands on a tile, and this is a cable tray (perimeter=), which runs round the walls -- ignored',
+  ], 'a value it cannot read is reported, and the default taken');
+  const wide = hall(['tray T perimeter=1 width=5m']);
+  eq([wide.warnings, T(wide, 'T').tray.width.mm], [['line 3: "T": width=5m is outside 25mm..3m -- ignored, so it is 300 mm wide'], 300], 'a width no tray has is a typo');
+  eq(hall(['tray T perimeter=4']).warnings, ['line 3: "T": perimeter=4 is more lines of tiles in from the walls than room "H" has -- the tray is not drawn'],
+     'a tray further in than the floor goes is reported');
+  eq(hall(['tray T perimeter=3']).warnings, [], 'but the middle line of a floor five tiles deep is one straight run');
+  eq(hall(['tray T perimeter=1'], 'room H layout=tiles').warnings,
+     ['line 3: "T": a cable tray runs round the walls of room "H", which has no extent= or outline=, and nothing on a tile to draw its grid round -- the tray is not drawn'],
+     'and so is one in a room with nothing to go round');
+  const notTray = (lines, roomLine) => { const m = hall(lines, roomLine); return [m.warnings, m.byKey.get('D/H').tiles.trays.length]; };
+  const said = (what, isnt, line = 3) => `line ${line}: ${what}: perimeter= makes a line a cable tray round the walls of room "H" (layout=tiles), written on a line of its own directly under the room's line, and ${isnt} -- ignored`;
+  eq(notTray(['rack r u=42 grid=A1 perimeter=1']), [[said('"r"', 'this is a rack, which stands on a tile')], 0], 'a rack is not a tray');
+  eq(notTray(['row R perimeter=1', '  rack r u=42 grid=A1']), [[said('"R"', 'this is a row')], 0], 'nor is a row');
+  eq(notTray(['row R', '  tray T perimeter=1']), [[said('"T"', 'this tray is in row "R"', 4)], 0], 'nor a line in one');
+  eq(notTray(['rack r u=42 grid=A1', '  node n at=1 perimeter=1']), [[said('"n"', 'this node is in rack "r"', 4)], 0], 'nor one in a rack');
+  eq(notTray(['tray T perimeter=1', '  node n']), [[said('"T"', 'this tray has lines under it')], 0], 'nor a line with lines under it');
+  eq(notTray(['rack a u=42 grid=A1'], 'room H layout=tiles extent=A1..E10 perimeter=1')[0], [said('"H"', 'this is a room', 2)], 'nor the room itself, whose racks do not inherit it');
+  const plain = parseLayout(['dc D', '  room H', '    tray T perimeter=1'].join('\n'));
+  eq([plain.warnings, plain.byKey.get('D/H/T').tray, plain.byKey.get('D/H/T').attrsEff.perimeter], [[], undefined, '1'], 'outside a tile room it is a note, and nothing is said');
+
+  // From above: a band along its line of tiles, as wide as it is; from the front, nothing.
+  const lines = ['tray T1 perimeter=1 width=600mm', 'tray T2 perimeter=2 width=300mm level=underfloor', 'rack a u=42 grid=A1', 'rack c u=42 grid=B2', 'node CRAH grid=E10'];
+  const m = hall(lines, 'room H layout=tiles tile=600mm extent=A1..E10');
+  layout(m.root, () => true, { plan: true });
+  const [a, c, t1, t2] = ['a', 'c', 'T1', 'T2'].map((id) => T(m, id));
+  eq([t1.box.x, t1.box.y, t1.box.w, t1.box.h, t1.band.tiles], [a.box.x - (c.box.x - a.box.x - a.box.w) / 2, a.box.y - (c.box.y - a.box.y - a.box.h) / 2, 10 * (c.box.x - a.box.x), 5 * (c.box.y - a.box.y), 26],
+     'a tray 600 mm wide on 600 mm tiles covers the tiles against the walls, to the middle of the gaps round them: 26 tiles round');
+  eq([t1.box.y + t1.band.label.y0, t2.box.x + t2.band.rects.find((r) => r.h > r.w).x + t2.band.width / 2],
+     [a.box.y + a.box.h / 2, c.box.x + c.box.w / 2], 'each along the middle of its line of tiles: the first through A1, the second through B2');
+  eq([t2.band.width * 2, t2.band.tiles], [c.box.x - a.box.x, 18], 'the second half a tile wide, 18 tiles round');
+  eq(m.byKey.get('D/H').tileView.trays.map((t) => [t.el.id, t.index]), [['T1', 0], ['T2', 1]], 'both drawn, each in its own colour');
+  ok(drawnAs(t1) === t1, 'and each is drawn as itself');
+  const without = hall(lines.slice(2), 'room H layout=tiles tile=600mm extent=A1..E10');
+  const boxes = (mm) => JSON.stringify(mm.all.filter((el) => !el.tray).map((el) => [el.key, el.box]));
+  for (const plan of [true, false]) {
+    layout(m.root, () => true, { plan });
+    layout(without.root, () => true, { plan });
+    eq(boxes(m), boxes(without), `the trays move nothing, ${plan ? 'from above' : 'from the front'}`);
+  }
+  eq([t1.box, t1.band, m.byKey.get('D/H').shown.some((k) => k.tray), drawnAs(t1)], [null, null, false, null], 'from the front a tray is not drawn, and takes no room');
+
+  // tile_start= turns the floor, and the tray with it.
+  const turned = (start) => {
+    const tm = parseLayout(['dc D', `  room H layout=tiles tile_start=${start} outline=A1..E10,A11..B15`, '    tray T perimeter=1'].join('\n'));
+    layout(tm.root, () => true, { plan: true });
+    return T(tm, 'T');
+  };
+  const [tl, br] = [turned('top-left'), turned('bottom-right')];
+  eq([tl.band.tiles, br.band.tiles, br.box.w === tl.box.w && br.box.h === tl.box.h], [36, 36, true], 'an L, the same length round from either corner');
+  const half = (b, r) => [r.x + r.w / 2, r.y + r.h / 2];
+  const turnedRects = br.band.rects.map((r) => half(br.box, r)).map(([x, y]) => [br.box.w - x, br.box.h - y]).map(String).sort();
+  eq(turnedRects, tl.band.rects.map((r) => half(tl.box, r)).map(String).sort(), 'and from the bottom right its band is the top left\'s, turned half round');
+
+  // A room with no walls: round the edge of the grid its racks make.
+  const loose = hall(['tray T perimeter=1', 'rack a u=42 grid=B2', 'rack b u=42 grid=D6'], 'room H layout=tiles');
+  eq([loose.warnings, trayRun(T(loose, 'T'))], [[], { tiles: 12, mm: 7200 }], 'without extent= or outline=, round the grid\'s edge: B2 to D6, 12 tiles, 7.2 m on 600 mm tiles');
+  eq([runText(7200), runText(76800), runText(76800, true)], ['7.2 m', '76.8 m', '252 ft'], 'its run as the inspector says it');
+  eq([1, 2, 3, 4, 11, 12, 13, 21, 22, 103, 111].map(lineText), ['the line of tiles against the walls', ...['2nd', '3rd', '4th', '11th', '12th', '13th', '21st', '22nd', '103rd', '111th']
+    .map((n) => `the ${n} line of tiles from the walls`)], 'and its line of tiles');
+  eq(trayRun(T(hall(['tray T perimeter=9']), 'T')), null, 'and none for a tray that is not drawn');
+
+  // On paper: at its real size, dashed overhead and solid underfloor, named with its width and run.
+  const DATE = '2026-12-04';
+  const drawn = floorPlan(m, { date: DATE });
+  const dxf = toDXF(drawn);
+  const pairs = [];
+  const L = dxf.split('\n');
+  for (let i = 0; i + 1 < L.length; i += 2) pairs.push([L[i].trim(), L[i + 1]]);
+  const ents = [];
+  for (let k = pairs.findIndex(([code, v]) => code === '2' && v === 'ENTITIES') + 1, cur = null; k < pairs.length; k++) {
+    const [code, v] = pairs[k];
+    if (code === '0') {
+      if (v === 'ENDSEC') break;
+      if (v === 'VERTEX' && cur) { cur.vertices.push({}); continue; }
+      cur = { type: v, codes: {}, vertices: [] };
+      ents.push(cur);
+      continue;
+    }
+    const into = cur.vertices.length ? cur.vertices[cur.vertices.length - 1] : cur.codes;
+    if (!(code in into)) into[code] = v;
+  }
+  const trayLines = ents.filter((e) => e.codes['8'] === 'TRAYS');
+  eq([trayLines.length, trayLines.every((e) => e.type === 'LINE'), trayLines.filter((e) => /^DASHED/.test(e.codes['6'] || '')).length], [16, true, 8],
+     'DXF: each band an outline outside and in, eight lines each, on TRAYS; the overhead one dashed, the one under the floor solid');
+  eq(ents.filter((e) => e.codes['8'] === 'TRAY-NAMES').map((e) => e.codes['1']), ['T1 600 L=15600', 'T2 300 L=10800'],
+     'each named on TRAY-NAMES with its width and its run, in millimetres');
+  const xs = trayLines.flatMap((e) => [Number(e.codes['10']), Number(e.codes['11'])]);
+  const ys = trayLines.flatMap((e) => [Number(e.codes['20']), Number(e.codes['21'])]);
+  const rack = ents.find((e) => e.codes['8'] === 'RACKS');
+  const rx = rack.vertices.map((v) => Number(v['10']));
+  const ry = rack.vertices.map((v) => Number(v['20']));
+  const span = (vs) => vs.reduce((s, v) => [Math.min(s[0], v), Math.max(s[1], v)], [Infinity, -Infinity]);
+  eq([span(xs)[0], span(ys)[1], span(xs)[1] - span(xs)[0], span(ys)[1] - span(ys)[0]], [span(rx)[0], span(ry)[1], 6000, 3000],
+     'the 600 mm tray covers tile A1 to its edges, as rack a does, and runs 6 m by 3 m round the floor');
+  ok(dxf === toDXF(floorPlan(m, { date: DATE })), 'the same bytes every time');
+  const svg = toSVG(drawn);
+  ok(svg.includes('<g id="trays"') && svg.includes('<g id="tray-names"') && svg.includes('>T1 600 L=15600</text>'), 'SVG: the trays and their names, each a group');
+  const pdf = toPDF(drawn);
+  const trayLayer = LAYERS.findIndex((l) => l.name === 'TRAYS');
+  ok(trayLayer > LAYERS.findIndex((l) => l.name === 'NOGO') && trayLayer < LAYERS.findIndex((l) => l.name === 'RACKS') && pdf.includes(`/OC /L${trayLayer} BDC`),
+     'PDF: drawn on its own layer, over the floor and under the racks');
+  ok(drawn.notes.includes('Cable trays: dashed overhead, solid under the floor; each named with its width and its run round the walls, L.'), 'and the notes say how a tray is drawn');
+  const inches = hall(['tray T perimeter=1 width=12in', 'rack a u=42 grid=A1'], 'room H layout=tiles tile=24in extent=A1..E10');
+  const named = /\nTEXT\n8\nTRAY-NAMES\n[\s\S]*?\n1\n([^\n]*)/.exec(toDXF(floorPlan(inches, { date: DATE })));
+  eq(named && named[1], `T ${lengthText(304.8, true)} L=${lengthText(26 * 609.6, true)}`, 'in feet and inches in a room whose tiles are');
+  ok(/\n8\nTRAYS\n/.test(dxf) && /\n8\nTRAY-NAMES\n/.test(dxf) && !/\n8\nTRAY(S|-NAMES)\n/.test(toDXF(floorPlan(without, { date: DATE }))) && floorPlan(without, { date: DATE }).notes.every((n) => !/tray/i.test(n)),
+     'a room without one: nothing on either layer, and nothing in the notes');
+
+  // dccompact keeps a tray a tray.
+  const text = ['dc D', '  room H layout=tiles tile=600mm extent=A1..E10', '    tray T1 name="Data tray" perimeter=1 width=600mm serial=TR1',
+    '    tray T2 perimeter=2 width=300mm level=underfloor serial=TR2', ...[1, 2, 3, 4].map((n) => `    rack r${n} u=42 serial=SN${n} grid=C${n + 2}`)].join('\n');
+  const short = compactLayout(text).text;
+  eq(sameDrawing(short, text), null, 'dccompact on a hall with trays draws the same');
+  ok(short.split('\n').filter((l) => /^\s*#~detail/.test(l)).every((l) => !/\b(perimeter|width|level)=/.test(l)), 'and moves none of the three into the details part');
+  eq(parseLayout(short).byKey.get('D/H').tiles.trays.map((t) => [t.id, t.tray.depth, t.tray.width.mm, t.tray.level]),
+     [['T1', 1, 600, 'overhead'], ['T2', 2, 300, 'underfloor']], 'and both trays are what they were');
+
+  // The editor offers the three, with values it reads, and the Syntax panel shows them.
+  const offer = (t) => (suggestionsFor(t, t.length) || { options: [] }).options.map((o) => o.text);
+  const at = 'dc D\n  room H layout=tiles\n    tray T ';
+  ok(['perimeter=', 'width=', 'level='].every((k) => offer(at).includes(k)), 'the editor offers perimeter=, width= and level= on a line');
+  eq(offer(`${at}level=`), ['level=overhead', 'level=underfloor'], 'level= with its two values');
+  ok(offer(`${at}perimeter=`).length && offer(`${at}perimeter=`).every((t) => readTrayDepth(t.slice('perimeter='.length))), 'perimeter= with lines of tiles it reads');
+  ok(offer(`${at}width=`).length && offer(`${at}width=`).every((t) => readLength(t.slice('width='.length)) >= 25), 'width= with widths it reads');
+  const panel = referenceSnippets().join('\n');
+  ok(/\bperimeter=1\b/.test(panel) && /\bwidth=300mm\b/.test(panel) && /\blevel=underfloor\b/.test(panel), 'and the Syntax panel shows them');
+  ok(!offer('dc D\n  room H\n#~detail D/H foo=1 ').some((t) => /^perimeter=/.test(t)), 'never perimeter= on a details line');
+
+  // The example hall's overhead tray, round its L.
+  const example = parseLayout(readFileSync(join(root, 'examples/tiles.dc'), 'utf8'));
+  const pt1 = example.byKey.get('B42/HC42/PT1');
+  eq([example.warnings, pt1.tray.depth, pt1.tray.width.mm, pt1.tray.level, trayRun(pt1)], [[], 1, 300, 'overhead', { tiles: 32, mm: 19200 }],
+     'examples/tiles.dc: PT1, 300 mm wide and overhead, 19.2 m round the hall, in at the stair core\'s corner');
 }
 
 // ------------------------------------------------------- named cells (DV-017)

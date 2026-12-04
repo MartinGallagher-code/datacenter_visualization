@@ -41,10 +41,18 @@
 # along the top wall. The PDU on U152 is a line of a kind of its own, pdu,
 # with nothing under it, and stands on the floor the same way. A rack on a
 # column, a door or a tile kept clear, or outside the outline, is reported.
+#
+# PT1 is the hall's overhead cable tray: a line of its own, directly under the
+# room's, whose perimeter=1 runs it along the line of tiles against the walls,
+# all the way round the outline and in at the stair core's corner. It is 300
+# mm wide (width=), drawn dashed from above as it is overhead, and its run
+# round the hall is in the inspector and on the drawing. It stands on no
+# tile, so from the front it is not drawn.
 
 dc B42 name="Building 42"
 
   room HC42 name="Hall HC" layout=tiles tile_start=top-left tile=600mm outline=O149..U156,O157..S159 columns=P153,P156 doors=U150 nogo=U153..U156
+    tray PT1 name="Data tray" perimeter=1 width=300mm
     row P
       rack AI_HC_42_P150_56 u=48 status=active tile_row=P tile_col=150
         node tor at=48 role=tor +switch
