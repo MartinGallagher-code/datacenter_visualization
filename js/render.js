@@ -471,6 +471,67 @@ export class Renderer {
     if (tiles.scale) this.drawScaleBar(room, tiles.scale);
     for (const level of tiles.levels) this.drawElement(level, true);
     for (const item of tiles.items) this.drawElement(item);
+    for (const label of tiles.labels || []) this.drawGridLabel(room, label);
+  }
+
+  /**
+   * A label on the floor (DV-034), over the tiles it names and whatever
+   * stands on them: its text along the longer side of its tiles, as large as
+   * they leave room for and no larger than any other label, with a halo in
+   * the background's colour so it reads over racks and their readings.
+   */
+  drawGridLabel(room, label) {
+    const scale = this.camera.scale;
+    const b = { x: room.box.x + label.box.x, y: room.box.y + label.box.y, w: label.box.w, h: label.box.h };
+    if (!this.intersects(b)) return;
+    const down = b.h > b.w;
+    const long = down ? b.h : b.w;
+    const short = down ? b.w : b.h;
+    const px = Math.min(TEXT_MAX, Math.min(short, RACK_W) * scale * 0.3);
+    if (px < 7) return;
+    const ctx = this.ctx;
+    ctx.font = `${px / scale}px ui-sans-serif, system-ui, -apple-system, Segoe UI, sans-serif`;
+    const text = this.fitText(label.text, long * 0.92);
+    if (!text) return;
+    ctx.save();
+    ctx.translate(b.x + b.w / 2, b.y + b.h / 2);
+    if (down) ctx.rotate(-Math.PI / 2);
+    ctx.textAlign = 'center';
+    ctx.lineJoin = 'round';
+    ctx.lineWidth = 3 / scale;
+    ctx.strokeStyle = THEME.bg;
+    ctx.strokeText(text, 0, 0);
+    ctx.fillStyle = THEME.ink;
+    ctx.fillText(text, 0, 0);
+    ctx.restore();
+  }
+
+  /**
+   * A name and, after it, its element's label (DV-034) in `ink`, on one line
+   * in the font already set: the name fitted first, the label in what is
+   * left, and only when the name is whole. From x (left) or centred on it.
+   * Returns the width drawn.
+   */
+  nameThenLabel(name, label, x, y, maxW, centred, ink) {
+    const ctx = this.ctx;
+    const shown = this.fitText(name, maxW);
+    if (!shown) return 0;
+    const nameW = ctx.measureText(shown).width;
+    const gap = ctx.measureText('  ').width;
+    const lab = shown === name ? this.fitText(label, maxW - nameW - gap) : '';
+    const total = nameW + (lab ? gap + ctx.measureText(lab).width : 0);
+    const x0 = centred ? x - total / 2 : x;
+    const align = ctx.textAlign;
+    const nameInk = ctx.fillStyle;
+    ctx.textAlign = 'left';
+    ctx.fillText(shown, x0, y);
+    if (lab) {
+      ctx.fillStyle = ink;
+      ctx.fillText(lab, x0 + nameW + gap, y);
+      ctx.fillStyle = nameInk;
+    }
+    ctx.textAlign = align;
+    return total;
   }
 
   /**
@@ -503,6 +564,7 @@ export class Renderer {
     const cold = aisle.kind === 'cold';
     ctx.fillStyle = cold ? THEME.coldFill : THEME.hotFill;
     ctx.fillRect(b.x, b.y, b.w, b.h);
+    if (aisle.labelled) return;   // a label of the file's own names it (DV-034)
     const n = aisle.name;
     const across = aisle.along === 'x';
     // The name is sized as a door's or a no-go area's is, from the room the
@@ -866,7 +928,39 @@ export class Renderer {
       ctx.shadowColor = 'rgba(0,0,0,0.8)';
       ctx.shadowBlur = 3 * this.dpr;
     }
-    if (collapsed) {
+    const labelInk = overlaysShown ? 'rgba(255,255,255,0.75)' : THEME.inkDim;
+    if (el.label && collapsed) {
+      const pad = 2.5 / scale;
+      const name = `${el.name} [+${countDescendants(el)}]`;
+      const top = b.y + (px * 0.75) / scale;
+      const room = b.w - pad * 2;
+      // After its name when both fit on the line; else, in a block with the
+      // height for it -- a closed rack from the front is tall and narrow --
+      // on a line of its own under the name. Never under a name cut short.
+      const shown = this.fitText(name, room);
+      if (shown !== name || ctx.measureText(`${name}  ${el.label}`).width <= room || sh < px * 2.4) {
+        this.nameThenLabel(name, el.label, b.x + pad, top, room, false, labelInk);
+      } else {
+        ctx.textAlign = 'left';
+        ctx.fillText(name, b.x + pad, top);
+        ctx.fillStyle = labelInk;
+        ctx.fillText(this.fitText(el.label, room), b.x + pad, top + (px * 1.15) / scale);
+      }
+    } else if (el.label) {
+      // Its label under its name once there is height for two lines; else
+      // after it, on the one.
+      const twoPx = Math.min(TEXT_MAX, sh * 0.34);
+      if (twoPx >= 7) {
+        ctx.font = `${twoPx / scale}px ui-sans-serif, system-ui, sans-serif`;
+        ctx.textAlign = 'center';
+        const step = (twoPx * 0.62) / scale;
+        ctx.fillText(this.fitText(el.name, b.w * 0.94), b.x + b.w / 2, b.y + b.h / 2 - step);
+        ctx.fillStyle = labelInk;
+        ctx.fillText(this.fitText(el.label, b.w * 0.94), b.x + b.w / 2, b.y + b.h / 2 + step);
+      } else {
+        this.nameThenLabel(el.name, el.label, b.x + b.w / 2, b.y + b.h / 2, b.w * 0.94, true, labelInk);
+      }
+    } else if (collapsed) {
       ctx.textAlign = 'left';
       const pad = 2.5 / scale;
       ctx.fillText(this.fitText(`${el.name} [+${countDescendants(el)}]`, b.w - pad * 2),
@@ -985,6 +1079,11 @@ export class Renderer {
     // With readings in the band the name is capped so it can never crowd them
     // out; alone it may use the lot.
     const room = (overlaid ? w * 0.42 : w) - pad * 2;
+    // Its label (DV-034) after its name, in the dimmer ink, in the same room.
+    if (el.label) {
+      const used = this.nameThenLabel(text, el.label, x + pad, y + h / 2, room, false, overlaid ? 'rgba(255,255,255,0.7)' : THEME.inkDim);
+      return used ? Math.min(w, used + pad * 2) : 0;
+    }
     const shown = this.fitText(text, room);
     if (!shown) return 0;
     ctx.fillText(shown, x + pad, y + h / 2);
