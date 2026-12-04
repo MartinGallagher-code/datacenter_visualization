@@ -19,7 +19,7 @@ hostnames on request.
 
 No build step, no dependencies, no server-side anything. Static files only.
 
-Current version **1.77.0** — see [CHANGELOG.md](CHANGELOG.md). One number
+Current version **1.77.1** — see [CHANGELOG.md](CHANGELOG.md). One number
 covers the viewer, the file formats and the tools; the formats are the
 compatibility promise, so a file that loads today loads on every later 1.x
 ([how a release is cut](docs/releasing.md)).
@@ -596,9 +596,12 @@ instead, as a floor plan:
   that rack, its devices in their slots; a double-click on anything else
   opens or closes it, as ever.
 - Only tile rooms change: any other room, in the same file or not, is drawn
-  from the front either way, and a layout with no `layout=tiles` room has
-  the button turned off. A `?view=` that is neither `plan` nor `front` is
-  reported, and the front view is drawn.
+  from the front either way. **A layout with no `layout=tiles` room has no
+  Plan view button at all**, nor has the empty viewer: it shows as soon as a
+  layout with a tile room loads, or one is written in Edit layout, and goes
+  again when the last one does. There, **P** and `?view=plan` do nothing,
+  and the front view is drawn. A `?view=` that is neither `plan` nor `front`
+  is reported, and the front view is drawn.
 - **To print it, or open it in a CAD program**, use **Export plan** beside
   the button: the same rooms as a drawing to scale, in DXF, or as a PDF or
   SVG sheets ([on paper](#on-paper-the-floor-plan-as-a-drawing-dxf-pdf-and-svg)).
@@ -1019,8 +1022,8 @@ What is on it, room by room:
   scale. A dashed line is dashed per sheet scale (`DASHED`, `DASHED-100`
   ...), so the dashes are the same length on paper on every sheet.
   A letter beyond ASCII is written as `\U+00FC`, as R12 writes one.
-- **Export plan is turned off**, as Plan view is, in a layout with no
-  `layout=tiles` room. A 2,000-rack hall is drawn in about 20 ms, and the
+- **Export plan is turned off**, greyed out and saying why, in a layout
+  with no `layout=tiles` room, where Plan view is not shown at all. A 2,000-rack hall is drawn in about 20 ms, and the
   files are about 750 KB (DXF), 300 KB (PDF) and 430 KB (SVG).
 
 ### Networks
@@ -3866,7 +3869,8 @@ quietly left stale.
   and the floor plan light, for a bright room or a printout, and **Dark**
   turns them back. The choice is kept for next time.
 - **The top bar**, left to right after the filter: **hide non-matching**
-  and **values**; **Plan view** (P), the tile rooms from above;
+  and **values**; **Plan view** (P), the tile rooms from above, there only
+  when the layout has a `layout=tiles` room;
   **Export plan…**, the tile rooms saved as a floor plan drawing, DXF, PDF
   or SVG sheets ([on paper](#on-paper-the-floor-plan-as-a-drawing-dxf-pdf-and-svg));
   **Fit** (F); **Load files…**; **Edit layout**; **Light**/**Dark**;
@@ -3942,7 +3946,8 @@ quietly left stale.
   zooming in to read something makes it bigger, up to a ceiling.
 - **Plan view** (`p`) — draws the `layout=tiles` rooms from above, each rack
   the square of its floor tile, and back again: see
-  [the plan view](#from-above-the-plan-view).
+  [the plan view](#from-above-the-plan-view). In a layout with no tile room
+  the button is not shown and `p` does nothing.
 - **Reloading cannot empty it by accident.** A reload loses everything
   loaded, built, edited or set, so once you have done anything since the
   page opened, Ctrl+R (⌘R, F5) does nothing and a note says so, and the
