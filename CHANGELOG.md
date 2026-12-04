@@ -41,6 +41,10 @@ only: nothing in the viewer, the formats or the tools changes.
   step only fetched nine font packages (CJK, Thai, X11) from Ubuntu's
   mirror, which took from seconds to five minutes. The browser job's
   ceiling goes from 30 minutes to 15, and the suite's from 15 to 10.
+- **On CI** a pull request's run took 2 minutes 3 seconds, against a median
+  of 6.4 minutes (and up to 11) on 2026-12-04's runs. The browser job took
+  2 minutes against about 6.5: its install 4 s against 22 s to 5 minutes,
+  and the suite 111 s against 332 to 345 s, with the same 829 checks.
 - On the owner's Mac the browser suite went from 364 s to 117 s, its fixed
   pauses from 233 s to 8 s and its page loads from 67 s to 9 s, with the
   same 824 checks and no new failures.
