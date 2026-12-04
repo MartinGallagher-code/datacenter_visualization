@@ -101,10 +101,7 @@ jobs:
     # does not support chromium on ubuntu26.04-x64". 24.04 it supports. Moving
     # off 24.04 means bumping Playwright first.
     runs-on: ubuntu-24.04
-    # The job's ceiling has room for the install, whose apt step has taken
-    # anything from 19 seconds to 10 minutes on a slow mirror; the suite's
-    # own step below has a tighter one.
-    timeout-minutes: 30
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5
@@ -114,14 +111,21 @@ jobs:
       # Playwright goes on the runner, never into the repo, and
       # tests/browser.mjs looks for it in the global root. Pinned, because an
       # unpinned browser is a test suite that changes underneath you.
+      #
+      # Only the headless shell, which is what chromium.launch() starts, and
+      # no --with-deps (DV-037). The runner image ships Google Chrome, so the
+      # libraries Chromium needs are already there; all --with-deps added was
+      # nine font packages (CJK, Thai, X11), 21.5 MB from Ubuntu's mirror,
+      # which took from a few seconds to five minutes and set the run's time
+      # whenever the mirror was slow. Nothing on the page is drawn in them.
       - name: Install Playwright and Chromium
         run: |
           npm install -g playwright@1.56.1
-          playwright install --with-deps chromium
-      # About 4 minutes when the page is healthy, and seconds when it does
-      # not come up (the suite stops at once), so 15 is only ever a hang.
+          playwright install --only-shell chromium
+      # About 2 minutes when the page is healthy, and seconds when it does
+      # not come up (the suite stops at once), so 10 is only ever a hang.
       - run: node tests/browser.mjs --strict
-        timeout-minutes: 15
+        timeout-minutes: 10
 
   package:
     name: package
