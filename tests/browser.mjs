@@ -4090,6 +4090,86 @@ const FACING_HALL = [
   '      rack g3 u=42 grid=G3 facing=north',
 ].join('\n');
 
+// An aisle's tint is faint (DV-030): it moves the floor's blue-minus-red by
+// about 13 or 14 in either look, where 1.77.0 moved it by 24 to 28 and made
+// the aisle the boldest thing on the floor. So a tinted aisle is one shifted
+// by more than 8 -- clear of an untinted one, which does not move at all --
+// and less than 20, which the old, louder tint fails.
+const FAINT = { least: 8, most: 20 };
+const faint = (shift) => shift > FAINT.least && shift < FAINT.most;
+// The light look, for as long as fn runs; then dark again, and nothing kept
+// for the tests after this one.
+const inLight = async (fn) => {
+  try {
+    await page.locator('#btn-theme').click();
+    await page.waitForTimeout(300);
+    eq(await page.evaluate(() => document.documentElement.dataset.theme), 'light', 'in the light look');
+    return await fn();
+  } finally {
+    await page.evaluate(() => localStorage.removeItem('dcviewer.theme'));
+    if (await page.evaluate(() => document.documentElement.dataset.theme === 'light')) {
+      await page.locator('#btn-theme').click();
+      await page.waitForTimeout(300);
+    }
+  }
+};
+// Every aisle name the page writes as it draws the floor again (DV-030):
+// its text (cut short with an ellipsis where the aisle is too short for it),
+// its height on the screen in CSS pixels, and how opaque its ink is -- the
+// fill's own alpha times the canvas's.
+const aisleNames = () => page.evaluate(async () => {
+  const proto = CanvasRenderingContext2D.prototype;
+  const plain = proto.fillText;
+  const seen = [];
+  proto.fillText = function (text, ...rest) {
+    if (/^(cold|hot) a/.test(text)) {
+      const t = this.getTransform();
+      const k = this.canvas.width / this.canvas.clientWidth;
+      const m = /^rgba\(.*,\s*([\d.]+)\)$/.exec(this.fillStyle);
+      seen.push({ text, px: (parseFloat(this.font) * Math.hypot(t.a, t.b)) / k, ink: (m ? Number(m[1]) : 1) * this.globalAlpha });
+    }
+    return plain.call(this, text, ...rest);
+  };
+  try {
+    document.body.dispatchEvent(new KeyboardEvent('keydown', { key: '0', bubbles: true }));
+    await new Promise((r) => setTimeout(r, 300));
+  } finally {
+    proto.fillText = plain;
+  }
+  return seen;
+});
+// How tall, in CSS pixels, what is written in a box on the screen stands: the
+// rows of the canvas between its top-left and bottom-right holding a pixel
+// unlike the box's commonest colour, which is what the writing is on.
+const inkTall = (tl, br) => page.evaluate(([x0, y0, x1, y1]) => {
+  const c = document.querySelector('#view');
+  const r = c.getBoundingClientRect();
+  const k = c.width / c.clientWidth;
+  const [X, Y] = [Math.round((x0 - r.left) * k), Math.round((y0 - r.top) * k)];
+  const [W, H] = [Math.round((x1 - x0) * k), Math.round((y1 - y0) * k)];
+  const d = c.getContext('2d').getImageData(X, Y, W, H).data;
+  const counts = new Map();
+  for (let i = 0; i < d.length; i += 4) {
+    const rgb = (d[i] << 16) | (d[i + 1] << 8) | d[i + 2];
+    counts.set(rgb, (counts.get(rgb) || 0) + 1);
+  }
+  const bg = [...counts].sort((p, q) => q[1] - p[1])[0][0];
+  const [br, bgr, bb] = [bg >> 16, (bg >> 8) & 255, bg & 255];
+  let first = -1;
+  let last = -1;
+  for (let y = 0; y < H; y++) {
+    for (let x = 0; x < W; x++) {
+      const i = (y * W + x) * 4;
+      if (Math.abs(d[i] - br) + Math.abs(d[i + 1] - bgr) + Math.abs(d[i + 2] - bb) > 60) {
+        if (first < 0) first = y;
+        last = y;
+        break;
+      }
+    }
+  }
+  return first < 0 ? 0 : (last - first + 1) / k;
+}, [tl.x, tl.y, br.x, br.y]);
+
 await test('facing=: racks’ fronts, and hot and cold aisles, from above', async () => {
   // The example hall: rows R and T face each other across row S.
   ok(await page.evaluate(() => document.querySelector('#notices').hidden), 'the example hall, with facing=, loads with no warning');
@@ -4102,7 +4182,7 @@ await test('facing=: racks’ fronts, and hot and cold aisles, from above', asyn
   const exAt = (dx, dy) => ex.toScreen(exHall.box.x + s.box.x + dx, exHall.box.y + s.box.y + dy);
   const exCold = await pixelAt(exAt(6, s.box.h / 2 - 8));
   const exFloor = await pixelAt(ex.toScreen(exHall.box.x + 4, exHall.box.y + exHall.box.h - 4));
-  ok((exCold[2] - exCold[0]) - (exFloor[2] - exFloor[0]) > 12, `and the page tints it blue  (${exCold} in it, ${exFloor} on the room's floor)`);
+  ok(faint((exCold[2] - exCold[0]) - (exFloor[2] - exFloor[0])), `and the page tints it a faint blue  (${exCold} in it, ${exFloor} on the room's floor)`);
 
   // A hall of its own: B cold, D hot, F neither.
   await openLayout(FACING_HALL);
@@ -4116,12 +4196,24 @@ await test('facing=: racks’ fronts, and hot and cold aisles, from above', asyn
   eq(aisles.map((a) => `${a.lines.join('')}:${a.kind || '-'}`), ['B:cold', 'D:hot', 'F:-'], 'worked out with the modules: B cold, D hot, F neither');
   // A spot in each aisle clear of its name and of the rows' frames.
   const inAisle = (a) => pixelAt(g.toScreen(room.x + a.box.x + 6, room.y + a.box.y + a.name.y - a.box.y + 4));
-  const [cold, hot, mixed] = await Promise.all(aisles.map(inAisle));
-  const floor = await pixelAt(g.toScreen(room.x + 4, room.y + room.h - 4));
+  const floorAt = () => pixelAt(g.toScreen(room.x + 4, room.y + room.h - 4));
   const blue = (p) => p[2] - p[0];
-  ok(blue(cold) - blue(floor) > 12, `the cold aisle is tinted blue  (${cold}, the floor ${floor})`);
-  ok(blue(floor) - blue(hot) > 12, `the hot aisle red  (${hot})`);
-  ok(unlike(mixed, floor) < 12, `and the one between racks facing both ways is left as floor  (${mixed})`);
+  const tints = async () => {
+    const [cold, hot, mixed] = await Promise.all(aisles.map(inAisle));
+    const floor = await floorAt();
+    ok(faint(blue(cold) - blue(floor)), `the cold aisle is tinted a faint blue  (${cold}, the floor ${floor})`);
+    ok(faint(blue(floor) - blue(hot)), `the hot aisle a faint red  (${hot})`);
+    ok(unlike(mixed, floor) < 4, `and the one between racks facing both ways is left as floor  (${mixed})`);
+  };
+  await tints();
+  // The light look tints them as faintly (DV-030).
+  await inLight(tints);
+  // Their names no larger than a door's or a no-go area's (DV-030).
+  const { FLOOR_NAME_MAX } = await import(join(root, 'js/render.js'));
+  const names = await aisleNames();
+  eq([...new Set(names.map((n) => n.text))].sort(), ['cold aisle', 'hot aisle'], 'the cold aisle and the hot one are named, and the mixed one is not');
+  ok(names.every((n) => n.px <= FLOOR_NAME_MAX + 0.01 && n.ink <= 0.7),
+     `each in a see-through ink, ${FLOOR_NAME_MAX} pixels at most  (${names.map((n) => `${n.text} ${n.px.toFixed(1)}px ink ${n.ink}`).join(', ')})`);
 
   // Each rack's front: the bar on the edge its facing= names.
   const edge = async (key, which) => {
@@ -4419,7 +4511,7 @@ await test('facing=: hot and cold aisles from the front', async () => {
   eq([s.lines, s.kind], [['S'], 'cold'], 'worked out with the modules, its row S is a cold aisle from the front too');
   const exCold = await tintOf(ex, exHall.box, s);
   const exFloor = await floorOf(ex, exHall.box);
-  ok(exCold - exFloor > 12, `and the page tints it blue  (${exCold} in it, ${exFloor} on the room's floor)`);
+  ok(faint(exCold - exFloor), `and the page tints it a faint blue  (${exCold} in it, ${exFloor} on the room's floor)`);
 
   // A hall of its own: B cold, D hot, F neither.
   await openLayout(FACING_HALL);
@@ -4431,15 +4523,39 @@ await test('facing=: hot and cold aisles from the front', async () => {
   const room = g.boxOf('D/H');
   const aisles = g.model.byKey.get('D/H').tileView.aisles;
   eq(aisles.map((a) => `${a.lines.join('')}:${a.kind || '-'}`), ['B:cold', 'D:hot', 'F:-'], 'worked out with the modules: B cold, D hot, F neither');
-  const [cold, hot, mixed] = [await tintOf(g, room, aisles[0]), await tintOf(g, room, aisles[1]), await tintOf(g, room, aisles[2])];
-  const floor = await floorOf(g, room);
-  ok(cold - floor > 12, `the cold aisle is tinted blue  (${cold}, the floor ${floor})`);
-  ok(floor - hot > 12, `the hot aisle red  (${hot})`);
-  ok(Math.abs(mixed - floor) < 12, `and the one between racks facing both ways is left as floor  (${mixed})`);
+  const tints = async () => {
+    const [cold, hot, mixed] = [await tintOf(g, room, aisles[0]), await tintOf(g, room, aisles[1]), await tintOf(g, room, aisles[2])];
+    const floor = await floorOf(g, room);
+    ok(faint(cold - floor), `the cold aisle is tinted a faint blue  (${cold}, the floor ${floor})`);
+    ok(faint(floor - hot), `the hot aisle a faint red  (${hot})`);
+    ok(Math.abs(mixed - floor) < 5, `and the one between racks facing both ways is left as floor  (${mixed})`);
+  };
+  await tints();
+  // The light look tints them as faintly (DV-030).
+  await inLight(tints);
   const rowA = g.boxOf('D/H/A');
   const rowC = g.boxOf('D/H/C');
   eq([room.y + aisles[0].box.y, room.y + aisles[0].box.y + aisles[0].box.h], [rowA.y + rowA.h, rowC.y],
      'the cold aisle fills the gap between rows A and C');
+
+  // Their names (DV-030): no larger on the screen than a door's or a no-go
+  // area's, FLOOR_NAME_MAX, and in a softened, see-through ink. 1.77.0 wrote
+  // them in a solid ink at 0.6 of the room the aisle gives them, up to
+  // TEXT_MAX (30 pixels). From the front, fitted, an aisle is a line of
+  // racks tall: room enough that the new name reaches its cap, so the old
+  // one would have stood half as tall again or more. What the page writes is
+  // caught as it writes it, and how tall the cold aisle's name stands is
+  // read off the canvas.
+  const { FLOOR_NAME_MAX } = await import(join(root, 'js/render.js'));
+  const names = await aisleNames();
+  const sizes = names.map((n) => `${n.text} ${n.px.toFixed(1)}px ink ${n.ink}`).join(', ');
+  eq([...new Set(names.map((n) => n.text.split(' ')[0]))].sort(), ['cold', 'hot'], `the cold aisle and the hot one are named, and the mixed one is not  (${sizes})`);
+  ok(names.every((n) => n.px <= FLOOR_NAME_MAX + 0.01) && names.some((n) => n.px >= FLOOR_NAME_MAX - 0.01),
+     `each name as large as a door's at most, ${FLOOR_NAME_MAX} pixels, which they reach here  (${sizes})`);
+  ok(names.every((n) => n.ink <= 0.7), `in a see-through ink  (${sizes})`);
+  const n = aisles[0].name;
+  const tall = await inkTall(g.toScreen(room.x + n.x + 2, room.y + n.y + 2), g.toScreen(room.x + n.x + n.w - 2, room.y + n.y + n.h - 2));
+  ok(tall > 4 && tall <= FLOOR_NAME_MAX, `and the cold aisle's name stands no taller than that on the canvas  (${tall} px)`);
 }, { url: '?layout=examples/tiles.dc&view=front' });
 
 // Export plan (DV-025): the tile rooms saved as a drawing. What the page
