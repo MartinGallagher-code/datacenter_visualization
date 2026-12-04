@@ -19,7 +19,7 @@ hostnames on request.
 
 No build step, no dependencies, no server-side anything. Static files only.
 
-Current version **1.78.0** — see [CHANGELOG.md](CHANGELOG.md). One number
+Current version **1.78.1** — see [CHANGELOG.md](CHANGELOG.md). One number
 covers the viewer, the file formats and the tools; the formats are the
 compatibility promise, so a file that loads today loads on every later 1.x
 ([how a release is cut](docs/releasing.md)).
@@ -705,10 +705,10 @@ into. `facing=` says it, on a rack or once on its row:
 - **An aisle is a run of whole lines of tiles with no rack on them, between
   two lines of racks** — an empty row of tiles across the page, or an empty
   column down it. In both views it is marked:
-  - a **cold aisle**, tinted blue and named, where every rack along both
-    sides of it has its **front** towards it;
-  - a **hot aisle**, tinted red and named, where every one has its **back**
-    to it;
+  - a **cold aisle**, tinted a faint blue and named, where every rack along
+    both sides of it has its **front** towards it;
+  - a **hot aisle**, tinted a faint red and named, where every one has its
+    **back** to it;
   - and nothing at all otherwise: where the racks along it face both ways,
     where one faces along it, or where one does not say which way it faces.
   Every rack on a tile counts, shown or not, so filtering or closing a row

@@ -12,6 +12,25 @@ command-line tools**. A file that loads today loads on every later 1.x. The
 JavaScript modules are internal: they are read, forked and patched freely, but
 their shapes are not a promise.
 
+## 1.78.1 — 2026-12-04
+
+Quieter hot and cold aisles (DV-030). Which aisles are hot, cold or unmarked,
+and where each is drawn, are unchanged; so are the exported floor plan
+(Export plan and `dcplan`) and every file format.
+
+- **An aisle's tint is about half as strong**, in the plan view and the
+  front view, in both looks: blue for a cold aisle and red for a hot one, as
+  before, but now a hint on the floor rather than the boldest thing on it.
+  From the front it no longer outshines the racks either side.
+- **Its name is no larger than a door's or a no-go area's**: sized as they
+  are, at most 13 pixels on screen however far you zoom, where it used to
+  grow to 30, and written in a softer, see-through ink. It still appears
+  only where the aisle has room for it.
+- The browser tests read the new tint in the light look as well as the dark
+  one, and fail if it is as strong as it was, or if a name grows past the
+  floor's names or is written in a solid ink.
+- Built on 1.78.0 (DV-032).
+
 ## 1.78.0 — 2026-12-04
 
 Cable trays round the walls of a tile room (DV-032): `perimeter=`, with
