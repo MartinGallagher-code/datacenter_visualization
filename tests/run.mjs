@@ -27,6 +27,7 @@ import {
   parseLayout, isColor, looksLikeLayout, LINK_OPTS, NUMBERS, portsUsed, readBreakout, readBytes, readDuration, readPorts,
   TILE_COL_MAX, TILE_ROW_LETTERS, TILE_STARTS, tileColNumber, tileGrid, tileRowLetters, tileRowNumber,
   DETAIL_REFUSED, FOOTPRINT_TILES, readFootprint, readLength, TILE_MM, tilesCovered, FACINGS, facingOf, facingSide,
+  readShift, shiftOf, shiftText,
   FLOOR_KEYS, readTileArea, tileOutside,
 } from '../js/parse.js';
 import {
@@ -2610,6 +2611,136 @@ const segsOf = (cache, net) => {
   ok(referenceSnippets().some((s) => /\bfacing=south\b/.test(s)) && referenceSnippets().some((s) => /\bfacing=north\b/.test(s)),
      'and the Syntax panel shows it');
   ok(!offer('dc D\n  room H\n#~detail D/H foo=1 ').some((t) => /^facing=/.test(t)), 'and never on a details line');
+}
+
+// ------------------------------------------ moving what is on the floor (DV-027)
+// shift= on a tile room's line, on any container in it, or on the line of a
+// rack or a device on the floor, moves everything beneath it that stands on a
+// tile, by whole tiles, on the page as drawn. It is for an inventory's tiles:
+// NetBox gives a rack's front-left tile, seen from its face, where the viewer
+// counts a footprint from its corner nearest tile A1. Shifts add up, from a
+// rack's own line to its room's.
+{
+  const tileRoom = (lines, room = 'room H layout=tiles') => parseLayout(['dc D', `  ${room}`, ...lines.map((l) => `    ${l}`)].join('\n'));
+  const at = (m) => m.all.filter((el) => el.kind === 'rack' || el.tile)
+    .map((el) => `${el.id}:${el.tile ? `${tileRowLetters(el.tile.row)}${el.tile.col}` : '-'}`).join(' ');
+
+  // The value: a direction, :N for more than one tile, commas between several.
+  eq(['north', 'South', ' up ', 'down', 'east', 'right', 'WEST', 'left', 'north:2', 'west : 3', 'north,west:2', 'north,south', 'east:10000'].map(readShift),
+     [[0, -1], [0, 1], [0, -1], [0, 1], [1, 0], [1, 0], [-1, 0], [-1, 0], [0, -2], [-3, 0], [-2, -1], [0, 0], [10000, 0]].map(([east, south]) => ({ east, south })),
+     'shift= reads the eight directions in any case, :N, and several added up');
+  eq(['', ' ', 'n', 'north:0', 'north:-1', 'north:1.5', 'north;west', 'north west', 'northwest', 'north:', ':2', 'north,', 'east:10001',
+    'front', 'constructor', '__proto__', '2', undefined, null].map(readShift), new Array(19).fill(null),
+     'and nothing else: no direction, a count of 0 or more than the tiles a row may have, or anything left over');
+  eq([shiftText({ east: -1, south: 0 }), shiftText({ east: 1, south: -2 }), shiftText({ east: 0, south: 0 })],
+     ['1 tile west', '2 tiles north and 1 tile east', 'nowhere'], 'shiftText says how far, in words');
+
+  // The owner's NetBox rows: 2x2 racks facing each other, at NetBox's tiles,
+  // moved to the corners the viewer counts from. They draw exactly as the
+  // same racks written at those corners do: from above, from the front, the
+  // aisle between, and the drawing Export plan and dcplan write.
+  const room = 'room H layout=tiles tile=600mm';
+  const netbox = tileRoom(['row N facing=south shift=north', '  rack N01 grid=B1 footprint=2x2', '  rack N02 grid=B3 footprint=2x2',
+    'row S facing=north shift=west', '  rack S01 grid=D2 footprint=2x2', '  rack S02 grid=D4 footprint=2x2'], room);
+  const corners = tileRoom(['row N facing=south', '  rack N01 grid=A1 footprint=2x2', '  rack N02 grid=A3 footprint=2x2',
+    'row S facing=north', '  rack S01 grid=D1 footprint=2x2', '  rack S02 grid=D3 footprint=2x2'], room);
+  eq([netbox.warnings, at(netbox)], [[], 'N01:A1 N02:A3 S01:D1 S02:D3'], 'NetBox front-left tiles B1, B3 (facing south) and D2, D4 (facing north) are drawn at A1, A3, D1, D3');
+  const drawn = (m, plan) => {
+    layout(m.root, undefined, { plan });
+    return JSON.stringify([m.all.map((el) => [el.key, el.box]), m.byKey.get('D/H').tileView.aisles.map((a) => [a.along, a.lines, a.kind, a.box])]);
+  };
+  eq(drawn(netbox, true), drawn(corners, true), 'from above, they draw exactly as the racks written at those corners');
+  eq(drawn(netbox, false), drawn(corners, false), 'and from the front');
+  layout(netbox.root, undefined, { plan: true });
+  eq(netbox.byKey.get('D/H').tileView.aisles.map((a) => `${a.along}${a.lines.join('')}:${a.kind}`), ['xC:cold'], 'level, across a cold aisle in row C');
+  const DATE = '2026-12-03';
+  const draw = (m) => floorPlan(m, { date: DATE, file: 'netbox.dc' });
+  eq([toDXF(draw(netbox)), toSVG(draw(netbox)), toPDF(draw(netbox))], [toDXF(draw(corners)), toSVG(draw(corners)), toPDF(draw(corners))],
+     'the DXF, SVG and PDF are the same bytes as the racks written at those corners');
+  const n01 = netbox.byKey.get('D/H/N/N01');
+  eq([n01.tile, n01.tileGiven, n01.tileShift.east, n01.tileShift.south, n01.tileShift.from.map((p) => p.key)],
+     [{ row: 1, col: 1 }, { row: 2, col: 1 }, 0, -1, ['D/H/N']], 'a moved rack keeps the tile its line gives, and what moved it, for the inspector');
+  const c01 = corners.byKey.get('D/H/N/N01');
+  eq([c01.tileGiven, c01.tileShift], [undefined, undefined], 'and a rack nothing moved has neither');
+  eq([n01.attrsEff.shift, netbox.byKey.get('D/H/N').attrsEff.shift], [undefined, 'north'], 'shift= is not inherited as an ordinary attribute is');
+
+  // North is up the page under every tile_start= corner, as for facing=.
+  for (const s of TILE_STARTS) {
+    const m = tileRoom(['rack ref grid=C3', 'rack moved grid=C3 shift=north,east'], `room H layout=tiles tile_start=${s}`);
+    layout(m.root, undefined, { plan: true });
+    const [ref, moved] = ['ref', 'moved'].map((k) => m.byKey.get(`D/H/${k}`).box);
+    const want = `${s.startsWith('bottom') ? 'D' : 'B'}${s.endsWith('right') ? 2 : 4}`;
+    eq([m.warnings, at(m), moved.y < ref.y, moved.x > ref.x], [[], `ref:C3 moved:${want}`, true, true],
+       `from ${s}, shift=north,east moves C3 to ${want}: up the page and to the right`);
+  }
+
+  // Shifts add up, from a rack's own line to its room's; a device on the
+  // floor moves as a rack does.
+  const sum = tileRoom(['row R shift=east:2', '  rack r grid=C1 shift=north,north', '  rack q grid=E1', '  node crah grid=G1 footprint=2x1'],
+    'room H layout=tiles shift=south');
+  eq([sum.warnings, at(sum)], [[], 'r:B3 q:F3 crah:H3'], 'the room\'s, the row\'s and the rack\'s own shift= add up, and a device on the floor moves too');
+  eq(shiftOf(sum.byKey.get('D/H/R/r')).from.map((p) => p.key), ['D/H/R/r', 'D/H/R', 'D/H'], 'shiftOf names the lines, nearest first');
+  eq(shiftOf(tileRoom(['rack r grid=A1']).byKey.get('D/H/r')), null, 'and is null when none says');
+  const back = tileRoom(['row R shift=north', '  rack r grid=C1 shift=south']);
+  eq([back.warnings, at(back), back.byKey.get('D/H/R/r').tileGiven], [[], 'r:C1', undefined], 'shifts that cancel out move nothing');
+
+  // What cannot be used is reported, on its line.
+  const bad = tileRoom(['row R shift=east', '  rack a grid=C1 shift=bogus', '  rack b grid=C5', '    node x shift=north']);
+  eq(bad.warnings, [
+    'line 4: "a": shift=bogus is not a direction -- write north, south, east or west (or up, down, right or left on the page), '
+      + 'with :N for more than one tile, and commas between several, as shift=north or shift=west:2,north -- ignored, as if it were not written',
+    'line 6: "x": shift= moves what stands on the floor, and this node is in rack "b", which stands on the floor for it -- ignored; it goes on the rack\'s line, or its row\'s',
+  ], 'a value that is not a direction, and shift= inside a rack, are reported');
+  eq(at(bad), 'a:C2 b:C6', 'and ignored: the row\'s still moves its racks');
+  const off = tileRoom(['row R shift=north:2', '  rack a grid=B1', '  rack b grid=C1', '  rack c grid=Z1 shift=west']);
+  eq(off.warnings, [
+    'line 4: rack "a": tile B1 moved 2 tiles north (shift= on row "R") is off the floor, before row A or tile 1 or past the last tile -- drawn beside the grid',
+    'line 6: rack "c": tile Z1 moved 2 tiles north and 1 tile west (shift= on its own line and row "R") is off the floor, before row A or tile 1 or past the last tile -- drawn beside the grid',
+  ], 'a rack moved off the floor is reported, naming what moved it');
+  eq(at(off), 'a:- b:A1 c:-', 'and drawn beside the grid');
+  const edge = tileRoom([`rack a grid=A${TILE_COL_MAX} shift=east`, `rack b grid=${tileRowLetters(TILE_ROW_LETTERS * 26)}1 shift=south`]);
+  eq([edge.warnings.length, at(edge)], [2, 'a:- b:-'], 'and so is one moved past the last tile either way');
+  const outside = parseLayout(['dc D', '  room H', '    row R shift=whatever', '      rack r u=42 shift=north'].join('\n'));
+  eq([outside.warnings, outside.byKey.get('D/H/R').attrsEff.shift], [[], 'whatever'], 'outside a tile room it is a note, and nothing is said');
+
+  // Every check of the tile uses the tile it was moved to.
+  const clash = tileRoom(['rack a grid=A1', 'rack b grid=B1 shift=north', 'rack c grid=C3 footprint=2x1', 'rack d grid=D2 shift=north footprint=2x1']);
+  eq(clash.warnings, [
+    'line 4: rack "b" is on tile A1 (moved there from B1 by shift=) in room "H" (layout=tiles), and rack "a" (line 3) already is -- one rack per tile, so "b" is drawn beside the grid',
+    'line 6: rack "d" covers tile C3 (from its tile C2, moved there from D2 by shift=) in room "H" (layout=tiles), and rack "c" (line 5) already is -- one rack per tile, so "d" is drawn beside the grid',
+  ], 'one rack per tile counts the tiles it was moved to, and says where from');
+  const floor = tileRoom(['rack a grid=C1 shift=north'], 'room H layout=tiles columns=B1');
+  ok(floor.warnings.length === 1 && /tile B1\b/.test(floor.warnings[0]) && /column/.test(floor.warnings[0]),
+     `and so do the floor's checks: moved onto a column  (${JSON.stringify(floor.warnings)})`);
+  const big = tileRoom(['rack a grid=B2 footprint=2x2 shift=north,west'], 'room H layout=tiles extent=A1..B2');
+  eq([big.warnings, at(big)], [[], 'a:A1'], 'a footprint runs on from the tile it was moved to');
+
+  // A model line may give it; a details line may not; dccompact keeps it on its line.
+  const modelled = parseLayout(['model big footprint=2x2 shift=north', 'dc D', '  room H layout=tiles', '    rack r grid=B1 model=big'].join('\n'));
+  eq([modelled.warnings, at(modelled)], [[], 'r:A1'], 'a model line can give a rack its shift=');
+  const detailed = parseLayout(['dc D', '  room H layout=tiles', '    rack r grid=B1', '#~detail D/H/r shift=north serial=SN1'].join('\n'));
+  eq([detailed.warnings, at(detailed)],
+     [['line 4: #~detail D/H/r: shift= shapes the floor plan, so it belongs on the element’s own line, not in the details -- ignored'], 'r:B1'],
+     'a details line may not set it');
+  ok(DETAIL_REFUSED.has('shift') && STANDARD_KEYS.has('shift'), 'it is a key a details line may not set, and one dccompact keeps on its line');
+  const text = ['dc D', '  room H layout=tiles', '    row N facing=south shift=north',
+    ...[1, 3, 5, 7].map((n) => `      rack n${n} u=42 serial=SN${n} grid=B${n} footprint=2x2`), '    row S facing=north shift=west',
+    ...[1, 3, 5, 7].map((n) => `      rack s${n} u=42 serial=SN${n + 8} grid=D${n + 1} footprint=2x2`)].join('\n');
+  const short = compactLayout(text).text;
+  eq(sameDrawing(short, text), null, 'dccompact on a hall with shift= draws the same');
+  ok(short.split('\n').filter((l) => /^\s*#~detail/.test(l)).every((l) => !/\bshift=/.test(l)), 'and moves no shift= into the details part');
+  eq(at(parseLayout(short)), at(parseLayout(text)), 'and every rack stands where it did');
+
+  // The editor offers it, with its directions, and the Syntax panel shows it.
+  const offer = (t) => (suggestionsFor(t, t.length) || { options: [] }).options.map((o) => o.text);
+  ok(offer('dc D\n  room H layout=tiles\n    row R shi').includes('shift='), 'the editor offers shift= on a row line');
+  ok(offer('dc D\n  room H layout=tiles\n    rack r shi').includes('shift='), 'and on a rack line');
+  eq(offer('dc D\n  room H layout=tiles\n    rack r shift='),
+     ['shift=north', 'shift=south', 'shift=east', 'shift=west', 'shift=north:2', 'shift=north,west'], 'with the four directions, a count and two at once');
+  ok(offer('dc D\n  room H layout=tiles\n    rack r shift=').every((t) => readShift(t.slice('shift='.length))), 'every one of which it reads');
+  ok(referenceSnippets().some((s) => /\bshift=west\b/.test(s)) && referenceSnippets().some((s) => /\bshift=north:2,west\b/.test(s)),
+     'and the Syntax panel shows it');
+  ok(!offer('dc D\n  room H\n#~detail D/H foo=1 ').some((t) => /^shift=/.test(t)), 'and never on a details line');
 }
 
 // ---------------------------------- the floor itself, and what stands on it (DV-024)

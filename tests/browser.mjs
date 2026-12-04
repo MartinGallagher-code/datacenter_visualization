@@ -4043,6 +4043,61 @@ await test('facing=: racks’ fronts, and hot and cold aisles, from above', asyn
      `a facing= that is not a direction is reported on its line  (${report.slice(0, 200).replace(/\n/g, ' | ')})`);
 }, { url: '?layout=examples/tiles.dc&view=plan' });
 
+// shift= (DV-027): racks given at NetBox's front-left tiles, moved by one
+// shift= a row to the corners the viewer counts a footprint from. Row N's
+// 2x2 racks face south and are moved one tile north, row S's face north and
+// are moved one tile west, so N01 and S01 stand level across a cold aisle,
+// and tiles 3 and 4 are empty floor between each pair: where S01 would
+// reach, at NetBox's D2, if nothing moved it. Worked out with the viewer's
+// own modules and the page's own fit, then read off the canvas.
+const SHIFT_HALL = [
+  'dc D',
+  '  room H name="Hall" layout=tiles',
+  '    row N facing=south shift=north',
+  '      rack N01 u=42 grid=B1 footprint=2x2',
+  '      rack N02 u=42 grid=B5 footprint=2x2',
+  '    row S facing=north shift=west',
+  '      rack S01 u=42 grid=D2 footprint=2x2',
+  '      rack S02 u=42 grid=D6 footprint=2x2',
+].join('\n');
+
+await test('shift=: racks moved by whole tiles, from above', async () => {
+  await openLayout(SHIFT_HALL);
+  eq(await page.evaluate(() => document.querySelector('#editor-warnings').textContent), '', 'NetBox tiles with shift= load with no warning');
+  eq((await planButton()).text, 'Front view', 'still from above');
+  await key('0');
+  await page.waitForTimeout(300);
+  const g = await geometryOf(SHIFT_HALL, true);
+  const [n01, n02, s01] = ['D/H/N/N01', 'D/H/N/N02', 'D/H/S/S01'].map((k) => g.boxOf(k));
+  eq([n01.x, n01.w], [s01.x, s01.w], 'worked out with the modules, N01 and S01 stand level');
+  eq(g.model.byKey.get('D/H').tileView.aisles.map((a) => `${a.lines.join('')}:${a.kind || '-'}`), ['C:cold', '34:-'],
+     'across a cold aisle in row C (and tiles 3 and 4, between racks facing up and down, an unmarked one)');
+
+  // On the canvas: S01 where it was moved to, and the floor where NetBox's
+  // tile alone would have put its second column.
+  // The middle of tile 3, in row A (empty floor) and in row D, each a
+  // quarter of the way into the 2x2 racks beside them, clear of grid lines.
+  const tile3 = n01.x + n01.w + (n02.x - (n01.x + n01.w)) / 4;
+  const floor = await pixelAt(g.toScreen(tile3, n01.y + n01.h / 4));
+  const inS01 = await pixelAt(g.toScreen(s01.x + s01.w / 4, s01.y + s01.h / 4));
+  const d3 = await pixelAt(g.toScreen(tile3, s01.y + s01.h / 4));
+  ok(unlike(inS01, floor) > 20, `S01 is drawn on tiles D1 to E2  (${inS01}, the floor on A3 ${floor})`);
+  ok(unlike(d3, floor) < 12 && unlike(d3, inS01) > 20, `and tile D3, which it would cover from NetBox's D2, is floor  (${d3})`);
+
+  // The inspector shows both tiles, and what moved it.
+  await page.mouse.click(g.centre('D/H/S/S01').x, g.centre('D/H/S/S01').y);
+  await page.waitForTimeout(250);
+  const s01Text = await page.evaluate(() => document.querySelector('#inspector').innerText);
+  ok(/^S01/.test(s01Text.trim()) && /tile\s+D1 · D2 on its line, moved 1 tile west by row S/.test(s01Text),
+     `the inspector shows the tile S01 is drawn on and the one its line gives  (${s01Text.slice(0, 300).replace(/\n/g, ' | ')})`);
+
+  // A shift= that is not a direction is reported on its line.
+  await openLayout(`${SHIFT_HALL}\n      rack S03 u=42 grid=D10 shift=sideways`);
+  const report = await page.evaluate(() => document.querySelector('#editor-warnings').textContent);
+  ok(/line 9: "S03": shift=sideways is not a direction/.test(report),
+     `a shift= that is not a direction is reported on its line  (${report.slice(0, 200).replace(/\n/g, ' | ')})`);
+}, { url: '?layout=examples/tiles.dc&view=plan' });
+
 // The floor itself (DV-024): a hall whose line gives its outline -- an L, its
 // corner C7 to D8 cut out -- a column, a door and a strip kept clear, and two
 // CRAH units standing on its floor beside the racks: one a node, one a line
