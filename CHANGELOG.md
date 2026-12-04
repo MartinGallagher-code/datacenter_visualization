@@ -41,6 +41,8 @@ Colour by (DV-031): every device coloured by its group, with a key.
 - **`?colorby=role`** (or `?colourby=`) opens a layout coloured; one no
   device has is reported. Off, the floor is drawn exactly as before, and
   Restart turns it off.
+- **A cable tray round the walls (1.78.0) is not a device**: it keeps its
+  own colour, and the key does not count it.
 - Built on 2.0.1 (DV-033). It was written as 1.78.0, but DV-032, DV-030,
   DV-034, DV-029 and DV-033 were merged first, so this is 2.1.0.
 

@@ -45,8 +45,12 @@ const LAYOUT_KEYS = new Set([
 
 const CONTAINER_KINDS = new Set(['dc', 'room', 'row', 'rack']);
 
-/** Whether an element is a device: nothing in it, and not a rack, row, room or dc. */
-export const isDevice = (el) => el.children.length === 0 && !CONTAINER_KINDS.has(el.kind);
+/**
+ * Whether an element is a device: nothing in it, and not a rack, row, room or
+ * dc -- nor a cable tray round a room's walls (perimeter=, DV-032), which is
+ * drawn in its own colour and is no device to count in a group.
+ */
+export const isDevice = (el) => el.children.length === 0 && !CONTAINER_KINDS.has(el.kind) && !el.tray;
 
 /** A name with each run of digits as `#`: leaf1..leaf8 are all `leaf#`. */
 export const namePattern = (name) => String(name).replace(/\d+/g, '#');

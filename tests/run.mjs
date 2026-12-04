@@ -11712,6 +11712,19 @@ if (python.error) {
   const at = (path) => m.byKey.get(path);
   ok(isDevice(at('D/A/r1/u1')) && !isDevice(at('D/C/empty')) && !isDevice(at('D/A')),
      'a device: nothing in it, and not a rack -- an empty rack is a rack');
+  {
+    // A cable tray round the walls (DV-032) has nothing under it, but it is no
+    // device: colour by leaves it out of every group, and it keeps its colour.
+    const trays = parseLayout(['dc D', '  room H layout=tiles extent=A1..E10', '    tray T1 perimeter=1',
+      '    rack a u=42 grid=C5', '      node n role=server'].join('\n'));
+    const tray = trays.byKey.get('D/H/T1');
+    ok(tray.tray && !isDevice(tray) && isDevice(trays.byKey.get('D/H/a/n')), 'a cable tray is not a device');
+    eq(groupColours(trays, 'kind').groups.map((g) => [g.label, g.count]), [['node', 1]],
+       'colour by kind counts no tray');
+    eq(groupColours(trays, 'role').groups.map((g) => [g.label, g.count]), [['server', 1]],
+       'and colour by role puts no tray under "no role"');
+    eq(groupFill(groupColours(trays, 'role'), tray), null, 'a tray takes no group colour');
+  }
 
   eq(colourChoices(m).map((c) => c.key), ['kind', 'name', 'tag', 'role', 'model'],
      'what to colour by: kind, name, tag, then role= and model=; color= is not offered');

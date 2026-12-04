@@ -4316,7 +4316,8 @@ a group, picked in its heading:
   are not offered.
 
 Only devices are coloured — every line with nothing under it, other than an
-empty rack, row or room; a rack, a row and a room keep their own look. **A row takes a faint tinge** of the group
+empty rack, row or room, or a [cable tray](#cable-trays-round-the-walls-perimeter) round a room's walls; a rack, a row,
+a room and a tray keep their own look. **A row takes a faint tinge** of the group
 most of its devices are in, over its empty floor and the band with its name,
 so a row of storage is told from a row of compute from far out. A rack closed
 to one block (and every rack in [the plan view](#from-above-the-plan-view))
