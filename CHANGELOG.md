@@ -12,6 +12,38 @@ command-line tools**. A file that loads today loads on every later 1.x. The
 JavaScript modules are internal: they are read, forked and patched freely, but
 their shapes are not a promise.
 
+## 2.1.0 — 2026-12-04
+
+Colour by (DV-031): every device coloured by its group, with a key.
+
+- **Colour by**, a new section under the Inspector, colours every device on
+  the floor by its **kind**, its **name** with the numbers taken out
+  (`leaf1` to `leaf8` are one group, `leaf#`), its **tags** (less any tag
+  every device has), or the value of **one attribute** — `role=`, `model=`,
+  then every other attribute some device has. Attributes are read as the
+  inspector shows them: inherited, from a device model or a `#~detail` line,
+  case aside.
+- **A key** lists the groups, biggest first, with their devices. Eight
+  colours, checked to be told apart on the dark and the light floor and by
+  colour-blind eyes, go to the eight biggest groups; past the eighth, groups
+  share a grey. The same layout always gets the same colours.
+- **Click a colour in the key to choose another**: kept for next time, with
+  a × to give one back and **Reset colours** for all.
+- **Rows take a faint tinge** of the group most of their devices are in. A
+  closed rack, and every rack in the plan view, is drawn in that group's
+  colour. The Structure tree shows each device's colour beside its name.
+- **A device's own `color=` wins**, from its line, its model or its details
+  line; one it inherits from a container gives way. **Overlays draw over
+  both**: while one is ticked, the groups are not drawn, and the section
+  says so.
+- **The inspector says where a colour comes from** — `role=server (colour
+  by role)`, or that it is the device's own `color=`.
+- **`?colorby=role`** (or `?colourby=`) opens a layout coloured; one no
+  device has is reported. Off, the floor is drawn exactly as before, and
+  Restart turns it off.
+- Built on 2.0.1 (DV-033). It was written as 1.78.0, but DV-032, DV-030,
+  DV-034, DV-029 and DV-033 were merged first, so this is 2.1.0.
+
 ## 2.0.1 — 2026-12-04
 
 DV-033 brought up to date with `main`, which took 1.78.0 (DV-032, cable

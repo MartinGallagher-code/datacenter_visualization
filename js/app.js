@@ -12,13 +12,14 @@ import {
   readingText, recomputeDomain, recomputeStats,
 } from './results.js';
 import {
-  cableTip, fillWarnings, renderBuild, renderCableLoad, renderCompare, renderFindings, renderHostStatus, renderInspector, renderLive, renderLoadGen,
+  cableTip, fillWarnings, renderBuild, renderCableLoad, renderColourBy, renderCompare, renderFindings, renderHostStatus, renderInspector, renderLive, renderLoadGen,
   hostTip, renderNets, renderNotices, renderOverlays, renderTree, renderWarnings, switchTip,
 } from './ui.js';
 import {
   droppedLayoutsNotice, layoutNotice, plural, prefixed, resultsFileNotice, slowLinksNotice,
 } from './report.js';
 import { attachHints, renderReference } from './hints.js';
+import { colourChoices, GROUP_KINDS, groupColours, isDevice, setGroupTheme } from './groups.js';
 import { compactLayout, reportLines } from './compact.js';
 import { floorPlan, planFileName, today, toDXF, toPDF, toSVG } from './floorplan.js';
 import { layoutFromHosts, matchesPattern, recordsSince, tailRecords } from './tsv.js';
@@ -60,8 +61,27 @@ function storedBind() {
   }
 }
 
+// Colour by (DV-031): the colours chosen for groups by hand, per key and
+// value -- { role: { spine: '#ff0000' } } -- kept from one visit to the next.
+const COLOUR_STORE = 'dcviewer.colours';
+function storedColours() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(COLOUR_STORE) || '{}');
+    return saved && typeof saved === 'object' && !Array.isArray(saved) ? saved : {};
+  } catch {
+    return {};
+  }
+}
+
 const state = {
   model: parseLayout(''),
+  // Colour by (DV-031): the key devices are grouped by -- kind, name, tag or
+  // an attribute -- or null; the groups and their colours, worked out once
+  // per layout, key and edit (syncColour), never per frame; and the
+  // colours chosen by hand.
+  colourBy: null,
+  colour: null,
+  colourEdits: storedColours(),
   layoutText: '',           // the source of the current model, as the editor sees it
   netOverrides: new Map(),  // net name -> enabled, the user's own panel toggles
   rawOverlays: new Map(),   // test name -> { name, samples, meta } straight from the files
@@ -238,6 +258,16 @@ const state = {
 
   offScale(overlay) {
     return offScale(overlay, state.model);
+  },
+
+  // What a device can be coloured by in this layout, worked out once per
+  // layout: it reads every device's attributes.
+  colourChoices() {
+    const c = state.colourChoicesCache;
+    if (c && c.model === state.model) return c.value;
+    const value = colourChoices(state.model);
+    state.colourChoicesCache = { model: state.model, value };
+    return value;
   },
 
   // The routes between the picks, worked out once per topology version and
@@ -1162,6 +1192,7 @@ function refreshPanels() {
   renderHostStatus(state, $('host-status'), actions);
   renderCompare(state, $('compare'), actions);
   renderInspector(state, $('inspector'), actions);
+  renderColourBy(state, $('colour-by'), actions);
   syncFoldAll();       // a section shown or hidden changes what "all" is
   $('overlay-hint').textContent = state.activeOverlays.length > 1
     ? `— ${state.activeOverlays.length} shown side by side`
@@ -2081,6 +2112,47 @@ const actions = {
     invalidate();
   },
 
+  // Colour by (DV-031): every device coloured by its group under `key`
+  // (kind, name, tag or an attribute), or null for none.
+  setColourBy(key) {
+    state.colourBy = key || null;
+    syncColour();
+    refreshPanels();
+    invalidate();
+  },
+
+  // A group's colour, chosen by hand in the legend: kept for this key and
+  // value, in every layout and the next visit. Null gives it back to the
+  // automatic colours.
+  setGroupColour(value, colour) {
+    const key = state.colourBy;
+    if (!key) return;
+    const mine = { ...(state.colourEdits[key] || {}) };
+    if (colour) mine[value] = colour;
+    else delete mine[value];
+    if (Object.keys(mine).length) state.colourEdits = { ...state.colourEdits, [key]: mine };
+    else {
+      state.colourEdits = { ...state.colourEdits };
+      delete state.colourEdits[key];
+    }
+    saveColours();
+    syncColour();
+    refreshPanels();
+    invalidate();
+  },
+
+  // Every colour chosen by hand for this key, back to the automatic ones.
+  resetGroupColours() {
+    const key = state.colourBy;
+    if (!key || !state.colourEdits[key]) return;
+    state.colourEdits = { ...state.colourEdits };
+    delete state.colourEdits[key];
+    saveColours();
+    syncColour();
+    refreshPanels();
+    invalidate();
+  },
+
   /**
    * Back to an empty viewer: no floor plan, no overlays, nothing drawn. The
    * canvas is blank because the model is empty, not because the drawing was
@@ -2124,6 +2196,7 @@ const actions = {
     $('filter').value = '';
     $('opt-hide').checked = false;
     state.hideUnmatched = false;
+    state.colourBy = null;
     loadLayoutText('', { keepCamera: false });
     showWarnings();
   },
@@ -2142,6 +2215,24 @@ function setCollapseAtKind(kind) {
   for (const node of state.model.all) node.collapsed = node.depth >= depth && node.children.length > 0;
 }
 
+// ------------------------------------------------------------- colour by
+// DV-031. The groups are worked out here, on every change that can move
+// them -- a layout, a key, a colour chosen by hand -- and the theme only
+// repaints them, so the renderer never does more than look one up.
+
+const themeNow = () => (document.documentElement.dataset.theme === 'light' ? 'light' : 'dark');
+
+function syncColour() {
+  const key = state.colourBy;
+  state.colour = key && state.model.all.length
+    ? groupColours(state.model, key, { edits: state.colourEdits[key] || null, theme: themeNow() })
+    : null;
+}
+
+function saveColours() {
+  try { localStorage.setItem(COLOUR_STORE, JSON.stringify(state.colourEdits)); } catch { /* not fatal */ }
+}
+
 function loadLayoutText(text, { keepCamera = false, name = '', generated = false } = {}) {
   // A net tick belongs to the floor plan it was made on. It has to outlive a
   // re-parse -- the editor re-parses on every keystroke and builds fresh net
@@ -2157,6 +2248,9 @@ function loadLayoutText(text, { keepCamera = false, name = '', generated = false
   state.autoLayout = generated;
   if (!generated) state.autoHosts = '';
   state.model = parseLayout(text);
+  // Colour by is a way of looking, not part of the file: it carries over
+  // to the next layout, and its groups are worked out again for this one.
+  syncColour();
   // The user's own panel toggles outlive the re-parse; a net the file no
   // longer declares just drops its stale entry.
   applyNetOverrides(state.model, state.netOverrides);
@@ -2493,9 +2587,23 @@ async function boot() {
   const view = params.get('view');
   const which = view === null ? 'front' : view.trim().toLowerCase();
   if (which === 'plan') state.plan = true;
+  // ?colorby=role opens with the devices coloured by role (DV-031): kind,
+  // name, tag, or any attribute. One no device has is reported, the same way.
+  const colourBy = (params.get('colorby') ?? params.get('colourby') ?? '').trim();
+  if (colourBy) state.colourBy = colourBy;
   const reportView = () => {
+    reportColourBy();
     if (which === 'plan' || which === 'front') return;
     note('warn', `?view=${view}: not a view -- write ?view=plan, or ?view=front (the default); the front view is drawn`);
+    showWarnings();
+  };
+  const reportColourBy = () => {
+    if (!colourBy || !state.model.all.some(isDevice)) return;
+    if (state.colourChoices().some((c) => c.key === colourBy)) return;
+    const attrs = state.colourChoices().map((c) => c.key).filter((k) => !GROUP_KINDS.includes(k));
+    const what = colourBy === 'tag' ? 'a tag' : `${colourBy}=`;
+    note('warn', `?colorby=${colourBy}: no device here has ${what} -- every device is drawn plain; `
+      + `group them by kind, name or tag${attrs.length ? `, or by ${attrs.slice(0, 4).join(', ')}` : ''}`);
     showWarnings();
   };
   const layoutUrl = params.get('layout');
@@ -3693,6 +3801,11 @@ theme = applyTheme(theme);
 $('btn-theme').addEventListener('click', () => {
   theme = applyTheme(theme === 'light' ? 'dark' : 'light');
   try { localStorage.setItem(THEME_STORE, theme); } catch { /* not fatal */ }
+  // The group colours are stepped for each floor: the same slots, repainted.
+  if (state.colour) {
+    setGroupTheme(state.colour, theme);
+    refreshPanels();
+  }
   invalidate();
 });
 

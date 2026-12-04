@@ -62,6 +62,10 @@ import {
 } from '../js/compact.js';
 import { checkAdded, resolveNames, unsafePath } from '../js/dclinks.mjs';
 import {
+  colourChoices, colourSource, GROUP_COLORS, groupColours, groupFill, groupName, isDevice, namePattern, OTHER_COLOR, ownColour,
+  setGroupTheme,
+} from '../js/groups.js';
+import {
   classify, formatSize, matchesFilter, namedAsData, pathLabel, readable, sortEntries, treeFromFiles,
 } from '../js/browse.js';
 import {
@@ -7188,6 +7192,52 @@ ok(contrastInk('#ffffff') !== contrastInk('#000000'), 'contrast ink flips');
   ok(parseMs < 20000, `mega parse time ${parseMs}ms`);
   ok(layoutMs < 5000, `mega layout time ${layoutMs}ms`);
   console.log(`  mega: ${mega.all.length} elements, ${mega.links.length} links, parse ${parseMs}ms, layout ${layoutMs}ms`);
+
+  // Colour by (DV-031) is worked out once per layout and choice, never per
+  // frame: what that once costs on the biggest example, by each way of
+  // grouping. A frame only looks a group up.
+  const times = {};
+  for (const key of ['kind', 'name', 'tag', 'role', 'model']) {
+    const t = Date.now();
+    const groups = groupColours(mega, key);
+    times[key] = Date.now() - t;
+    ok(groups.devices > 240000 && groups.ofEl.size === groups.devices, `colour by ${key} groups every mega device  (${groups.devices})`);
+  }
+  const worst = Math.max(...Object.values(times));
+  ok(worst < 3000, `colour by on mega is worked out in under 3 s for any key  (${JSON.stringify(times)} ms)`);
+  ok(worst < parseMs, `and in less time than parsing it takes  (${worst} ms against ${parseMs} ms)`);
+  const role = groupColours(mega, 'role');
+  eq(role.groups.map((g) => [g.label, g.count]), [['server', 240000], ['tor', 7680], ['spine', 64], ['core', 8]], 'mega by role: its four roles');
+  console.log(`  mega colour by: ${Object.entries(times).map(([k, v]) => `${k} ${v}ms`).join(', ')}`);
+
+  // And a frame -- what a pan redraws -- costs no more with it on: drawn as
+  // the page opens mega, its racks closed, fitted, with a canvas that draws
+  // nothing so only the renderer's own work is timed.
+  for (const el of mega.all) if (el.kind === 'rack') el.collapsed = true;
+  layout(mega.root, () => true);
+  const noop = () => {};
+  const ctx = {
+    fillRect: noop, strokeRect: noop, fillText: noop, measureText: () => ({ width: 1 }), save: noop, restore: noop, beginPath: noop,
+    moveTo: noop, lineTo: noop, stroke: noop, rect: noop, clip: noop, translate: noop, rotate: noop, setLineDash: noop, fill: noop,
+    fillStyle: '#000000', strokeStyle: '', globalAlpha: 1, font: '', textAlign: '', lineWidth: 1, shadowBlur: 0, shadowColor: '',
+  };
+  const b = mega.root.box;
+  const frame = (colour) => {
+    const r = new Renderer({ getContext: () => null }, { ...viewOf(mega), activeOverlays: [], dimUnmatched: false, showValues: true, colour });
+    r.ctx = ctx;
+    r.camera.scale = 1200 / b.w;
+    r.view = { x0: b.x, y0: b.y, x1: b.x + b.w, y1: b.y + b.h };
+    r.stats = { drawn: 0 };
+    r.dpr = 1;
+    r.drawElement(mega.root);
+    const t = performance.now();
+    for (let i = 0; i < 10; i++) r.drawElement(mega.root);
+    return [(performance.now() - t) / 10, r.stats.drawn / 11];
+  };
+  const [off, drawn] = frame(null);
+  const [on] = frame(role);
+  ok(on < off * 3 + 5, `a mega frame with colour by on costs no more than a few ms over one with it off  (${on.toFixed(1)} ms against ${off.toFixed(1)} ms, ${drawn} blocks drawn)`);
+  console.log(`  mega frame: ${off.toFixed(1)} ms, with colour by ${on.toFixed(1)} ms (${drawn} blocks)`);
 }
 
 // ----------------------------------------------------------------- dcimport
@@ -11630,6 +11680,182 @@ if (python.error) {
   ok(/floor label 1: D\/H "Cold aisle" became D\/H "Hot aisle"/.test(checkAdded({ before: text, after: text.replace('"Cold aisle"', '"Hot aisle"'), net: 'x', added: [] }).problem),
     'and one changed is not');
   ok(/element \d+: D\/H\/A\/r3 rack/.test(checkAdded({ before: text, after: text.replace(' label="Customer X"', ''), net: 'x', added: [] }).problem || ''), 'nor is an element\'s label lost');
+}
+
+// ------------------------------------------------------- colour by (DV-031)
+// Every device in a group -- its kind, its name with the numbers out, its
+// tags, or one attribute's value -- and every group a colour: the same on
+// every load, whatever order the file is in; past the palette, one grey; a
+// colour chosen by hand kept; and an element's own color= first.
+{
+  eq([namePattern('leaf1'), namePattern('leaf12'), namePattern('wr01r01u40'), namePattern('tor'), namePattern('Hall 3')],
+     ['leaf#', 'leaf#', 'wr#r#u#', 'tor', 'Hall #'], 'a name with its numbers taken out');
+
+  const TEXT = [
+    'model sw color=#123456 +switch',
+    'dc D +prod',
+    '  row A',
+    '    rack r[1..2] u=10',
+    '      node tor at=10 role=tor model=sw',
+    '      node u[1..3] role=server',
+    '  row B color=teal',
+    '    rack s u=12',
+    '      node leaf[1..8] role=leaf',
+    '      node own role=leaf color=#abcdef',
+    '      node bare',
+    '  row C',
+    '    rack empty u=4',
+    '#~detail D/A/r1/u1 color=#00ff00',
+  ];
+  const m = parseLayout(TEXT.join('\n'));
+  eq(m.warnings, [], 'the colour by layout parses clean');
+  const at = (path) => m.byKey.get(path);
+  ok(isDevice(at('D/A/r1/u1')) && !isDevice(at('D/C/empty')) && !isDevice(at('D/A')),
+     'a device: nothing in it, and not a rack -- an empty rack is a rack');
+
+  eq(colourChoices(m).map((c) => c.key), ['kind', 'name', 'tag', 'role', 'model'],
+     'what to colour by: kind, name, tag, then role= and model=; color= is not offered');
+  eq(colourChoices(parseLayout('')), [], 'and nothing, with no device');
+  eq(colourChoices(parseLayout('dc D\n  rack r u=4\n    node n zone=west cpu=x\n')).map((c) => c.key), ['kind', 'name', 'cpu', 'zone'],
+     'tag only where a device has one; other attributes A-Z');
+
+  // By role: ranked by how many, most first, each taking the next slot.
+  const role = groupColours(m, 'role');
+  eq(role.groups.map((g) => [g.label, g.count, g.slot, g.fill]),
+     [['leaf', 9, 0, GROUP_COLORS.dark[0]], ['server', 6, 1, GROUP_COLORS.dark[1]], ['tor', 2, 2, GROUP_COLORS.dark[2]], ['no role', 1, -1, null]],
+     'by role: most devices first, a colour each, and the device with none last, drawn plain');
+  eq(role.devices, 18, 'every device counted once');
+  eq([groupName('role', role.groups[0]), groupName('kind', { label: 'node' }), groupName('tag', { label: '+a +b' }), groupName('role', role.none)],
+     ['role=leaf', 'kind node', '+a +b', 'no role'], 'a group as the inspector names it');
+
+  // The same file, its lines in another order, colours the same way.
+  const swapped = parseLayout([TEXT[0], TEXT[1], ...TEXT.slice(6, 13), ...TEXT.slice(2, 6), TEXT[13]].join('\n'));
+  eq(swapped.warnings, [], 'the same layout with its rows the other way round parses clean');
+  const fills = (r) => Object.fromEntries(r.groups.map((g) => [g.label, g.fill]));
+  eq(fills(groupColours(swapped, 'role')), fills(role), 'the same groups take the same colours, whatever order the file lists them in');
+  eq(fills(groupColours(parseLayout(TEXT.join('\n')), 'role')), fills(role), 'and on every load');
+
+  // The other ways of grouping.
+  eq(groupColours(m, 'kind').groups.map((g) => [g.label, g.count]), [['node', 18]], 'by kind: one kind of device here');
+  eq(groupColours(m, 'name').groups.map((g) => [g.label, g.count, g.first, g.last]),
+     [['leaf#', 8, 'leaf1', 'leaf8'], ['u#', 6, 'u1', 'u3'], ['tor', 2, 'tor', 'tor'], ['bare', 1, 'bare', 'bare'], ['own', 1, 'own', 'own']],
+     'by name: the numbers taken out, ties in A-Z, with the first and last name each pattern stands for');
+  const tag = groupColours(m, 'tag');
+  eq([tag.groups.map((g) => [g.label, g.count]), [...tag.common]], [[['+switch', 2], ['no tag', 16]], ['prod']],
+     'by tag: +prod is on every device, so it is left out, and the rest have none but it');
+  eq(groupColours(m, 'model').groups.map((g) => [g.label, g.count]), [['sw', 2], ['no model', 16]], 'by model=, its own or none');
+  eq(groupColours(parseLayout('dc D\n  rack r u=9\n    node a role=Spine\n    node b role=spine\n    node c role=SPINE\n'), 'role').groups.map((g) => [g.label, g.count]),
+     [['Spine', 3]], 'values group whatever their case, called what the first one says');
+
+  // More groups than colours: the rest share one grey.
+  const many = parseLayout(`dc D\n  rack r u=20\n${Array.from({ length: 11 }, (_, i) => `    node n${i} role=r${String.fromCharCode(97 + i)}`).join('\n')}\n`);
+  const lots = groupColours(many, 'role');
+  eq([lots.groups.filter((g) => g.slot >= 0).length, lots.groups.filter((g) => g.other).map((g) => [g.label, g.fill])],
+     [GROUP_COLORS.dark.length, [['ri', OTHER_COLOR.dark], ['rj', OTHER_COLOR.dark], ['rk', OTHER_COLOR.dark]]],
+     'eleven groups: eight colours, and the last three share the grey');
+  eq(new Set(lots.groups.filter((g) => g.slot >= 0).map((g) => g.fill)).size, GROUP_COLORS.dark.length, 'no two of the eight alike');
+
+  // Chosen by hand: kept, and it takes no slot from the rest.
+  const edited = groupColours(m, 'role', { edits: { server: '#ff0000' } });
+  eq(edited.groups.map((g) => [g.label, g.fill, !!g.edited]),
+     [['leaf', GROUP_COLORS.dark[0], false], ['server', '#ff0000', true], ['tor', GROUP_COLORS.dark[1], false], ['no role', null, false]],
+     'a colour chosen for server is kept, and tor takes the slot server would have');
+  const pinned = groupColours(many, 'role', { edits: { rk: '#010203' } });
+  eq(pinned.groups.find((g) => g.value === 'rk').fill, '#010203', 'one past the eighth, chosen by hand, has its own colour');
+
+  // Both themes: the same slot, stepped for each floor.
+  const light = groupColours(m, 'role', { theme: 'light' });
+  eq(light.groups.map((g) => g.slot), role.groups.map((g) => g.slot), 'the same slots in the light theme');
+  eq(light.groups.map((g) => g.fill), [GROUP_COLORS.light[0], GROUP_COLORS.light[1], GROUP_COLORS.light[2], null], 'each in its light step');
+  setGroupTheme(light, 'dark');
+  eq(fills(light), fills(role), 'and switched back to dark, the dark ones again');
+  eq(GROUP_COLORS.dark.length, GROUP_COLORS.light.length, 'as many colours in each theme');
+  for (const which of ['dark', 'light']) {
+    const inks = GROUP_COLORS[which].map((c) => contrastInk(c));
+    ok(inks.every((ink) => /^#(0d1117|ffffff)$/.test(ink)), `a label on every ${which} group colour gets dark or light ink by contrastInk  (${inks.join(' ')})`);
+  }
+
+  // Containers: the group most of their devices are in.
+  eq([role.modeOf.get(at('D/A/r1')).label, role.modeOf.get(at('D/A')).label, role.modeOf.get(at('D/B')).label, role.modeOf.get(at('D')).label],
+     ['server', 'server', 'leaf', 'leaf'], 'a rack, a row and the dc take the group most of the devices in them are in');
+  ok(!role.modeOf.has(at('D/C')) && !role.modeOf.has(at('D/C/empty')), 'a row with no device in it takes none');
+  // Whichever way round the rack lists them, a tie goes the same way.
+  for (const [first, second] of [['x', 'y'], ['y', 'x']]) {
+    const tie = groupColours(parseLayout(`dc D\n  rack r u=9\n    node a role=${first}\n    node b role=${second}\n  rack s u=9\n    node c role=y\n`), 'role');
+    eq(tie.modeOf.get(tie.ofEl.keys().next().value.parent).label, 'y', `a tie goes to the bigger group overall  (${first} listed first)`);
+  }
+
+  // What wins: an element's own color= -- its line, its model's, its
+  // details line's -- then its group; an inherited one gives way.
+  eq([ownColour(at('D/B/s/own')), ownColour(at('D/A/r1/tor')), ownColour(at('D/A/r1/u1')), ownColour(at('D/B/s/leaf1'))],
+     ['#abcdef', '#123456', '#00ff00', null], 'its own color=: on its line, from its model, from its details line; not one inherited from its row');
+  eq([groupFill(role, at('D/B/s/own')), groupFill(role, at('D/A/r1/tor')), groupFill(role, at('D/A/r1/u1'))],
+     ['#abcdef', '#123456', '#00ff00'], 'its own colour beats colour by');
+  eq(groupFill(role, at('D/B/s/leaf1')), GROUP_COLORS.dark[0], 'a color= inherited from its row gives way to its group');
+  eq(groupFill(role, at('D/B/s/bare')), null, 'one colour by says nothing about keeps its usual fill (the renderer falls back to its color=)');
+  eq([groupFill(role, at('D/A/r2')), groupFill(role, at('D/B/s'))], [GROUP_COLORS.dark[1], GROUP_COLORS.dark[0]], 'a container: its devices’ group');
+  eq(groupFill(null, at('D/B/s/leaf1')), null, 'colour by off: nothing to say');
+
+  const said = (path) => colourSource(role, at(path), m).text;
+  eq([said('D/B/s/own'), said('D/A/r1/tor'), said('D/A/r1/u1')],
+     ['#abcdef — its own color=, which colour by does not change',
+      '#123456 — color= from its model sw, which colour by does not change',
+      '#00ff00 — color= from its details line (line 14), which colour by does not change'],
+     'the inspector says where an own colour came from');
+  eq(said('D/A/r1/u2'), 'role=server (colour by role)', 'and a group colour, by what');
+  eq(said('D/B/s/leaf2'), 'role=leaf (colour by role); its color=teal from row B gives way', 'and an inherited one giving way');
+  eq([said('D/B/s/bare'), colourSource(role, at('D/B/s/bare'), m).fill], ['no role (colour by role): its color=teal from row B', 'teal'],
+     'with no role, it keeps the colour it inherits');
+  eq(said('D/A'), 'most devices in it: role=server (colour by role)', 'a container: the group most of its devices are in');
+  eq(colourSource(groupColours(many, 'role'), many.byKey.get('D/r/n10'), many).text, 'role=rk (colour by role): the grey the groups past the eighth share',
+     'and one past the eighth says it shares the grey');
+  eq(colourSource(null, at('D/B/s/leaf1'), m), { fill: 'teal', text: 'teal — color= from row B' }, 'colour by off: an inherited colour, and where from');
+  eq(colourSource(null, at('D/A/r1/u2'), m), null, 'and nothing to say about a plain device');
+
+  // The renderer: a device filled with its group's colour, a row tinged,
+  // the ink picked for the fill -- and nothing of it while an overlay is
+  // shown, or with colour by off.
+  const fillsDrawn = (state, el, how = 'slices') => {
+    const draw = new Renderer({ getContext: () => null }, { ...viewOf(m), activeOverlays: [], dimUnmatched: false, showValues: true, ...state });
+    const rects = [];
+    const sink = new Proxy({ globalAlpha: 1, fillStyle: '' }, {
+      get: (t, k) => (k in t ? t[k] : k === 'measureText' ? () => ({ width: 1 }) : k === 'fillRect'
+        ? () => rects.push([t.fillStyle, Math.round(t.globalAlpha * 100) / 100]) : () => {}),
+      set: (t, k, v) => { t[k] = v; return true; },
+    });
+    draw.ctx = sink;
+    draw.camera.scale = 4;
+    draw.view = { x0: -1e6, y0: -1e6, x1: 1e6, y1: 1e6 };
+    draw.stats = { drawn: 0 };
+    draw.dpr = 1;
+    if (how === 'slices') draw.paintSlices(el, 0, 0, 10, 10, 40, 40, true);
+    else draw.drawElement(el, true);
+    return rects;
+  };
+  layout(m.root);
+  eq(fillsDrawn({ colour: role }, at('D/A/r1/u2')), [[GROUP_COLORS.dark[1], 1]], 'a server is filled with its group’s colour');
+  eq(fillsDrawn({ colour: role }, at('D/B/s/own')), [['#abcdef', 1]], 'one with its own color= with that');
+  eq(fillsDrawn({ colour: null }, at('D/A/r1/u2')), [[THEME.leafFill, 1]], 'colour by off: the plain device fill, as before');
+  eq(fillsDrawn({ colour: null }, at('D/B/s/leaf1')), [['teal', 1]], 'and an inherited color= as before');
+  eq(fillsDrawn({ colour: role }, at('D/B/s/bare')), [['teal', 1]], 'a device colour by says nothing about keeps its inherited color=');
+  {
+    const r = new Renderer({ getContext: () => null }, { ...viewOf(m), activeOverlays: [{}], colour: role });
+    eq(r.groupFill(at('D/A/r1/u2')), null, 'while an overlay is shown, the groups step aside: readings paint over them');
+  }
+  const row = fillsDrawn({ colour: role }, at('D/A'), 'element');
+  ok(row.some(([c, a]) => c === GROUP_COLORS.dark[1] && a === THEME.tingeFloor) && row.some(([c, a]) => c === GROUP_COLORS.dark[1] && a === THEME.tingeBand),
+     `a row takes a faint tinge of its devices’ group, on its floor and its band  (${JSON.stringify(row)})`);
+  ok(THEME.tingeFloor < 0.2 && THEME.tingeBand < 0.4, 'a tinge, not a fill');
+  eq(fillsDrawn({ colour: null }, at('D/A'), 'element').filter(([c]) => c === GROUP_COLORS.dark[1]), [], 'with colour by off, no tinge');
+  const rack = fillsDrawn({ colour: role }, at('D/A/r1'), 'element');
+  ok(!rack.some(([c]) => c === GROUP_COLORS.dark[1]), 'an open rack is not tinged: only devices and rows');
+  {
+    const r = new Renderer({ getContext: () => null }, { ...viewOf(m), activeOverlays: [], colour: role });
+    const sink = { fillStyle: '' };
+    r.ctx = sink;
+    eq([r.inkOn('#ffffff'), r.inkOn(GROUP_COLORS.dark[0]), r.inkOn('#000000')], ['#0d1117', contrastInk(GROUP_COLORS.dark[0]), '#ffffff'],
+       'a name on a group colour is in the ink that reads on it');
+  }
 }
 
 // ---------------------------------------------------- every module parses

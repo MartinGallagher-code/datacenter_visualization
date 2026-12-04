@@ -4868,6 +4868,163 @@ await test('layout=tiles on the dc line: every room beneath it a tile room', asy
   eq([none.hidden, none.shown], [true, false], 'layout=tiles on a dc with no room line beneath it: no Plan view button');
 });
 
+// ------------------------------------------------------------------ colour by (DV-031)
+// Every device coloured by its group, chosen in the Colour by section, with
+// a key of the groups: read back off the canvas, the key, the inspector and
+// the tree, in both themes, under an overlay, edited by hand, and off again
+// drawing exactly what it drew before.
+const COLOUR_HALL = [
+  'dc D',
+  '  row A',
+  '    rack r[1..2] u=10',
+  '      node tor at=10 role=tor',
+  '      node u[1..6] role=server',
+  '  row B',
+  '    rack s u=10',
+  '      node leaf[1..4] role=leaf u=2',
+  '      node own role=leaf color=#abcdef u=2',
+].join('\n');
+fixtures.set('/fx/colour.dc', COLOUR_HALL);
+const { GROUP_COLORS } = await import(join(root, 'js/groups.js'));
+const { THEME: CANVAS } = await import(join(root, 'js/render.js'));
+const rgbOf = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+const close = (a, hex, tol = 6) => unlike(a, rgbOf(hex)) <= tol;
+const canvasImage = () => page.evaluate(() => document.querySelector('#view').toDataURL());
+const colourKey = () => page.evaluate(() => [...document.querySelectorAll('#colour-by .colour-row')]
+  .map((r) => [r.querySelector('.colour-name').firstChild.textContent, r.querySelector('.colour-count').textContent]));
+const colourBy = async (value) => {
+  await page.selectOption('#colour-by select', value);
+  await page.waitForTimeout(300);
+};
+// A point in a device clear of its outline and of the name in its middle.
+const inDevice = (g, key) => {
+  const b = g.boxOf(key);
+  return g.toScreen(b.x + b.w * 0.12, b.y + b.h / 2);
+};
+
+await test('colour by: the floor, the key, the inspector and the tree, and off again as before', async () => {
+  eq(await page.evaluate(() => document.querySelector('#colour-by').children.length), 0, 'with no layout, there is no Colour by section');
+  await openLayout(COLOUR_HALL);
+  await key('0');
+  await page.waitForTimeout(300);
+  const g = await geometryOf(COLOUR_HALL, false);
+  const before = await canvasImage();
+  const plain = await pixelAt(inDevice(g, 'D/A/r1/u3'));
+  const rowA = g.boxOf('D/A');
+  const band = g.toScreen(rowA.x + rowA.w - 4, rowA.y + 2);
+  const bandBefore = await pixelAt(band);
+  ok(close(plain, '#2b3240'), `colour by off: a server is the plain device grey  (${plain})`);
+  eq(await page.evaluate(() => [...document.querySelectorAll('#colour-by select option')].map((o) => o.textContent)),
+     ['off', 'kind', 'name', 'role='], 'the choices: off, kind, name and role= (no tag: no device has one)');
+
+  await colourBy('role');
+  eq(await colourKey(), [['server', '12'], ['leaf', '5'], ['tor', '2']], 'by role: the key lists each group and its devices, most first');
+  ok(close(await pixelAt(inDevice(g, 'D/A/r1/u3')), GROUP_COLORS.dark[0]), 'a server is drawn in the first colour');
+  ok(close(await pixelAt(inDevice(g, 'D/B/s/leaf2')), GROUP_COLORS.dark[1]), 'a leaf in the second');
+  ok(close(await pixelAt(inDevice(g, 'D/A/r2/tor')), GROUP_COLORS.dark[2]), 'a tor in the third');
+  ok(close(await pixelAt(inDevice(g, 'D/B/s/own')), '#abcdef'), 'and the leaf with its own color= in that: its own colour wins');
+  const bandOn = await pixelAt(band);
+  ok(unlike(bandOn, bandBefore) > 8 && bandOn[2] > bandOn[0], `row A’s band takes a tinge of its servers’ blue  (${bandBefore} -> ${bandOn})`);
+  const swatch = await page.evaluate(() => {
+    const row = [...document.querySelectorAll('#tree .tree-row')].find((r) => r.querySelector('.tree-name').textContent === 'u3');
+    return row && row.querySelector('.tree-swatch') ? getComputedStyle(row.querySelector('.tree-swatch')).backgroundColor : null;
+  });
+  eq(swatch, `rgb(${rgbOf(GROUP_COLORS.dark[0]).join(', ')})`, 'the Structure tree shows u3’s colour beside its name');
+  eq(await page.evaluate(() => document.querySelector('#colour-by .fold-note').textContent), 'role · 3 groups', 'folded, the section still says what it colours by');
+
+  await colourBy('');
+  eq(await canvasImage(), before, 'off again, the floor is drawn exactly as before it was on');
+  eq(await page.evaluate(() => document.querySelectorAll('#tree .tree-swatch').length), 0, 'and the tree has no swatches');
+
+  await colourBy('name');
+  eq(await colourKey(), [['u#', '12'], ['leaf#', '4'], ['tor', '2'], ['own', '1']], 'by name: the numbers taken out, u1..u6 one group');
+  await colourBy('role');
+
+  // The inspector says where a colour comes from.
+  const said = async (key) => {
+    await page.mouse.click(...Object.values(inDevice(g, key)));
+    await page.waitForTimeout(250);
+    return page.evaluate(() => document.querySelector('#inspector .colour-from')?.textContent || '');
+  };
+  eq(await said('D/A/r1/u3'), 'role=server (colour by role)', 'the inspector: a server’s colour is its group’s');
+  eq(await said('D/B/s/own'), '#abcdef — its own color=, which colour by does not change', 'and the leaf’s own');
+
+  // The other theme: the same slots, stepped for the light floor.
+  await page.click('#btn-theme');
+  await page.waitForTimeout(300);
+  ok(close(await pixelAt(inDevice(g, 'D/A/r1/u3')), GROUP_COLORS.light[0]), 'light theme: a server is in the light step of the same colour');
+  eq(await page.evaluate(() => document.querySelector('#colour-by input[type=color]').value), GROUP_COLORS.light[0], 'and the key says so');
+  await page.click('#btn-theme');
+  await page.waitForTimeout(300);
+  ok(close(await pixelAt(inDevice(g, 'D/A/r1/u3')), GROUP_COLORS.dark[0]), 'dark again, the dark one');
+
+  // Readings paint over every other colour: the groups step aside.
+  await drop('reading.tsv', '!test alpha unit=A\nalpha\tD/A/r1/u3\t21\nalpha\tD/A/r1/u4\t25\n');
+  await page.waitForTimeout(500);
+  await page.locator('#overlays .overlay-head input[type=checkbox]').first().check();
+  await page.waitForTimeout(300);
+  const read = await pixelAt(inDevice(g, 'D/A/r1/u3'));
+  ok(!close(read, GROUP_COLORS.dark[0]), `with an overlay shown, a server is drawn in its reading’s colour  (${read})`);
+  ok(close(await pixelAt(inDevice(g, 'D/A/r1/u5')), CANVAS.leafFill), 'and one with no reading plain, not in its group’s colour');
+  ok(/Not drawn while an overlay is shown/.test(await page.evaluate(() => document.querySelector('#colour-by').innerText)),
+     'the Colour by section says the groups are not drawn while an overlay is');
+  await page.click('#overlays .btnrow button');                 // Hide all
+  await page.waitForTimeout(300);
+  ok(close(await pixelAt(inDevice(g, 'D/A/r1/u5')), GROUP_COLORS.dark[0]), 'the overlays hidden, the groups are back');
+
+  // A colour chosen by hand: drawn, kept, and given back with Reset.
+  await page.evaluate(() => {
+    const input = document.querySelector('#colour-by .colour-row input[type=color]');
+    input.value = '#ff0000';
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  await page.waitForTimeout(300);
+  ok(close(await pixelAt(inDevice(g, 'D/A/r1/u5')), '#ff0000'), 'servers given red in the key are drawn red');
+  eq(await page.evaluate(() => JSON.parse(localStorage.getItem('dcviewer.colours'))), { role: { server: '#ff0000' } }, 'and it is kept');
+  ok(close(await pixelAt(inDevice(g, 'D/B/s/leaf2')), GROUP_COLORS.dark[0]), 'leaf takes the first automatic colour, which server no longer holds');
+  await page.goto(`${base}?layout=fx/colour.dc&colorby=role`, { waitUntil: 'networkidle' });
+  await page.waitForTimeout(400);
+  await key('0');
+  await page.waitForTimeout(300);
+  eq(await page.evaluate(() => document.querySelector('#colour-by select').value), 'role', '?colorby=role opens coloured by role');
+  ok(close(await pixelAt(inDevice(g, 'D/A/r1/u5')), '#ff0000'), 'and next visit, the servers are still red');
+  await page.click('#colour-by .btnrow button');                // Reset colours
+  await page.waitForTimeout(300);
+  ok(close(await pixelAt(inDevice(g, 'D/A/r1/u5')), GROUP_COLORS.dark[0]), 'Reset colours: the first colour again');
+  eq(await page.evaluate(() => JSON.parse(localStorage.getItem('dcviewer.colours'))), {}, 'and nothing kept');
+});
+
+await test('colour by: ?colorby= that no device has, and the plan view', async () => {
+  const notices = await page.evaluate(() => document.querySelector('#notices').innerText);
+  ok(/\?colorby=nosuch: no device here has nosuch= -- every device is drawn plain/.test(notices),
+     `a ?colorby= no device has is reported  (${notices.slice(0, 200).replace(/\n/g, ' | ')})`);
+  ok(/No device has nosuch=/.test(await page.evaluate(() => document.querySelector('#colour-by').innerText)), 'and the section says so');
+
+  // From above, a rack is one block: the colour of the group most of its devices are in.
+  await page.goto(`${base}?layout=examples/tiles.dc&view=plan&colorby=role`, { waitUntil: 'networkidle' });
+  await page.waitForTimeout(400);
+  await key('0');
+  await page.waitForTimeout(300);
+  const text = readFileSync(join(root, 'examples/tiles.dc'), 'utf8');
+  const g = await geometryOf(text, true);
+  const rack = g.model.all.find((el) => el.kind === 'rack' && el.children.filter((c) => c.attrsEff.role === 'server').length > 1);
+  const b = rack.box;
+  const share = await page.evaluate(([p, q, hex]) => {
+    const c = document.querySelector('#view');
+    const r = c.getBoundingClientRect();
+    const k = c.width / c.clientWidth;
+    const x = Math.round((p.x - r.left) * k);
+    const y = Math.round((p.y - r.top) * k);
+    const d = c.getContext('2d').getImageData(x, y, Math.max(1, Math.round((q.x - p.x) * k)), Math.max(1, Math.round((q.y - p.y) * k))).data;
+    const want = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+    let hit = 0;
+    for (let i = 0; i < d.length; i += 4) if (Math.abs(d[i] - want[0]) + Math.abs(d[i + 1] - want[1]) + Math.abs(d[i + 2] - want[2]) < 12) hit++;
+    return hit / (d.length / 4);
+  }, [g.toScreen(b.x, b.y), g.toScreen(b.x + b.w, b.y + b.h), GROUP_COLORS.dark[0]]);
+  ok(share > 0.4, `from above, rack ${rack.id} is drawn in its servers’ colour  (${Math.round(share * 100)}% of its square)`);
+  eq((await colourKey())[0][0], 'server', 'the biggest group, server, first in the key');
+}, { url: '?layout=examples/small.dc&colorby=nosuch' });
+
 // ------------------------------------------------------------------ done
 
 await finish();
