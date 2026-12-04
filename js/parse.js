@@ -627,13 +627,73 @@ function checkFacing(attrs, what, model, line) {
   }
 }
 
+// Where a footprint stands (DV-033). A rack's footprint= is its own line's,
+// or else the nearest line's above it that says one: a row's, a room's, any
+// line's, the way facing= is found, so a row of racks all the same size says
+// it once. A device on the floor takes only its own. Without facing=, the
+// tile a line gives is the footprint's corner nearest tile A1, and the
+// footprint runs on from it along the numbers and the letters (DV-022). With
+// facing=, it is the rack's front-left tile, seen looking at its face --
+// NetBox's tile -- and the footprint runs back from it and on to the rack's
+// right. One smaller than the tiles it covers (a real size) is drawn with its
+// back on the far edge of them and its left side on the tile's own left edge,
+// so what it leaves of a tile is at its front and its right.
+
+/** The line a rack takes its footprint= from: its own, or the nearest above it that has one; null when none. */
+export function footprintFrom(el) {
+  for (let p = el; p; p = p.parent) {
+    if (p.attrs && p.attrs.footprint !== undefined) return p;
+    if (el.kind !== 'rack') break;
+  }
+  return null;
+}
+
+/**
+ * The tiles a footprint `cols` tiles along the numbers and `rows` along the
+ * letters covers from the tile its line gives, `row` and `col`, as the lowest
+ * and highest of each: { r0, c0, r1, c1 }. `facing` is the side its front is
+ * on (north, south, east or west), or null; `flipX` and `flipY` are how
+ * tile_start= runs the numbers and the letters on the page.
+ */
+export function coverFrom(row, col, rows, cols, facing, flipX, flipY) {
+  // Where the footprint lies from the tile, on the page: how many tiles to
+  // its left (ax, as a negative) and above it (ay) it starts.
+  let ax;
+  let ay;
+  if (facing === 'south') [ax, ay] = [0, 1 - rows];               // the tile is its bottom left
+  else if (facing === 'north') [ax, ay] = [1 - cols, 0];          // its top right
+  else if (facing === 'east') [ax, ay] = [1 - cols, 1 - rows];     // its bottom right
+  else if (facing === 'west') [ax, ay] = [0, 0];                   // its top left
+  else [ax, ay] = [flipX ? 1 - cols : 0, flipY ? 1 - rows : 0];   // its corner nearest A1
+  const sx = flipX ? -1 : 1;
+  const sy = flipY ? -1 : 1;
+  const ca = col + sx * ax;
+  const cb = col + sx * (ax + cols - 1);
+  const ra = row + sy * ay;
+  const rb = row + sy * (ay + rows - 1);
+  return { r0: Math.min(ra, rb), c0: Math.min(ca, cb), r1: Math.max(ra, rb), c1: Math.max(ca, cb) };
+}
+
+/**
+ * Which edges of the tiles it covers a footprint smaller than them is drawn
+ * against, on the page: { right, bottom }, each false for the left or top
+ * edge. Facing, its back and its left side seen from its face; otherwise the
+ * corner nearest tile A1.
+ */
+export function flushOf(facing, flipX, flipY) {
+  if (facing === 'south') return { right: false, bottom: false };  // back up the page, left side on the left
+  if (facing === 'north') return { right: true, bottom: true };    // back down the page, left side on the right
+  if (facing === 'east') return { right: false, bottom: true };    // back on the left, left side at the bottom
+  if (facing === 'west') return { right: true, bottom: false };    // back on the right, left side at the top
+  return { right: !!flipX, bottom: !!flipY };
+}
+
 // Moving what stands on the floor (DV-027): shift= on a tile room's line, on
 // any container in it, or on the line of a rack or a device on the floor
-// moves everything beneath it that stands on a tile, by whole tiles. An
-// inventory such as NetBox gives a rack big enough for several tiles the tile
-// at its front left, seen from its face, where the viewer counts a footprint
-// from its corner nearest tile A1; a row's shift= takes the one to the other,
-// so its tiles are pasted in as given. The directions are facing='s, on the
+// moves everything beneath it that stands on a tile, by whole tiles: for an
+// inventory whose tiles are off by a whole tile or more. (NetBox's front-left
+// tile needs none since DV-033: a rack that says which way it faces stands
+// its footprint there itself.) The directions are facing='s, on the
 // page as it is drawn, so tile_start= turns them as it turns facing=. Shifts
 // add up, from a rack's own line to its room's, so shift= is not inherited as
 // an ordinary attribute is: the lines that say so are found by shiftOf.
@@ -880,7 +940,7 @@ function readFloor(attrs, what, model, line) {
  * Reported once, the first such tile, and drawn there all the same: the
  * file says it is there.
  */
-function checkFloor(el, area, floor, where, model, line) {
+function checkFloor(el, area, own, floor, where, model, line) {
   let found = null;
   if (floor.shape) {
     const t = tileOutside(area, floor.shape);
@@ -893,7 +953,7 @@ function checkFloor(el, area, floor, where, model, line) {
   }
   if (!found) return;
   const [t, why] = found;
-  const mine = t.row === area.r0 && t.col === area.c0 ? 'is on' : 'covers';
+  const mine = t.row === own.row && t.col === own.col ? 'is on' : 'covers';
   warnOnce(model, `tfloor\u0000${line}\u0000${t.row}\u0000${t.col}`, `line ${line}: ${el.kind} "${el.id}" ${mine} tile `
     + `${tileName(t.row, t.col)} in ${where}, ${why} -- drawn there all the same`);
 }
@@ -985,17 +1045,18 @@ function readTileSize(raw, what, model, line) {
 }
 
 /**
- * Reads footprint= on a rack's line in a tile room, and gives the rack its
- * span: { cols, rows } -- the tiles it covers along the numbers and along
- * the letters -- and { w, d }, its size in tiles, which a real size makes a
- * fraction (800 mm on 600 mm tiles is 1.33 tiles, covering two). A value
- * that cannot be used is reported, and the rack covers one tile.
+ * Reads a footprint= for a rack (or a device on the floor) in a tile room,
+ * and gives it its span: { cols, rows } -- the tiles it covers along the
+ * numbers and along the letters -- and { w, d }, its size in tiles, which a
+ * real size makes a fraction (800 mm on 600 mm tiles is 1.33 tiles, covering
+ * two). A value that cannot be used is reported once, on `line`, naming
+ * `who` -- the line that wrote it, which for a footprint a rack takes from a
+ * row is the row's -- and saying `one`, and the rack covers one tile.
  */
-function readSpan(el, raw, room, what, model, line) {
+function readSpan(el, raw, room, who, model, line, one = '-- ignored, so it covers one tile') {
   const f = readFootprint(raw);
-  const at = `line ${line}: ${el.kind} ${what}: footprint=${raw}`;
+  const at = `line ${line}: ${who}: footprint=${raw}`;
   const tag = `foot\u0000${line}\u0000${raw}`;
-  const one = '-- ignored, so it covers one tile';
   if (!f) {
     warnOnce(model, tag, `${at} is not a footprint -- write it in tiles across and deep, as footprint=1x2, `
       + `or in real units, as footprint=600x1200mm (mm, cm, m, in or ft) ${one}`);
@@ -1168,6 +1229,9 @@ function readTileRoom(el, attrs, what, model, line, below) {
   }
 }
 
+// What becomes of a footprint= that cannot be used, on a line above the racks (DV-033).
+const BENEATH = '-- ignored, so the racks beneath it that take it cover one tile';
+
 // The kinds that hold what stands on the floor, and never stand on it themselves.
 const FLOOR_HOLDERS = new Set(['dc', 'room', 'row']);
 
@@ -1226,9 +1290,12 @@ function placeOnTile(el, attrs, what, model, line, leaf = true) {
       warnOnce(model, `gnot\u0000${line}`, `line ${line}: ${what}: grid= stands ${which} at its tile, `
         + `${isnt}${goes('it goes')}`);
     }
-    if (attrs.footprint !== undefined) {
-      warnOnce(model, `fnot\u0000${line}`, `line ${line}: ${what}: footprint= is the floor ${which} covers, `
-        + `${isnt}${goes('it goes')}`);
+    // Above the racks it is theirs (DV-033): checked here, on its own line,
+    // so a value that cannot be used is said once, whatever takes it.
+    if (attrs.footprint !== undefined && !inRack) {
+      readSpan({ kind: el.kind }, attrs.footprint, room, `${el.kind} ${what}`, model, line, BENEATH);
+    } else if (attrs.footprint !== undefined) {
+      warnOnce(model, `fnot\u0000${line}`, `line ${line}: ${what}: footprint= is the floor ${which} covers, ${isnt}`);
     }
     return;
   }
@@ -1237,8 +1304,14 @@ function placeOnTile(el, attrs, what, model, line, leaf = true) {
   if (device && !hasRow && !hasCol && !hasGrid && attrs.footprint === undefined) return;
   const kind = el.kind;
   // Read whether or not it has a tile: one drawn beside the grid is drawn
-  // at its footprint there too.
-  if (attrs.footprint !== undefined) readSpan(el, attrs.footprint, room, what, model, line);
+  // at its footprint there too. A rack's is its own line's or the nearest
+  // above it (DV-033); a device's only its own.
+  const from = footprintFrom(el);
+  const footprint = from ? from.attrs.footprint : undefined;
+  const fromText = from && from !== el ? ` (from ${from.kind} "${from.id}", line ${from.line})` : '';
+  if (from === el) readSpan(el, footprint, room, `${kind} ${what}`, model, line);
+  else if (from) readSpan(el, footprint, room, `${from.kind} "${from.id}"`, model, from.line, BENEATH);
+  if (el.span) el.spanFrom = from;
   const beside = '-- drawn beside the grid';
   // grid= is the two values in one: its letters are tile_row= and its number
   // tile_col=. Either of those written out as well wins over its part of
@@ -1317,24 +1390,33 @@ function placeOnTile(el, attrs, what, model, line, leaf = true) {
     row = to.row;
     col = to.col;
   }
-  // A footprint runs from the rack's own tile along the numbers and the
-  // letters; one that would run off the end of either is not used.
-  if (el.span && (col + el.span.cols - 1 > TILE_COL_MAX || row + el.span.rows - 1 > TILE_ROW_LETTERS * 26)) {
-    warnOnce(model, `foot\u0000${line}\u0000${attrs.footprint}`, `line ${line}: ${kind} ${what}: footprint=${attrs.footprint} `
-      + `from tile ${tileRowLetters(row)}${col} runs past the last tile (${tileRowLetters(TILE_ROW_LETTERS * 26)}, `
-      + `${TILE_COL_MAX}) -- ignored, so it covers one tile`);
-    el.span = null;
+  // The tiles its footprint covers (DV-033): from its tile as the corner
+  // nearest A1, or, for a rack that says which way it faces, as its front
+  // left. One that would run off the floor either way is not used.
+  const facing = kind === 'rack' && el.span ? facingOf(el) : null;
+  const { flipX, flipY } = room.tiles;
+  let cover = { r0: row, c0: col, r1: row, c1: col };
+  if (el.span) {
+    const c = coverFrom(row, col, el.span.rows, el.span.cols, facing && facing.side, flipX, flipY);
+    const before = c.r0 < 1 || c.c0 < 1;
+    if (before || c.r1 > TILE_ROW_LETTERS * 26 || c.c1 > TILE_COL_MAX) {
+      const as = facing ? ` as its front-left tile, facing ${facing.side},` : '';
+      warnOnce(model, `foot\u0000${line}\u0000${footprint}`, `line ${line}: ${kind} ${what}: footprint=${footprint}${fromText} `
+        + `from tile ${tileName(row, col)}${as} runs ${before ? 'off the floor, before row A or tile 1'
+          : `past the last tile (${tileRowLetters(TILE_ROW_LETTERS * 26)}, ${TILE_COL_MAX})`} -- ignored, so it covers one tile`);
+      el.span = null;
+      el.spanFrom = null;
+    } else {
+      cover = c;
+    }
   }
-  const cols = el.span ? el.span.cols : 1;
-  const rows = el.span ? el.span.rows : 1;
   // Every tile it covers must be free: the first rack (or device) listed on a
   // tile keeps it, and the first tile found taken -- its own, or one its
   // footprint reaches -- is the one reported, once.
-  const { taken } = room.tiles;
-  for (let r = row; r < row + rows; r++) {
-    for (let c = col; c < col + cols; c++) {
+  for (let r = cover.r0; r <= cover.r1; r++) {
+    for (let c = cover.c0; c <= cover.c1; c++) {
       const key = r * (TILE_COL_MAX + 1) + c;
-      const first = taken.get(key);
+      const first = room.tiles.taken.get(key);
       if (!first) continue;
       const tile = `${tileRowLetters(r)}${c}`;
       const own = r === row && c === col;
@@ -1350,11 +1432,12 @@ function placeOnTile(el, attrs, what, model, line, leaf = true) {
       return;
     }
   }
-  for (let r = row; r < row + rows; r++) {
-    for (let c = col; c < col + cols; c++) taken.set(r * (TILE_COL_MAX + 1) + c, el);
+  for (let r = cover.r0; r <= cover.r1; r++) {
+    for (let c = cover.c0; c <= cover.c1; c++) room.tiles.taken.set(r * (TILE_COL_MAX + 1) + c, el);
   }
   (device ? room.tiles.devices : room.tiles.racks).push(el);
   el.tile = { row, col };
+  el.cover = cover;
   // Where its line put it, and what moved it, for the inspector.
   if (given) {
     el.tileGiven = given;
@@ -1362,7 +1445,7 @@ function placeOnTile(el, attrs, what, model, line, leaf = true) {
   }
   // Standing where the room's floor says nothing should (DV-024): reported,
   // and drawn there all the same.
-  if (room.tiles.floor) checkFloor(el, { r0: row, c0: col, r1: row + rows - 1, c1: col + cols - 1 }, room.tiles.floor, where, model, line);
+  if (room.tiles.floor) checkFloor(el, cover, { row, col }, room.tiles.floor, where, model, line);
 }
 
 // Perimeter cable trays (DV-032): a tray, or a ladder rack, round the walls of

@@ -3,7 +3,7 @@
 
 // Geometry. Turns the element tree into absolute world-space boxes.
 
-import { NUMBERS, intAttr, tileRowLetters } from './parse.js';
+import { NUMBERS, flushOf, intAttr, tileRowLetters } from './parse.js';
 import { bandOf, longestRun, outlineOf, trayPath } from './trays.js';
 //
 // Layout is recomputed whenever collapse state or the visibility predicate
@@ -579,23 +579,21 @@ export function tileAisles(tiles, grid = null) {
   let rowMax = -Infinity;
   let colMin = Infinity;
   let colMax = -Infinity;
-  for (const rack of racks) {
-    const { row, col } = rack.tile;
-    rowMin = Math.min(rowMin, row);
-    rowMax = Math.max(rowMax, row + (rack.span ? rack.span.rows : 1) - 1);
-    colMin = Math.min(colMin, col);
-    colMax = Math.max(colMax, col + (rack.span ? rack.span.cols : 1) - 1);
+  for (const { cover } of racks) {
+    rowMin = Math.min(rowMin, cover.r0);
+    rowMax = Math.max(rowMax, cover.r1);
+    colMin = Math.min(colMin, cover.c0);
+    colMax = Math.max(colMax, cover.c1);
   }
   const pageY = (row) => (flipY ? rowMax - row : row - rowMin);
   const pageX = (col) => (flipX ? colMax - col : col - colMin);
-  // Each rack as the page's lines (y) and columns (x) it covers.
+  // Each rack as the page's lines (y) and columns (x) it covers, and the
+  // ones its own tile is on (from the front it stands only there).
   const rects = racks.map((rack) => {
     const { row, col } = rack.tile;
-    const ya = pageY(row);
-    const yb = pageY(row + (rack.span ? rack.span.rows : 1) - 1);
-    const xa = pageX(col);
-    const xb = pageX(col + (rack.span ? rack.span.cols : 1) - 1);
-    return { facing: rack.facing || null, y0: Math.min(ya, yb), y1: Math.max(ya, yb), x0: Math.min(xa, xb), x1: Math.max(xa, xb), oy: ya, ox: xa };
+    const { r0, c0, r1, c1 } = rack.cover;
+    const [ya, yb, xa, xb] = [pageY(r0), pageY(r1), pageX(c0), pageX(c1)];
+    return { facing: rack.facing || null, y0: Math.min(ya, yb), y1: Math.max(ya, yb), x0: Math.min(xa, xb), x1: Math.max(xa, xb), oy: pageY(row), ox: pageX(col) };
   });
   const out = [];
   for (const along of ['x', 'y']) {
@@ -709,8 +707,8 @@ function tileLayout(room, kids, isVisible, plan) {
   // the floor (DV-024), which from the front is a cabinet as tall as its u=.
   const stand = (el) => {
     const { row, col } = el.tile;
-    const span = plan && el.span;
-    reach(row, col, span ? row + span.rows - 1 : row, span ? col + span.cols - 1 : col);
+    if (plan) reach(el.cover.r0, el.cover.c0, el.cover.r1, el.cover.c1);
+    else reach(row, col, row, col);
   };
   for (const rack of t.racks) {
     stand(rack);
@@ -754,12 +752,19 @@ function tileLayout(room, kids, isVisible, plan) {
     x: gridX + (t.flipX ? colMax - col : col - colMin) * colPitch,
     y: gridY + (t.flipY ? rowMax - row : row - rowMin) * rowPitch,
   });
-  // The top-left corner of a rack `w` x `h` seen from above: its own tile is
-  // the corner of its footprint, which runs on along the numbers and the
-  // letters -- right and down the page, unless tile_start= turns them.
-  const planAt = (tile, w, h) => {
-    const cell = cellOf(tile);
-    return { x: t.flipX ? cell.x + RACK_W - w : cell.x, y: t.flipY ? cell.y + RACK_W - h : cell.y };
+  // The top-left corner of a rack `w` x `h` seen from above, on the tiles its
+  // footprint covers (parse.js coverFrom): against the edges of them that
+  // flushOf says -- its back and its left side, seen from its face, for a
+  // rack that says which way it faces (DV-033); the corner nearest tile A1
+  // otherwise. A footprint smaller than its tiles leaves the rest as floor.
+  const planAt = (el, w, h) => {
+    const { r0, c0, r1, c1 } = el.cover;
+    const cell = cellOf({ row: t.flipY ? r1 : r0, col: t.flipX ? c1 : c0 });
+    const f = flushOf(el.kind === 'rack' ? el.facing : null, t.flipX, t.flipY);
+    return {
+      x: f.right ? cell.x + (c1 - c0 + 1) * colPitch - colGap - w : cell.x,
+      y: f.bottom ? cell.y + (r1 - r0 + 1) * rowPitch - rowGap - h : cell.y,
+    };
   };
 
   const at = new Map();   // element -> its top-left corner, in the room's coordinates
@@ -794,7 +799,7 @@ function tileLayout(room, kids, isVisible, plan) {
       // Standing on the floor of its line, as racks in a row do; from above,
       // covering its tile, or every tile of its footprint.
       const cell = cellOf(el.tile);
-      const spot = plan ? planAt(el.tile, el.box.w, el.box.h) : { x: cell.x, y: cell.y + lineTop + lineH - el.box.h };
+      const spot = plan ? planAt(el, el.box.w, el.box.h) : { x: cell.x, y: cell.y + lineTop + lineH - el.box.h };
       at.set(el, spot);
       racks.push(el);
       return { x0: spot.x, y0: spot.y, x1: spot.x + el.box.w, y1: spot.y + el.box.h };
@@ -812,7 +817,7 @@ function tileLayout(room, kids, isVisible, plan) {
       for (const rack of tileRacksIn(el)) {
         if (plan) {
           const { w, h } = planSize(rack);
-          const p = planAt(rack.tile, w, h);
+          const p = planAt(rack, w, h);
           ext = union(ext, { x0: p.x, y0: p.y, x1: p.x + w, y1: p.y + h });
           continue;
         }

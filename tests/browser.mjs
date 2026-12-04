@@ -1321,7 +1321,7 @@ await test('racks stand at their floor tiles', async () => {
   layout(model.root);
   ok(await page.evaluate(() => document.querySelector('#notices').hidden), 'the tile example loads with no warning');
   const status = await page.evaluate(() => document.querySelector('#statusinfo').textContent);
-  ok(/140 elements/.test(status) && /126 links/.test(status), `every element and cable is there, its cable tray PT1 one of them  (${status.slice(0, 60)})`);
+  ok(/141 elements/.test(status) && /126 links/.test(status), `every element and cable is there, its cable tray PT1 one of them  (${status.slice(0, 60)})`);
   await key('0');
   await page.waitForTimeout(300);
   const view = await page.evaluate(() => {
@@ -1395,7 +1395,7 @@ await test('racks stand at their floor tiles', async () => {
   await page.locator('button', { hasText: 'Expand all' }).click();
   await page.waitForTimeout(300);
   const drawnOpen = await page.evaluate(() => /(\d+) drawn/.exec(document.querySelector('#statusinfo').textContent)[1]);
-  ok(Number(drawnClosed) < 5 && Number(drawnOpen) === 139, `closed, the hall is one block; open, every element is drawn but the cable tray, drawn only from above  (${drawnClosed}, then ${drawnOpen})`);
+  ok(Number(drawnClosed) < 5 && Number(drawnOpen) === 140, `closed, the hall is one block; open, every element is drawn but the cable tray, drawn only from above  (${drawnClosed}, then ${drawnOpen})`);
   eq(named(await selectedAt(rackSpot('AI_HC_42_R154_73'))), 'AI_HC_42_R154_73', 'and every rack is back on its tile');
 }, { url: '?layout=examples/tiles.dc' });
 
@@ -3841,8 +3841,8 @@ await test('?view=plan opens from above; no tile room, no Plan view button', asy
   await key('0');
   await page.waitForTimeout(300);
   const g = await planGeometry(true);
-  const b = g.boxOf('AI_HC_42_Q157_68');
-  eq(await inspected(g.toScreen(b.x + b.w / 2, b.y + b.h / 2)), 'AI_HC_42_Q157_68', 'with the racks on their squares');
+  const b = g.boxOf('AI_HC_42_R157_68');
+  eq(await inspected(g.toScreen(b.x + b.w / 2, b.y + b.h / 2)), 'AI_HC_42_R157_68', 'with the racks on their squares');
   await page.goto(`${base}?layout=examples/small.dc`, { waitUntil: 'networkidle' });
   eq(await planButton(), { text: 'Plan view', disabled: false, pressed: 'false', hidden: true, shown: false },
      'a layout with no tile room has no Plan view button: not greyed out, not there');
@@ -4007,12 +4007,17 @@ await test('tile= and footprint=: racks bigger than a tile, and a scale bar', as
   await key('0');
   await page.waitForTimeout(300);
   const ex = await geometryOf(readFileSync(join(root, 'examples/tiles.dc'), 'utf8'), true);
-  const spine = ex.model.all.find((el) => el.id === 'AI_HC_42_Q157_68');
+  // Spine R157 faces south from its front-left tile, R157, and is 1070 mm
+  // deep, its row's footprint (DV-033): it runs back into row Q, its back
+  // level with row Q's racks, and leaves 130 mm of R157 at its front.
+  const spine = ex.model.all.find((el) => el.id === 'AI_HC_42_R157_68');
   const r156 = ex.model.all.find((el) => el.id === 'AI_HC_42_R156_74').box;
+  const q155 = ex.model.all.find((el) => el.id === 'AI_HC_42_Q155_67').box;
   const sb = spine.box;
-  ok(sb.h > 2 * r156.h && sb.y + sb.h > r156.y + r156.h / 2, 'worked out with the modules, spine Q157 reaches down into row R');
-  eq(await inspected(ex.toScreen(sb.x + sb.w / 2, r156.y + r156.h / 2)), 'AI_HC_42_Q157_68', 'clicked on tile R157, the page picks spine Q157, which covers it');
-  eq(await inspected(ex.toScreen(sb.x + sb.w / 2, sb.y + 10)), 'AI_HC_42_Q157_68', 'and on its own tile Q157');
+  ok(sb.h > 1.5 * r156.h && sb.y === q155.y && sb.y + sb.h > r156.y + r156.h / 2 && sb.y + sb.h < r156.y + r156.h - 5,
+     `worked out with the modules, spine R157 reaches back into row Q, its back level with Q's racks and its front short of R's  (${JSON.stringify(sb)})`);
+  eq(await inspected(ex.toScreen(sb.x + sb.w / 2, r156.y + r156.h / 2)), 'AI_HC_42_R157_68', 'clicked on its own tile R157, the page picks spine R157');
+  eq(await inspected(ex.toScreen(sb.x + sb.w / 2, sb.y + 10)), 'AI_HC_42_R157_68', 'and on tile Q157 behind it, which it covers');
 
   // A hall in inches, with a rack 800 x 1200 mm across two tiles of two.
   await openLayout(FOOTPRINT_HALL);
@@ -4248,27 +4253,28 @@ await test('facing=: racks’ fronts, and hot and cold aisles, from above', asyn
      `a facing= that is not a direction is reported on its line  (${report.slice(0, 200).replace(/\n/g, ' | ')})`);
 }, { url: '?layout=examples/tiles.dc&view=plan' });
 
-// shift= (DV-027): racks given at NetBox's front-left tiles, moved by one
-// shift= a row to the corners the viewer counts a footprint from. Row N's
-// 2x2 racks face south and are moved one tile north, row S's face north and
-// are moved one tile west, so N01 and S01 stand level across a cold aisle,
-// and tiles 3 and 4 are empty floor between each pair: where S01 would
-// reach, at NetBox's D2, if nothing moved it. Worked out with the viewer's
+// shift= (DV-027) and NetBox's tiles (DV-033): 2x2 racks given at their
+// front-left tiles, seen from their faces, which a rack that says which way
+// it faces stands at itself. Row N's face south, at NetBox's tiles as given;
+// row S's face north, and their inventory puts them a tile east, which the
+// row's shift=west puts right. So N01 and S01 stand level across a cold
+// aisle, and tiles 3 and 4 are empty floor between each pair: where S01
+// would reach, from D3, if nothing moved it. Worked out with the viewer's
 // own modules and the page's own fit, then read off the canvas.
 const SHIFT_HALL = [
   'dc D',
   '  room H name="Hall" layout=tiles',
-  '    row N facing=south shift=north',
+  '    row N facing=south',
   '      rack N01 u=42 grid=B1 footprint=2x2',
   '      rack N02 u=42 grid=B5 footprint=2x2',
   '    row S facing=north shift=west',
-  '      rack S01 u=42 grid=D2 footprint=2x2',
-  '      rack S02 u=42 grid=D6 footprint=2x2',
+  '      rack S01 u=42 grid=D3 footprint=2x2',
+  '      rack S02 u=42 grid=D7 footprint=2x2',
 ].join('\n');
 
 await test('shift=: racks moved by whole tiles, from above', async () => {
   await openLayout(SHIFT_HALL);
-  eq(await page.evaluate(() => document.querySelector('#editor-warnings').textContent), '', 'NetBox tiles with shift= load with no warning');
+  eq(await page.evaluate(() => document.querySelector('#editor-warnings').textContent), '', 'front-left tiles, some shifted, load with no warning');
   eq((await planButton()).text, 'Front view', 'still from above');
   await key('0');
   await page.waitForTimeout(300);
@@ -4287,20 +4293,75 @@ await test('shift=: racks moved by whole tiles, from above', async () => {
   const inS01 = await pixelAt(g.toScreen(s01.x + s01.w / 4, s01.y + s01.h / 4));
   const d3 = await pixelAt(g.toScreen(tile3, s01.y + s01.h / 4));
   ok(unlike(inS01, floor) > 20, `S01 is drawn on tiles D1 to E2  (${inS01}, the floor on A3 ${floor})`);
-  ok(unlike(d3, floor) < 12 && unlike(d3, inS01) > 20, `and tile D3, which it would cover from NetBox's D2, is floor  (${d3})`);
+  ok(unlike(d3, floor) < 12 && unlike(d3, inS01) > 20, `and tile D3, which it would cover from D3 had nothing moved it, is floor  (${d3})`);
 
   // The inspector shows both tiles, and what moved it.
   await page.mouse.click(g.centre('D/H/S/S01').x, g.centre('D/H/S/S01').y);
   await page.waitForTimeout(250);
   const s01Text = await page.evaluate(() => document.querySelector('#inspector').innerText);
-  ok(/^S01/.test(s01Text.trim()) && /tile\s+D1 · D2 on its line, moved 1 tile west by row S/.test(s01Text),
-     `the inspector shows the tile S01 is drawn on and the one its line gives  (${s01Text.slice(0, 300).replace(/\n/g, ' | ')})`);
+  ok(/^S01/.test(s01Text.trim()) && /tile\s+D2 · D3 on its line, moved 1 tile west by row S/.test(s01Text)
+     && /covers\s+D1 to E2 · its front-left tile D2/.test(s01Text),
+     `the inspector shows the tile S01 is drawn at, the one its line gives, and the tiles it covers  (${s01Text.slice(0, 400).replace(/\n/g, ' | ')})`);
 
   // A shift= that is not a direction is reported on its line.
   await openLayout(`${SHIFT_HALL}\n      rack S03 u=42 grid=D10 shift=sideways`);
   const report = await page.evaluate(() => document.querySelector('#editor-warnings').textContent);
   ok(/line 9: "S03": shift=sideways is not a direction/.test(report),
      `a shift= that is not a direction is reported on its line  (${report.slice(0, 200).replace(/\n/g, ' | ')})`);
+}, { url: '?layout=examples/tiles.dc&view=plan' });
+
+// A footprint from its row, each rack flush at its back (DV-033): two rows of
+// racks 1070 mm deep on 600 mm tiles, the footprint said once on each row,
+// facing each other across row C. Each rack's tile is its front left, and it
+// runs back from there: its back on the far edge of its two tiles, and the
+// 130 mm it leaves of a tile in front of it, by the aisle -- facing south and
+// facing north alike. Column 3 is empty floor, to compare with.
+const FLUSH_HALL = [
+  'dc D',
+  '  room H name="Hall" layout=tiles tile=600mm extent=A1..E3',
+  '    row N facing=south footprint=600x1070mm',
+  '      rack n1 u=42 grid=B1',
+  '      rack n2 u=42 grid=B2',
+  '    row S facing=north footprint=600x1070mm',
+  '      rack s1 u=42 grid=D1',
+  '      rack s2 u=42 grid=D2',
+].join('\n');
+
+await test('footprint= from a row, each rack flush at its back', async () => {
+  await openLayout(FLUSH_HALL);
+  eq(await page.evaluate(() => document.querySelector('#editor-warnings').textContent), '', 'a row\'s footprint= loads with no warning');
+  eq((await planButton()).text, 'Front view', 'still from above');
+  await key('0');
+  await page.waitForTimeout(300);
+  const { RACK_W } = await import(join(root, 'js/layout.js'));
+  const g = await geometryOf(FLUSH_HALL, true);
+  const room = g.boxOf('D/H');
+  const { grid } = g.model.byKey.get('D/H').tileView;
+  const tile = (i, j) => ({ x: room.x + grid.x + j * grid.colPitch, y: room.y + grid.y + i * grid.rowPitch, w: RACK_W, h: RACK_W });
+  const [n1, s1] = ['D/H/N/n1', 'D/H/S/s1'].map((k) => g.boxOf(k));
+  const [a1, b1, d1, e1] = [tile(0, 0), tile(1, 0), tile(3, 0), tile(4, 0)];
+  ok(Math.abs(n1.y - a1.y) < 1e-6 && n1.y + n1.h < b1.y + b1.h - 5,
+     `worked out with the modules, n1's back is on the top edge of A1, and its front short of B1's bottom  (${JSON.stringify(n1)}, A1 at ${a1.y})`);
+  ok(Math.abs(s1.y + s1.h - (e1.y + e1.h)) < 1e-6 && s1.y > d1.y + 5,
+     `and s1's back is on the bottom edge of E1, its front short of D1's top  (${JSON.stringify(s1)}, E1 ending ${e1.y + e1.h})`);
+
+  // On the canvas: each rack, and the strip of its front tile it leaves.
+  const floor = await pixelAt(g.toScreen(tile(1, 2).x + RACK_W / 2, tile(1, 2).y + RACK_W / 2));
+  const inN1 = await pixelAt(g.toScreen(n1.x + n1.w / 2, n1.y + n1.h * 0.3));
+  const inS1 = await pixelAt(g.toScreen(s1.x + s1.w / 2, s1.y + s1.h * 0.7));
+  const n1Front = await pixelAt(g.toScreen(n1.x + n1.w / 2, (n1.y + n1.h + b1.y + b1.h) / 2));
+  const s1Front = await pixelAt(g.toScreen(s1.x + s1.w / 2, (d1.y + s1.y) / 2));
+  ok(unlike(inN1, floor) > 20 && unlike(inS1, floor) > 20, `both racks are drawn  (${inN1}, ${inS1}; the floor on B3 ${floor})`);
+  ok(unlike(n1Front, inN1) > 20 && unlike(s1Front, inS1) > 20,
+     `and the strip of tile each leaves at its front, by the aisle, is not rack  (${n1Front} before n1, ${s1Front} before s1)`);
+
+  // The inspector: the tiles it covers, its front-left tile, and the row its
+  // footprint comes from.
+  await page.mouse.click(g.centre('D/H/S/s1').x, g.centre('D/H/S/s1').y);
+  await page.waitForTimeout(250);
+  const text = await page.evaluate(() => document.querySelector('#inspector').innerText);
+  ok(/^s1/.test(text.trim()) && /covers\s+D1 to E1 · its front-left tile D1 · footprint=600x1070mm from row S/.test(text),
+     `the inspector shows the tiles s1 covers, its front-left tile, and the row its footprint comes from  (${text.slice(0, 400).replace(/\n/g, ' | ')})`);
 }, { url: '?layout=examples/tiles.dc&view=plan' });
 
 // The floor itself (DV-024): a hall whose line gives its outline -- an L, its
