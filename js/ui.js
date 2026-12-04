@@ -22,6 +22,7 @@ import {
 import { bindProblem, MTUS, RUN_LABELS, RUN_TOOLS, runScript, runTar, scriptName, tarball, tarName } from './runfiles.js';
 import { foldAll, foldRuns, makeFold, pane, setNote } from './fold.js';
 import { facingOf, shiftText, tileRowLetters } from './parse.js';
+import { lineText, runText, trayFloor, trayRun } from './trays.js';
 
 // The formatters live with formatGbps in traffic.js, where modules that need
 // no page can reach them; the page's callers still find them here.
@@ -3865,6 +3866,22 @@ export function renderInspector(state, host, actions) {
     if (from && from !== node) parts.push(`footprint=${from.attrs.footprint} from ${from.kind} ${from.name}`);
     structural.append(el('dt', null, 'covers'));
     structural.append(el('dd', null, parts.join(' · ')));
+  }
+  // A cable tray round the walls (DV-032): which line of tiles it runs on,
+  // how wide it is, overhead or under the floor, and how long it is round
+  // the room -- for ordering it -- or why it is not drawn.
+  if (node.tray) {
+    const { depth, width, level } = node.tray;
+    const room = node.parent;
+    const run = trayRun(node);
+    const imperial = !!(room.tiles.size && room.tiles.size.imperial);
+    structural.append(el('dt', null, 'tray'));
+    structural.append(el('dd', null, `on ${lineText(depth)} · ${width.text} wide · ${level === 'overhead' ? 'overhead' : 'under the floor'}`));
+    structural.append(el('dt', null, 'run'));
+    structural.append(el('dd', null, run
+      ? `${runText(run.mm, imperial)} round ${room.kind} ${room.name}${room.tiles.size ? '' : `, on ${room.tiles.mm} mm tiles (the room gives no tile=)`}`
+      : trayFloor(room.tiles) ? `not drawn: perimeter=${depth} is more lines of tiles in from the walls than the room has`
+        : 'not drawn: the room has no extent= or outline=, and nothing on a tile to draw its grid round'));
   }
   // Cables hang off the leaf devices, so a rack or a room has none of its own:
   // summarise the whole subtree instead, split into the ones that stay inside

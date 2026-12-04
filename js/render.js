@@ -60,6 +60,9 @@ const THEMES = {
     nogoFill: 'rgba(255,166,87,0.07)',
     nogoLine: 'rgba(255,166,87,0.38)',
     nogoInk: '#ffa657',
+    // Cable trays round the walls (DV-032): one colour each, in the order the
+    // room lists them, none a door's, a no-go area's or an aisle's.
+    trays: ['#bc8cff', '#39c5cf', '#e3b341', '#f778ba'],
   },
   light: {
     bg: '#f6f8fa',
@@ -94,6 +97,7 @@ const THEMES = {
     nogoFill: 'rgba(188,76,0,0.06)',
     nogoLine: 'rgba(188,76,0,0.36)',
     nogoInk: '#953800',
+    trays: ['#8250df', '#1b7c83', '#9a6700', '#bf3989'],
   },
 };
 const THEME = { ...THEMES.dark };
@@ -217,6 +221,13 @@ export class Renderer {
         for (const level of tiles.levels) {
           const lb = level.box;
           if (p.x >= lb.x && p.y >= lb.y && p.x <= lb.x + lb.w && p.y <= lb.y + lb.h) found = level;
+        }
+        // A cable tray round the walls (DV-032) by its band, not its box,
+        // which takes in the whole room: over the rows, under the racks.
+        for (const { el: tray } of tiles.trays || []) {
+          const tb = tray.box;
+          if (tb && tray.band && tray.band.rects.some((r) => p.x >= tb.x + r.x && p.y >= tb.y + r.y
+            && p.x <= tb.x + r.x + r.w && p.y <= tb.y + r.y + r.h)) found = tray;
         }
         for (const item of tiles.items) walk(item);
         return;
@@ -443,7 +454,10 @@ export class Renderer {
   drawTiles(room, tiles) {
     if (tiles.grid.plan) this.drawTileFloor(room, tiles.grid, tiles.floor ? tiles.floor.shape : null);
     for (const aisle of tiles.aisles || []) if (aisle.kind) this.drawAisle(room, aisle);
-    if (tiles.floor) this.drawFloorMarks(room, tiles.floor);
+    // The cable trays (DV-032) go over the tiles kept clear and under the
+    // rest of the floor, so drawFloorMarks draws them where it has a floor.
+    if (tiles.floor) this.drawFloorMarks(room, tiles.floor, tiles.trays);
+    else if (tiles.trays && tiles.trays.length) this.drawTrays(tiles.trays);
     this.drawTileAxes(room, tiles);
     if (tiles.scale) this.drawScaleBar(room, tiles.scale);
     for (const level of tiles.levels) this.drawElement(level, true);
@@ -545,9 +559,10 @@ export class Renderer {
    * the tiles kept clear, hatched; its doors, tinted, each with its opening
    * in the wall; the building's columns, solid; and the walls round its
    * outline (or its extent), over all of them but the openings. Racks and
-   * devices are drawn over the lot.
+   * devices are drawn over the lot. The room's cable trays (DV-032) are
+   * drawn over the tiles kept clear, and under its doors, columns and walls.
    */
-  drawFloorMarks(room, floor) {
+  drawFloorMarks(room, floor, trays = null) {
     const scale = this.camera.scale;
     const ctx = this.ctx;
     const font = (px) => `${px / scale}px ui-sans-serif, system-ui, -apple-system, Segoe UI, sans-serif`;
@@ -598,6 +613,7 @@ export class Renderer {
       ctx.strokeRect(b.x, b.y, b.w, b.h);
       name('no-go', b, THEME.nogoInk);
     }
+    if (trays && trays.length) this.drawTrays(trays);
     for (const door of floor.doors) {
       const b = at(door.box);
       if (!this.intersects(b)) continue;
@@ -646,6 +662,66 @@ export class Renderer {
       ctx.strokeStyle = THEME.door;
       ctx.lineWidth = thick;
       ctx.stroke();
+    }
+  }
+
+  /**
+   * A tile room's cable trays round its walls, from above (DV-032): each a
+   * band along its line of tiles, as wide as its width=, tinted in a colour
+   * of its own (its color=, or the next of the theme's), with its edge dashed
+   * where it is overhead -- as a plan dashes what is above it -- and solid
+   * where it is under the floor; its name and width along its longest
+   * straight run, once the band is wide enough on screen to read it. Only
+   * those in view. The racks are drawn over them.
+   */
+  drawTrays(trays) {
+    const scale = this.camera.scale;
+    const ctx = this.ctx;
+    const state = this.state;
+    for (const { el, index } of trays) {
+      const b = el.box;
+      const band = el.band;
+      if (!b || !band || !this.intersects(b)) continue;
+      const color = el.attrs.color || THEME.trays[index % THEME.trays.length];
+      const dim = state.dimUnmatched && !el.match;
+      ctx.beginPath();
+      for (const r of band.rects) ctx.rect(b.x + r.x, b.y + r.y, r.w, r.h);
+      ctx.fillStyle = color;
+      ctx.globalAlpha = dim ? 0.06 : 0.22;
+      ctx.fill();
+      ctx.globalAlpha = dim ? 0.3 : 1;
+      ctx.beginPath();
+      for (const e of band.outline) {
+        ctx.moveTo(b.x + e.x0, b.y + e.y0);
+        ctx.lineTo(b.x + e.x1, b.y + e.y1);
+      }
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 1.5 / scale;
+      ctx.setLineDash(el.tray.level === 'overhead' ? [6 / scale, 4 / scale] : []);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      const l = band.label;
+      const across = l.y0 === l.y1;
+      const px = Math.min(TEXT_MAX, band.width * scale * 0.6);
+      if (px >= 7) {
+        ctx.font = `${px / scale}px ui-sans-serif, system-ui, -apple-system, Segoe UI, sans-serif`;
+        const text = this.fitText(`${el.name} · ${el.tray.width.text}`, (across ? l.x1 - l.x0 : l.y1 - l.y0) * 0.9);
+        if (text) {
+          ctx.fillStyle = color;
+          ctx.textAlign = 'center';
+          const cx = b.x + (l.x0 + l.x1) / 2;
+          const cy = b.y + (l.y0 + l.y1) / 2;
+          if (across) ctx.fillText(text, cx, cy);
+          else {
+            ctx.save();
+            ctx.translate(cx, cy);
+            ctx.rotate(-Math.PI / 2);
+            ctx.fillText(text, 0, 0);
+            ctx.restore();
+          }
+        }
+      }
+      ctx.globalAlpha = 1;
     }
   }
 
@@ -1684,6 +1760,20 @@ export class Renderer {
     // Picks: a solid outline and their number, so the inspector's list and
     // the floor can be matched up.
     const picked = this.state.picked || [];
+    // A cable tray (DV-032) is outlined round its band; anything else round its box.
+    const outline = (el) => {
+      const b = el.box;
+      if (!el.band) {
+        ctx.strokeRect(b.x, b.y, b.w, b.h);
+        return;
+      }
+      ctx.beginPath();
+      for (const e of el.band.outline) {
+        ctx.moveTo(b.x + e.x0, b.y + e.y0);
+        ctx.lineTo(b.x + e.x1, b.y + e.y1);
+      }
+      ctx.stroke();
+    };
     picked.forEach((pick, i) => {
       const el = this.standIn(pick);
       if (!el || !el.box || !this.intersects(el.box)) return;
@@ -1691,7 +1781,7 @@ export class Renderer {
       ctx.setLineDash([]);
       ctx.strokeStyle = THEME.picked;
       ctx.lineWidth = 2.5 / scale;
-      ctx.strokeRect(b.x, b.y, b.w, b.h);
+      outline(el);
       const px = 11 / scale;
       ctx.font = `bold ${px}px ui-sans-serif, system-ui, sans-serif`;
       const label = String(i + 1);
@@ -1711,7 +1801,7 @@ export class Renderer {
       ctx.strokeStyle = color;
       ctx.lineWidth = width / scale;
       ctx.setLineDash([]);
-      ctx.strokeRect(el.box.x, el.box.y, el.box.w, el.box.h);
+      outline(el);
     }
   }
 }

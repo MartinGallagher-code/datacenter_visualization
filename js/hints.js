@@ -14,7 +14,7 @@
 // What a #~detail line may not set, which it is never offered, the corners
 // tile_start= takes and the sides facing= names: the parser's own lists, so
 // the two cannot drift.
-import { DETAIL_REFUSED, FACINGS, TILE_STARTS } from './parse.js';
+import { DETAIL_REFUSED, FACINGS, TILE_STARTS, TRAY_LEVELS } from './parse.js';
 
 const KINDS = [
   ['dc', 'the root'],
@@ -70,6 +70,9 @@ const ELEMENT_KEYS = [
   ['columns=', 'the building’s columns in a layout=tiles room, on their tiles: columns=C5,C12,M5..M6'],
   ['doors=', 'the doors of a layout=tiles room, on their tiles in its walls: doors=A20'],
   ['nogo=', 'tiles of a layout=tiles room kept clear, where no rack may stand: nogo=K10..L12'],
+  ['perimeter=', 'a cable tray round the walls of a layout=tiles room, on a line of its own under the room: perimeter=1 on the line of tiles against the walls, 2 the line in from it'],
+  ['width=', 'how wide a cable tray (perimeter=) is: width=300mm, 45cm, 0.6m or 12in -- 300 mm unless it says'],
+  ['level=', 'where a cable tray (perimeter=) runs: overhead (the default), drawn dashed, or underfloor, drawn solid'],
   // What a floor plan drawing's title block says (Export plan, dcplan): on
   // the dc line, or on a line above a tile room, the nearest one winning.
   ['company=', 'the company in the title block of a floor plan drawing (Export plan): on the dc line, or a line above a tile room'],
@@ -133,6 +136,8 @@ const TILE_SIZES = ['600mm', '24in', '500mm', '2ft'];          // the usual rais
 const FOOTPRINTS = ['1x2', '2x2', '600x1200mm', '800x1200mm', '24x48in'];
 // One tile each way, then the forms with a count and with two directions.
 const SHIFTS = [...FACINGS, 'north:2', 'north,west'];
+const PERIMETERS = ['1', '2', '3'];
+const TRAY_WIDTHS = ['300mm', '450mm', '600mm', '12in'];   // the usual cable-tray widths
 const SPEEDS = ['1', '10', '25', '40', '100', '200', '400', '800'];   // common port speeds, Gb/s
 
 const IDENT = /^[a-z_][\w-]*$/i;
@@ -277,6 +282,7 @@ export function suggestionsFor(text, caret) {
         options = valueOptions(key, {
           dir: DIRS, align: ALIGNS, spread: SPREADS, layout: LAYOUTS, tile_start: TILE_STARTS,
           tile: TILE_SIZES, footprint: FOOTPRINTS, facing: FACINGS, shift: SHIFTS,
+          perimeter: PERIMETERS, width: TRAY_WIDTHS, level: TRAY_LEVELS,
           seq: [...h.kinds], ...(h.models.size ? { model: [...h.models] } : {}),
         }, h);
       } else {
@@ -478,6 +484,9 @@ const REFERENCE = [
     ['columns=C5,C12,M5..M6', 'the building’s columns, on their tiles: a rack on one is reported', true],
     ['doors=A20', 'a door, on its tile: an opening in the wall from above', true],
     ['nogo=K10..L12', 'tiles kept clear, hatched from above: a rack on one is reported', true],
+    ['tray PT1 name="Data tray" perimeter=1 width=300mm', 'a cable tray round the walls, over the line of tiles against them, on a line of its own under the room: drawn from above, named, its run measured'],
+    ['tray PT2 name="Power tray" perimeter=2 width=450mm level=underfloor', 'one line of tiles further in, under the floor: drawn solid, where an overhead tray is dashed'],
+    ['level=overhead', 'or underfloor; perimeter=3 is the third line of tiles in from the walls', true],
     ['node CRAH1 role=crah grid=A5 footprint=2x1', 'equipment that is not a rack stands on the floor too: a node outside any rack, at its tile'],
     ['ups UPS1 u=40 grid=C1', 'and so does a line of any kind of its own with nothing under it'],
   ]],

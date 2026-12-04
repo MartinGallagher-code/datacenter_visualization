@@ -1321,7 +1321,7 @@ await test('racks stand at their floor tiles', async () => {
   layout(model.root);
   ok(await page.evaluate(() => document.querySelector('#notices').hidden), 'the tile example loads with no warning');
   const status = await page.evaluate(() => document.querySelector('#statusinfo').textContent);
-  ok(/140 elements/.test(status) && /126 links/.test(status), `every element and cable is there  (${status.slice(0, 60)})`);
+  ok(/141 elements/.test(status) && /126 links/.test(status), `every element and cable is there, its cable tray PT1 one of them  (${status.slice(0, 60)})`);
   await key('0');
   await page.waitForTimeout(300);
   const view = await page.evaluate(() => {
@@ -1395,7 +1395,7 @@ await test('racks stand at their floor tiles', async () => {
   await page.locator('button', { hasText: 'Expand all' }).click();
   await page.waitForTimeout(300);
   const drawnOpen = await page.evaluate(() => /(\d+) drawn/.exec(document.querySelector('#statusinfo').textContent)[1]);
-  ok(Number(drawnClosed) < 5 && Number(drawnOpen) === 140, `closed, the hall is one block; open, every element is drawn  (${drawnClosed}, then ${drawnOpen})`);
+  ok(Number(drawnClosed) < 5 && Number(drawnOpen) === 140, `closed, the hall is one block; open, every element is drawn but the cable tray, drawn only from above  (${drawnClosed}, then ${drawnOpen})`);
   eq(named(await selectedAt(rackSpot('AI_HC_42_R154_73'))), 'AI_HC_42_R154_73', 'and every rack is back on its tile');
 }, { url: '?layout=examples/tiles.dc' });
 
@@ -4373,6 +4373,88 @@ await test('the floor itself: an outline, a column and CRAH units, from above', 
   eq(await inspected(x.centre('D/H/x8')), 'x8', 'and the page draws x8 where its line says');
 }, { url: '?layout=examples/tiles.dc&view=plan' });
 
+// Cable trays round the walls (DV-032): a hall of its own with two trays,
+// one overhead on the line of tiles against the walls and one under the
+// floor a line in from it. Worked out with the viewer's own modules and the
+// page's own fit, then clicked and read off the canvas: each tray picked on
+// its band, with what it is and its run in the inspector, tinted from above,
+// and not drawn from the front.
+const TRAY_HALL = [
+  'dc D',
+  '  room H name="Hall" layout=tiles tile=600mm extent=A1..E10',
+  '    tray T1 name="Data tray" perimeter=1 width=600mm',
+  '    tray T2 name="Power tray" perimeter=2 width=300mm level=underfloor',
+  '    row C',
+  '      rack c4 u=42 grid=C4',
+  '      rack c7 u=42 grid=C7',
+].join('\n');
+
+await test('cable trays round the walls: from above, picked, and not from the front', async () => {
+  const inspector = () => page.evaluate(() => document.querySelector('#inspector').innerText);
+  const pickText = async (p) => {
+    await page.mouse.click(p.x, p.y);
+    await page.waitForTimeout(250);
+    return (await inspector()).replace(/\s+/g, ' ');
+  };
+  // The example hall: its overhead tray, PT1, round the walls.
+  ok(await page.evaluate(() => document.querySelector('#notices').hidden), 'the example hall, with its tray, loads with no warning');
+  await key('0');
+  await page.waitForTimeout(300);
+  const ex = await geometryOf(readFileSync(join(root, 'examples/tiles.dc'), 'utf8'), true);
+  const pt1 = ex.model.byKey.get('B42/HC42/PT1');
+  const left = pt1.band.rects.find((r) => r.h > r.w && r.x === 0);
+  const onPt1 = await pickText(ex.toScreen(pt1.box.x + left.x + left.w / 2, pt1.box.y + left.y + left.h * 0.6));
+  ok(/\bPT1\b/.test(onPt1) && /on the line of tiles against the walls · 300 mm wide · overhead/.test(onPt1) && /19\.2 m round room Hall HC/.test(onPt1),
+     `clicked on its band down the west wall, the page picks PT1: 300 mm wide, overhead, 19.2 m round the hall  (${onPt1.slice(0, 240)})`);
+
+  // A hall of its own.
+  await openLayout(TRAY_HALL);
+  eq(await page.evaluate(() => document.querySelector('#editor-warnings').textContent), '', 'a hall with two trays loads with no warning');
+  eq((await planButton()).text, 'Front view', 'still from above');
+  await key('0');
+  await page.waitForTimeout(300);
+  const g = await geometryOf(TRAY_HALL, true);
+  const [t1, t2] = ['D/H/T1', 'D/H/T2'].map((k) => g.model.byKey.get(k));
+  eq(g.model.byKey.get('D/H').tileView.trays.map((t) => t.el.id), ['T1', 'T2'], 'worked out with the modules, both are drawn from above');
+  // The middle of a run down the west side of each band: clear of its name, which is along the top.
+  const westOf = (t) => {
+    const r = t.band.rects.find((q) => q.h > q.w && q.x === 0);
+    return g.toScreen(t.box.x + r.x + r.w / 2, t.box.y + r.y + r.h / 2);
+  };
+  const onT1 = await pickText(westOf(t1));
+  ok(/\bT1\b/.test(onT1) && /on the line of tiles against the walls · 600 mm wide · overhead/.test(onT1) && /15\.6 m round room Hall\b/.test(onT1),
+     `the page picks T1 on its band: 600 mm wide, overhead, 15.6 m round  (${onT1.slice(0, 240)})`);
+  const onT2 = await pickText(westOf(t2));
+  ok(/\bT2\b/.test(onT2) && /on the 2nd line of tiles from the walls · 300 mm wide · under the floor/.test(onT2) && /10\.8 m round room Hall\b/.test(onT2),
+     `and T2 on its, one line in: under the floor, 10.8 m round  (${onT2.slice(0, 240)})`);
+  eq(await inspected(g.centre('D/H/C/c4')), 'c4', 'a rack inside the trays is still picked on its tile');
+  // Pixels: the tray's band is tinted; the floor in the middle, inside both, is not.
+  const middle = g.boxOf('D/H/C/c4');
+  const floorPx = await pixelAt(g.toScreen(middle.x + middle.w * 1.5 + 2, middle.y + middle.h / 2));
+  const bandPx = await pixelAt(westOf(t1));
+  ok(unlike(bandPx, floorPx) > 12, `T1's band is tinted  (${bandPx}, the floor ${floorPx})`);
+
+  // From the front: no tray, and the racks where they would be without one.
+  const drawnWith = await (async () => {
+    await key('p');
+    await page.waitForTimeout(300);
+    await key('0');
+    await page.waitForTimeout(300);
+    return drawnCount();
+  })();
+  eq((await planButton()).text, 'Plan view', 'from the front');
+  const f = await geometryOf(TRAY_HALL, false);
+  eq([f.boxOf('D/H/T1'), f.boxOf('D/H/T2')], [null, null], 'worked out with the modules, neither tray is drawn from the front');
+  eq(await inspected(f.centre('D/H/C/c4')), 'c4', 'and the page picks c4 where it stands');
+  const bare = TRAY_HALL.split('\n').filter((l) => !/perimeter=/.test(l)).join('\n');
+  const nf = await geometryOf(bare, false);
+  eq(f.boxOf('D/H/C/c7'), nf.boxOf('D/H/C/c7'), 'the trays take no room: c7 is where it is in the hall without them');
+  await openLayout(bare);
+  await key('0');
+  await page.waitForTimeout(300);
+  eq(await drawnCount(), drawnWith, 'and the page draws as many from the front without them as with them');
+}, { url: '?layout=examples/tiles.dc&view=plan' });
+
 // Hot and cold aisles from the front (DV-026): the same aisles as from above,
 // tinted in the gaps where their empty rows of tiles are drawn, a line of
 // racks tall. Where each is drawn is worked out with the viewer's own modules
@@ -4454,6 +4536,8 @@ await test('Export plan: the tile rooms as a DXF, a PDF and an SVG sheet', async
   const pdf = await exportPlan('pdf');
   eq(pdf.name, 'HC42-floor-plan.pdf', 'and the PDF');
   ok(pdf.text === toPDF(plan), 'byte for byte the module’s PDF');
+  ok(/\n8\nTRAYS\n/.test(dxf.text) && dxf.text.includes('\nDATA TRAY (PT1) 300 L=19200\n') && svg.text.includes('<g id="trays"'),
+     'with the example\'s cable tray on its layer, named with its width and its run');
 
   // Results, the filter and the view change nothing.
   await drop('r.tsv', '!test temp_c unit=C\ntemp_c\tAI_HC_42_R154_73\t61.2\n');

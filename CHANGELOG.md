@@ -12,6 +12,20 @@ command-line tools**. A file that loads today loads on every later 1.x. The
 JavaScript modules are internal: they are read, forked and patched freely, but
 their shapes are not a promise.
 
+## 2.0.1 — 2026-12-04
+
+DV-033 brought up to date with `main`, which took 1.78.0 (DV-032, cable
+trays round the walls) while it waited for review. 2.0.0 and 2.0.1 share one
+pull request, so 2.0.0 is not published on its own: this release carries its
+changes, and is built on 1.78.0.
+
+- Nothing new of its own. A tile room can have both a rack that stands at
+  its front-left tile and a cable tray round its walls, from above, from the
+  front and on paper, and the inspector shows a footprint's `covers` line or
+  a tray's `tray` and `run` lines, whichever applies.
+- `examples/tiles.dc` has both: the spines in row SP, and the overhead tray
+  PT1.
+
 ## 2.0.0 — 2026-12-04
 
 A rack that faces stands its footprint at its front-left tile, flush at its
@@ -64,6 +78,49 @@ differently — see *What changes for a 1.x file* below.
 
 Every other file draws as it did, and `footprint=` on a row, which was
 reported and ignored, now sizes its racks.
+
+## 1.78.0 — 2026-12-04
+
+Cable trays round the walls of a tile room (DV-032): `perimeter=`, with
+`width=` and `level=`.
+
+- **A line of its own directly under a `layout=tiles` room's line, of any
+  kind (`tray`, `ladder` ...), with nothing under it, that says
+  `perimeter=N`** is a cable tray along the Nth line of tiles in from the
+  walls — 1 the line against them — round every corner of the outline, the
+  extent, or, in a room that gives neither, the edge of its grid. It is not
+  broken at a door. `width=` is how wide it is (300 mm unless it says, 25 mm
+  to 3 m) and `level=` where it runs: `overhead` (unless it says) or
+  `underfloor`.
+- **From above** each tray is a tinted band as wide as it is, dashed when
+  overhead and solid under the floor, named with its width along its longest
+  run, over the floor and under the racks. Clicking it shows its depth,
+  width and level, and its run round the room in metres (feet in an
+  imperial room). **From the front it is not drawn.**
+- **On paper** (Export plan, `dcplan`) it is drawn at its real size on two
+  new layers, `TRAYS` and `TRAY-NAMES`, after `NOGO`, named with its width
+  and its run in millimetres (`DATA TRAY (PT1) 300 L=76800`), and the
+  sheet's notes say how a tray is drawn. The DXF layer table and the PDF's
+  layers list the two in every drawing, so `RACKS` and every layer after it
+  are two further down the list than before.
+- A `perimeter=` that cannot be read is read as 1; a `width=` or `level=`
+  that cannot be read is reported and the default used; `grid=`, `tile_row=`,
+  `tile_col=`, `footprint=` and `shift=` on a tray are reported and ignored;
+  a tray deeper than the floor, or in a room with nothing to go round, is
+  reported and not drawn. `perimeter=` on a rack, a row, a line with lines
+  under it, or a line in a row or a rack is reported and ignored; outside a
+  tile room it is a note.
+- `perimeter=` does not inherit, a `#~detail` line may not set it, and
+  `dccompact` keeps it, `width=` and `level=` on their lines. The editor
+  completes all three and the Syntax panel shows them. `examples/tiles.dc`
+  has an overhead tray, PT1.
+- **One kind of line reads differently**: a leaf line directly under a tile
+  room with `perimeter=` on it was a device with no tile, drawn beside the
+  grid; it is now a tray. A file without `perimeter=` draws exactly as
+  before.
+- Not done: what stands under a tray is not checked, and no cable is routed
+  along one.
+- Built on 1.77.1 (DV-028).
 
 ## 1.77.1 — 2026-12-04
 

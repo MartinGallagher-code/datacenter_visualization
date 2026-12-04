@@ -19,7 +19,7 @@ hostnames on request.
 
 No build step, no dependencies, no server-side anything. Static files only.
 
-Current version **2.0.0** — see [CHANGELOG.md](CHANGELOG.md). One number
+Current version **2.0.1** — see [CHANGELOG.md](CHANGELOG.md). One number
 covers the viewer, the file formats and the tools; the formats are the
 compatibility promise, so a file that loads today loads on every later 2.x
 ([how a release is cut](docs/releasing.md)). 2.0.0 is the one change from
@@ -941,6 +941,68 @@ nothing under it:
   device in it. A `node` is the one exception, as before: one outside a
   rack stands on its tile whatever is under it.
 
+#### Cable trays round the walls: `perimeter=`
+
+The cables come into a hall along a tray, or a ladder rack, that runs round
+its walls, and drop off it into the rows. Write one as a line of its own,
+of any kind (`tray`, `ladder` ...), directly under the room's line, with
+nothing under it, and say which line of tiles in from the walls it runs
+along:
+
+```
+  room HC42 name="Hall HC" layout=tiles tile=600mm extent=A1..Z40 doors=A20
+    tray PT1 name="Data tray" perimeter=1 width=300mm
+    tray PT2 name="Power tray" perimeter=2 width=450mm level=underfloor
+    row R
+      rack AI_HC_42_R154_73 u=48 grid=R154
+```
+
+- **`perimeter=1` is the line of tiles against the walls**, `perimeter=2`
+  the line in from it, and so on: a whole number from 1. The tray runs
+  along the middle of that line of tiles, all the way round, turning at
+  every corner the floor has — an L-shaped [`outline=`](#the-floor-itself-extent-outline-columns-doors-and-nogo)
+  turns at its inside corner too — and it is not broken at a door. It
+  follows the outline, or the extent, or, in a room that gives neither, the
+  edge of the grid its racks and devices make. Two trays are two lines.
+- **`width=` is how wide it is**, with its unit as `tile=` takes one:
+  `width=300mm`, `45cm`, `0.6m`, `12in` — 300 mm where it says nothing,
+  25 mm to 3 m. **`level=` is where it runs**: `overhead`, where it says
+  nothing, or `underfloor`.
+- **From above** ([the plan view](#from-above-the-plan-view)) each tray is a
+  band as wide as it is on tiles of the room's
+  [`tile=`](#how-big-tile-and-footprint) (600 mm where it gives none),
+  tinted in a colour of its own, or its `color=`: outlined dashed when it is
+  overhead and solid when it is under the floor, and named, with its width,
+  along its longest straight run. It is drawn over the floor and under the
+  racks, and is picked like anything else: click it for its depth, its
+  width, its level and its run — how far it goes round the room, in metres
+  (in feet in a room whose `tile=` is in inches or feet).
+- **From the front it is not drawn**: a tray stands on no tile and takes
+  no room beside the grid.
+- **On paper** ([below](#on-paper-the-floor-plan-as-a-drawing-dxf-pdf-and-svg))
+  it is drawn the same way at its real size, on the layers `TRAYS` and
+  `TRAY-NAMES`, named with its width and its run in millimetres, as every
+  dimension on the sheet is (feet and inches in a room whose `tile=` is in
+  inches or feet): the hall above gives `DATA TRAY (PT1) 300 L=76800` and
+  `POWER TRAY (PT2) 450 L=72000`.
+- **What is wrong with one is reported** and the rest drawn: a
+  `perimeter=` that is not a whole number from 1 is read as 1; a `width=`
+  that is not a length, or is outside 25 mm to 3 m, as 300 mm; a `level=`
+  that is neither as overhead; and `grid=`, `tile_row=`, `tile_col=`,
+  `footprint=` or `shift=` on a tray are ignored. A tray deeper in than the
+  floor has lines of tiles, or in a room with nothing to go round, is not
+  drawn. `perimeter=` on a rack, on a row, on a line with lines under it,
+  or on a line in a row or a rack is reported and ignored; outside a
+  `layout=tiles` room it is a note, as an unknown key always is.
+- `perimeter=` does not inherit, a `#~detail` line may not set it, and
+  `dccompact` keeps it on its line; `width=` and `level=` may come from a
+  `model` or a details line. What stands under a tray is not checked, and
+  no cable is routed along one.
+- **A line written this way read differently before 1.78.0**: directly
+  under a tile room, with nothing under it, it was a device with no tile,
+  drawn beside the grid. A room without `perimeter=` on any line draws
+  exactly as before.
+
 #### On paper: the floor plan as a drawing (DXF, PDF and SVG)
 
 The plan view is a picture of the screen: the viewer's colours, what is in
@@ -994,8 +1056,11 @@ What is on it, room by room:
   round the outline, each door an opening in its wall with its leaf and
   swing (two leaves from a door two tiles wide), a door on no wall a tile
   marked DOOR; each column a filled square with a cross; tiles kept clear
-  hatched and named NO-GO; and [equipment on the floor](#equipment-on-the-floor-a-device-at-its-tile)
-  its footprint, with its name and its `role=` (or kind) under it.
+  hatched and named NO-GO; [equipment on the floor](#equipment-on-the-floor-a-device-at-its-tile)
+  its footprint, with its name and its `role=` (or kind) under it; and each
+  [cable tray](#cable-trays-round-the-walls-perimeter) a band as wide as it
+  is round the walls, dashed overhead and solid under the floor, named with
+  its width and its run (`DATA TRAY (PT1) 300 L=76800`).
 - **Round it**: the row letters down both sides and the tile numbers along
   the top and bottom, each on its tile (every 2nd, 5th, 10th ... where the
   tiles are too small on paper for every one); the overall dimensions, in
@@ -1051,7 +1116,7 @@ What is on it, room by room:
   gives the same file, but for the date in the title block. Nothing changes
   in the `.dc` format, and the canvas draws as it did.
 - **The DXF's layers**: `SHEET`, `GRID`, `AISLES-COLD`, `AISLES-HOT`, `NOGO`,
-  `COLUMNS`, `RACKS`, `RACK-FRONTS`, `EQUIPMENT`, `WALLS`, `DOORS`,
+  `TRAYS`, `TRAY-NAMES`, `COLUMNS`, `RACKS`, `RACK-FRONTS`, `EQUIPMENT`, `WALLS`, `DOORS`,
   `RACK-NAMES`, `EQUIPMENT-NAMES`, `GRID-LABELS`, `DIMENSIONS`,
   `ROOM-NAMES`, `SCALE`, `NOTES` and `TITLE`, each with a colour of its own.
   The frame and title block are drawn in model space at the scale, so
