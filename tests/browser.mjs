@@ -3759,8 +3759,7 @@ await test('the editor’s line is highlighted on the floor plan and in the tree
   });
   const inspected = () => page.evaluate(() => document.querySelector('#inspector h3')?.textContent || '');
   const picks = () => page.evaluate(() => [...document.querySelectorAll('#inspector .pick')].map((p) => p.textContent));
-  const settle = () => page.waitForTimeout(200);
-  const press = async (k) => { await page.keyboard.press(k); await settle(); };
+  const press = async (k) => { await page.keyboard.press(k); await settle(200); };
   // A real click on a line of the editor, scrolled into view first.
   const clickLine = async (n) => {
     const p = await page.evaluate((n) => {
@@ -3772,7 +3771,7 @@ await test('the editor’s line is highlighted on the floor plan and in the tree
       return { x: r.left + 140, y: r.top + parseFloat(style.paddingTop) + (n - 1) * lh - t.scrollTop + lh / 2 };
     }, n);
     await page.mouse.click(p.x, p.y);
-    await settle();
+    await settle(200);
     eq((await cursor()).line, n, `the click is on line ${n}`);
   };
   // The cursor put at a column of a line: where Home and End would put it,
@@ -3785,7 +3784,7 @@ await test('the editor’s line is highlighted on the floor plan and in the tree
       t.focus();
       t.setSelectionRange(at, at);
     }, [n, col]);
-    await settle();
+    await settle(200);
   };
   const treeRow = (name, nth = 0) => page.locator('#tree .tree-row', {
     has: page.locator('.tree-name', { hasText: new RegExp(`^${name}$`) }),
@@ -3804,7 +3803,7 @@ await test('the editor’s line is highlighted on the floor plan and in the tree
     const model = parseLayout(LIT);
     layout(model.root);
     await key('0');
-    await page.waitForTimeout(300);
+    await settle(300);
     const view = await page.evaluate(() => {
       const c = document.querySelector('#view');
       const r = c.getBoundingClientRect();
@@ -3835,7 +3834,7 @@ await test('the editor’s line is highlighted on the floor plan and in the tree
 
   // A click in the rack line: its four racks, in the tree and on the map.
   await page.click('#btn-edit');
-  await settle();
+  await settle(200);
   let map = await spots();
   await clickLine(lineOf('    # filler 60: enough lines that the editor has to scroll'));
   eq(await lit(), { n: 0, drawn: 0, rows: [], closed: [] }, 'a comment line: nothing');
@@ -3867,18 +3866,18 @@ await test('the editor’s line is highlighted on the floor plan and in the tree
      'along the same line the tree is not drawn again');
   const after = await cursor();
   eq([after.start, after.end, after.focused], [before.start + 2, before.end + 2, true], 'and the cursor is where the keys put it, in the editor');
-  await page.waitForTimeout(300);
+  await settle(300);
   eq(await cursor(), after, 'the tree and the map redrawing leave the cursor and the editor\'s scroll alone');
 
   // A closed rack: its row carries the mark, and the map draws the rack.
   await treeRow('R01').locator('.caret').click();
-  await settle();
+  await settle(200);
   now = await lit();
   eq([now.n, now.drawn, now.rows.length, now.closed], [80, 61, 60, ['R01']],
      'R01 closed: its twenty drawn as the rack, its row marked as holding them');
   eq((await cursor()).line, lineOf(NODES), 'the editor\'s line is kept when it loses the cursor');
   await treeRow('R01').locator('.caret').click();
-  await settle();
+  await settle(200);
   eq((await lit()).drawn, 80, 'opened again: each node drawn');
 
   // Lines that make nothing clear it: a comment, a blank line, a net, a link.
@@ -3894,22 +3893,24 @@ await test('the editor’s line is highlighted on the floor plan and in the tree
     t.focus();
     t.setSelectionRange(at(a) + 2, at(b) + 3);
   }, [lineOf(RACK), lineOf(TOR)]);
-  await settle();
+  await settle(200);
   now = await lit();
   eq([now.n, now.rows.filter((r) => r !== 'tor')], [8, R], 'from the rack line into the tor line: the racks and the tors');
 
   // DV-018 still: a click selects its element's line, and the clicked one
   // stays selected -- u07 is not swapped for u01 -- and nothing loops.
   await treeRow('u07', 2).click();
-  await settle();
+  await settle(200);
   eq(await inspected(), 'u07', 'a click on u07 in the tree selects u07');
   eq([(await cursor()).line, (await lit()).n], [lineOf(NODES), 80], 'its line in the editor, and the line\'s eighty lit');
   const steady = [await cursor(), await inspected(), await lit()];
+  // Real time, not settle(200): the point is that nothing goes on happening
+  // after the click, which only time passing can show.
   await page.waitForTimeout(500);
   eq([await cursor(), await inspected(), await lit()], steady, 'half a second later, all as it was: nothing set anything else off');
   map = await spots();
   await page.mouse.click(map.at('D/H/A/R03').x, map.at('D/H/A/R03').y);
-  await settle();
+  await settle(200);
   eq([await inspected(), (await cursor()).line, (await lit()).rows], ['R03', lineOf(RACK), R], 'a click on R03 on the map: R03 selected, its line lit');
 
   // The selection and the picks are the viewer's own: moving the cursor
@@ -3918,7 +3919,7 @@ await test('the editor’s line is highlighted on the floor plan and in the tree
     const row = [...document.querySelectorAll('#tree .tree-row')].find((r) => r.querySelector('.tree-name').textContent === 'R01');
     row.dispatchEvent(new MouseEvent('click', { shiftKey: true, bubbles: true }));
   });
-  await settle();
+  await settle(200);
   eq([await inspected(), await picks()], ['R01', ['1 R01']], 'a Shift-click picks R01');
   await clickLine(lineOf(NODES));
   eq([await inspected(), await picks(), (await lit()).n], ['R01', ['1 R01'], 80], 'the cursor moved to the nodes: R01 still selected and picked');
@@ -3926,12 +3927,12 @@ await test('the editor’s line is highlighted on the floor plan and in the tree
   ok(!(await cursor()).focused, 'Escape gives the keys back to the floor plan');
   eq((await lit()).n, 80, 'and leaves the highlight');
   await page.keyboard.press('f');
-  await page.waitForTimeout(300);
+  await settle(300);
   const b = map.box('D/H/A/R01');
   const want = Math.min(60, Math.max(0.002, Math.min((map.view.w - 48) / b.w, (map.view.h - 48) / b.h)));
   eq(await zoom(), want.toFixed(2), 'f fits the selected rack');
   await page.evaluate(() => document.querySelector('#inspector .picks-head button')?.click());
-  await settle();
+  await settle(200);
 
   // Typing: until the re-parse the highlight stays on what it was, never on
   // what the line number would be in the old text; after it, it is the
@@ -3940,14 +3941,14 @@ await test('the editor’s line is highlighted on the floor plan and in the tree
   await page.keyboard.insertText('    # one more line\n');
   await press('ArrowDown');
   eq(await lit(), { n: 4, drawn: 4, rows: R, closed: [] }, 'typed, before the re-parse: still the racks, not the line below in the old text');
-  await page.waitForTimeout(500);
+  await settle(500);
   LIT = await page.evaluate(() => document.querySelector('#editor-text').value);
   lines = LIT.split('\n');
   eq((await cursor()).line, lineOf(TOR), 'the cursor is on the tor line of the new text');
   eq((await lit()).rows, ['tor', 'tor', 'tor', 'tor'], 'after the re-parse: the tors, the cursor\'s line now');
   await caretTo(lineOf(S1), 99);
   await page.keyboard.insertText('\n      rack Z u=42');
-  await page.waitForTimeout(600);
+  await settle(600);
   eq(await lit(), { n: 1, drawn: 1, rows: ['Z'], closed: [] }, 'a rack line typed: once parsed, the new rack');
 
   // Completions take the arrow keys while they are open, and the cursor
@@ -3958,7 +3959,7 @@ await test('the editor’s line is highlighted on the floor plan and in the tree
   await caretTo(lineOf('      rack Z u=42'), 99);
   await page.keyboard.insertText('\n');
   await page.keyboard.type('        no');
-  await settle();
+  await settle(200);
   ok(await page.evaluate(() => !document.querySelector('.suggest').hidden), 'typing opens the completions');
   const typing = await cursor();
   await press('ArrowDown');
@@ -3977,22 +3978,22 @@ await test('the editor’s line is highlighted on the floor plan and in the tree
   // nothing is thrown.
   await page.fill('#filter', 'n1');
   await page.check('#opt-hide');
-  await page.waitForTimeout(400);
+  await settle(400);
   await clickLine(lineOf(NODES));
   now = await lit();
   eq([now.n, now.drawn, now.rows], [80, 0, []], 'hidden by the filter: lit, none drawn, no rows');
   await page.uncheck('#opt-hide');
   await page.fill('#filter', '');
-  await page.waitForTimeout(400);
+  await settle(400);
   eq((await lit()).drawn, 80, 'the filter cleared: drawn again');
 
   // Closing the editor clears it; opening it again lights the line the
   // cursor was left on.
   await page.click('#editor-close');
-  await settle();
+  await settle(200);
   eq(await lit(), { n: 0, drawn: 0, rows: [], closed: [] }, 'the editor closed: nothing highlighted');
   await page.click('#btn-edit');
-  await settle();
+  await settle(200);
   eq((await lit()).n, 80, 'opened again: the nodes, where the cursor was');
 });
 
@@ -4015,11 +4016,11 @@ await test('the editor’s line is highlighted in the plan view', async () => {
       t.focus();
       t.setSelectionRange(at, at);
     }, n);
-    await page.waitForTimeout(200);
+    await settle(200);
   };
   await openLayout(TILES);
   await page.click('#btn-edit');
-  await page.waitForTimeout(200);
+  await settle(200);
   const servers = lineOf('        node s[01..04] role=server name={rack}-{id}');
   const tray = lineOf('    tray PT1 name="Data tray" perimeter=1 width=300mm');
   await toLine(servers);
@@ -4027,7 +4028,7 @@ await test('the editor’s line is highlighted in the plan view', async () => {
   await toLine(tray);
   eq(await status(), [1, 0], 'from the front a tray is not drawn, so neither is its highlight');
   await key('p');
-  await page.waitForTimeout(400);
+  await settle(400);
   eq(await status(), [1, 1], 'from above, the tray\'s band');
   await toLine(servers);
   eq(await status(), [4, 1], 'from above, the rack seen from above stands for its four servers');
@@ -4039,7 +4040,7 @@ await test('the editor’s line is highlighted in the plan view', async () => {
 await test('the editor’s line on mega.dc: 204,800 servers, no pause', async () => {
   await page.waitForFunction(() => /255,679 elements/.test(document.querySelector('#statusinfo').textContent), null, { timeout: 60000 });
   await page.click('#btn-edit');
-  await page.waitForTimeout(300);
+  await settle(300);
   const frames = () => page.evaluate(async () => {
     const c = document.querySelector('#view');
     const r = c.getBoundingClientRect();
@@ -5376,7 +5377,7 @@ const colourKey = () => page.evaluate(() => [...document.querySelectorAll('#colo
   .map((r) => [r.querySelector('.colour-name').firstChild.textContent, r.querySelector('.colour-count').textContent]));
 const colourBy = async (value) => {
   await page.selectOption('#colour-by select', value);
-  await page.waitForTimeout(300);
+  await settle(300);
 };
 // A point in a device clear of its outline and of the name in its middle.
 const inDevice = (g, key) => {
@@ -5388,7 +5389,7 @@ await test('colour by: the floor, the key, the inspector and the tree, and off a
   eq(await page.evaluate(() => document.querySelector('#colour-by').children.length), 0, 'with no layout, there is no Colour by section');
   await openLayout(COLOUR_HALL);
   await key('0');
-  await page.waitForTimeout(300);
+  await settle(300);
   const g = await geometryOf(COLOUR_HALL, false);
   const before = await canvasImage();
   const plain = await pixelAt(inDevice(g, 'D/A/r1/u3'));
@@ -5425,7 +5426,7 @@ await test('colour by: the floor, the key, the inspector and the tree, and off a
   // The inspector says where a colour comes from.
   const said = async (key) => {
     await page.mouse.click(...Object.values(inDevice(g, key)));
-    await page.waitForTimeout(250);
+    await settle(250);
     return page.evaluate(() => document.querySelector('#inspector .colour-from')?.textContent || '');
   };
   eq(await said('D/A/r1/u3'), 'role=server (colour by role)', 'the inspector: a server’s colour is its group’s');
@@ -5433,25 +5434,25 @@ await test('colour by: the floor, the key, the inspector and the tree, and off a
 
   // The other theme: the same slots, stepped for the light floor.
   await page.click('#btn-theme');
-  await page.waitForTimeout(300);
+  await settle(300);
   ok(close(await pixelAt(inDevice(g, 'D/A/r1/u3')), GROUP_COLORS.light[0]), 'light theme: a server is in the light step of the same colour');
   eq(await page.evaluate(() => document.querySelector('#colour-by input[type=color]').value), GROUP_COLORS.light[0], 'and the key says so');
   await page.click('#btn-theme');
-  await page.waitForTimeout(300);
+  await settle(300);
   ok(close(await pixelAt(inDevice(g, 'D/A/r1/u3')), GROUP_COLORS.dark[0]), 'dark again, the dark one');
 
   // Readings paint over every other colour: the groups step aside.
   await drop('reading.tsv', '!test alpha unit=A\nalpha\tD/A/r1/u3\t21\nalpha\tD/A/r1/u4\t25\n');
-  await page.waitForTimeout(500);
+  await settle(500);
   await page.locator('#overlays .overlay-head input[type=checkbox]').first().check();
-  await page.waitForTimeout(300);
+  await settle(300);
   const read = await pixelAt(inDevice(g, 'D/A/r1/u3'));
   ok(!close(read, GROUP_COLORS.dark[0]), `with an overlay shown, a server is drawn in its reading’s colour  (${read})`);
   ok(close(await pixelAt(inDevice(g, 'D/A/r1/u5')), CANVAS.leafFill), 'and one with no reading plain, not in its group’s colour');
   ok(/Not drawn while an overlay is shown/.test(await page.evaluate(() => document.querySelector('#colour-by').innerText)),
      'the Colour by section says the groups are not drawn while an overlay is');
   await page.click('#overlays .btnrow button');                 // Hide all
-  await page.waitForTimeout(300);
+  await settle(300);
   ok(close(await pixelAt(inDevice(g, 'D/A/r1/u5')), GROUP_COLORS.dark[0]), 'the overlays hidden, the groups are back');
 
   // A colour chosen by hand: drawn, kept, and given back with Reset.
@@ -5460,18 +5461,18 @@ await test('colour by: the floor, the key, the inspector and the tree, and off a
     input.value = '#ff0000';
     input.dispatchEvent(new Event('change', { bubbles: true }));
   });
-  await page.waitForTimeout(300);
+  await settle(300);
   ok(close(await pixelAt(inDevice(g, 'D/A/r1/u5')), '#ff0000'), 'servers given red in the key are drawn red');
   eq(await page.evaluate(() => JSON.parse(localStorage.getItem('dcviewer.colours'))), { role: { server: '#ff0000' } }, 'and it is kept');
   ok(close(await pixelAt(inDevice(g, 'D/B/s/leaf2')), GROUP_COLORS.dark[0]), 'leaf takes the first automatic colour, which server no longer holds');
-  await page.goto(`${base}?layout=fx/colour.dc&colorby=role`, { waitUntil: 'networkidle' });
-  await page.waitForTimeout(400);
+  await open('?layout=fx/colour.dc&colorby=role');
+  await settle(400);
   await key('0');
-  await page.waitForTimeout(300);
+  await settle(300);
   eq(await page.evaluate(() => document.querySelector('#colour-by select').value), 'role', '?colorby=role opens coloured by role');
   ok(close(await pixelAt(inDevice(g, 'D/A/r1/u5')), '#ff0000'), 'and next visit, the servers are still red');
   await page.click('#colour-by .btnrow button');                // Reset colours
-  await page.waitForTimeout(300);
+  await settle(300);
   ok(close(await pixelAt(inDevice(g, 'D/A/r1/u5')), GROUP_COLORS.dark[0]), 'Reset colours: the first colour again');
   eq(await page.evaluate(() => JSON.parse(localStorage.getItem('dcviewer.colours'))), {}, 'and nothing kept');
 });
@@ -5483,10 +5484,10 @@ await test('colour by: ?colorby= that no device has, and the plan view', async (
   ok(/No device has nosuch=/.test(await page.evaluate(() => document.querySelector('#colour-by').innerText)), 'and the section says so');
 
   // From above, a rack is one block: the colour of the group most of its devices are in.
-  await page.goto(`${base}?layout=examples/tiles.dc&view=plan&colorby=role`, { waitUntil: 'networkidle' });
-  await page.waitForTimeout(400);
+  await open('?layout=examples/tiles.dc&view=plan&colorby=role');
+  await settle(400);
   await key('0');
-  await page.waitForTimeout(300);
+  await settle(300);
   const text = readFileSync(join(root, 'examples/tiles.dc'), 'utf8');
   const g = await geometryOf(text, true);
   const rack = g.model.all.find((el) => el.kind === 'rack' && el.children.filter((c) => c.attrsEff.role === 'server').length > 1);

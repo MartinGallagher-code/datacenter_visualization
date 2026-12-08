@@ -17,21 +17,23 @@ their shapes are not a promise.
 DV-037: CI finishes in about a third of the time it took. Tests and CI
 only: nothing in the viewer, the formats or the tools changes.
 
-- **The browser tests wait for the page, not the clock.** The suite's 414
+- **The browser tests wait for the page, not the clock.** The suite's 453
   fixed pauses after an action (200 ms to 1.2 s each, two thirds of its
-  time) are `settle()` now. The page counts the work it still has to do:
-  the timers its own modules set, its fetches, and the files and responses
-  it is still reading. The test goes on once there has been none for two
-  frames in a row, so what that work changed has been drawn too. Each old
+  time) are `settle()` now, DV-031's and DV-036's tests among them. The
+  page counts the work it still has to do: the timers its own modules set,
+  its fetches, and the files and responses it is still reading. The test
+  goes on once there has been none for two frames in a row, so what that
+  work changed has been drawn too. Each old
   pause is kept as the longest it will wait, so a page that never goes
   quiet is waited on as long as before and never longer.
 - **Each test opens the page the same way**, instead of with
   `networkidle`, which waits half a second after the last request on every
   one of the suite's hundred-odd loads. The page comes up once with
   `networkidle` still, before any test, as before.
-- **Three pauses stay real**, where real time passing is the point: live
-  reload's interval, twice, and the check that a tile room with nothing in
-  it saves no file.
+- **Four pauses stay real**, where real time passing is the point: live
+  reload's interval, twice, the check that a tile room with nothing in it
+  saves no file, and DV-036's check that nothing goes on happening after a
+  click selects an element's line.
 - **The suite says where its time went**: at the end, the time spent
   opening the page, letting it settle and in fixed pauses, and its five
   slowest tests. `BROWSER_TIMING=1` also lists any wait that never saw the
