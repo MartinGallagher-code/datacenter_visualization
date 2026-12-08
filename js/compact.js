@@ -60,7 +60,7 @@ export const STANDARD_KEYS = new Set([
   'id', 'name', 'u', 'w', 'at', 'cols', 'dir', 'gap', 'align', 'size', 'seq', 'if', 'cables', 'label', 'model',
   'gbps', 'pps', 'buffer', 'ports', 'breakout', 'latency', 'stream', 'cpugbps', 'rxcost', 'busy', 'cores', 'addr',
   'nic_gbps', 'uplinks', 'uplink_gbps', 'color', 'role', 'layout', 'tile_start', 'tile_row', 'tile_col', 'grid', 'cell',
-  'spread', 'tile', 'footprint', 'facing', 'shift', 'extent', 'outline', 'columns', 'doors', 'nogo',
+  'spread', 'tile', 'footprint', 'facing', 'flush', 'shift', 'extent', 'outline', 'columns', 'doors', 'nogo',
   'perimeter', 'width', 'level',
 ]);
 export const STANDARD_TAGS = new Set(['switch']);

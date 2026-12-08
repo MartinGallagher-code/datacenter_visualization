@@ -755,12 +755,13 @@ function tileLayout(room, kids, isVisible, plan) {
   // The top-left corner of a rack `w` x `h` seen from above, on the tiles its
   // footprint covers (parse.js coverFrom): against the edges of them that
   // flushOf says -- its back and its left side, seen from its face, for a
-  // rack that says which way it faces (DV-033); the corner nearest tile A1
-  // otherwise. A footprint smaller than its tiles leaves the rest as floor.
+  // rack that says which way it faces (DV-033), or the end and side its
+  // flush= names (DV-038); the corner nearest tile A1 otherwise. A footprint
+  // smaller than its tiles leaves the rest as floor.
   const planAt = (el, w, h) => {
     const { r0, c0, r1, c1 } = el.cover;
     const cell = cellOf({ row: t.flipY ? r1 : r0, col: t.flipX ? c1 : c0 });
-    const f = flushOf(el.kind === 'rack' ? el.facing : null, t.flipX, t.flipY);
+    const f = el.kind === 'rack' ? flushOf(el.facing, t.flipX, t.flipY, el.flush) : flushOf(null, t.flipX, t.flipY);
     return {
       x: f.right ? cell.x + (c1 - c0 + 1) * colPitch - colGap - w : cell.x,
       y: f.bottom ? cell.y + (r1 - r0 + 1) * rowPitch - rowGap - h : cell.y,
