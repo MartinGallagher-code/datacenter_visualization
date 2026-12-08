@@ -12,6 +12,38 @@ command-line tools**. A file that loads today loads on every later 1.x. The
 JavaScript modules are internal: they are read, forked and patched freely, but
 their shapes are not a promise.
 
+## 2.3.0 — 2026-12-08
+
+DV-038: `flush=` says where in its tiles a rack smaller than them stands.
+Until now a rack that faces always stood with its back on the far edge of
+its tiles and its left side on their left edge (2.0.0, DV-033), and
+nothing in a file could put it anywhere else.
+
+- **`flush=left|right`, `flush=front|back`, or one of each**, as
+  `flush=front-right` (`-` or `,` between them, either way round). Left
+  and right are the rack's own, seen from its face: facing south,
+  `flush=right` stands it on the east edge of its tiles and leaves the
+  floor to its west. `front` puts its front on the near edge, by the
+  aisle, and leaves the floor behind it. Without it, a rack stands as it
+  did: on its back and its left side.
+- **On a rack, or on a row, a room, the dc or any line above it**, each
+  half on its own: a rack takes its side from the nearest line, its own
+  first, that names `left` or `right`, and its end from the nearest that
+  names `front` or `back`. A row's `flush=right` keeps the front or back
+  its room says.
+- **The plan view and Export plan / `dcplan` both draw it.** The tiles a
+  rack covers, its front-left tile, one rack per tile, the hot and cold
+  aisles and the front view do not change. A file with no `flush=`, or with
+  `flush=left`, `back` or `back-left`, draws exactly as before.
+- **It needs `facing=`.** A rack that does not face stands at the corner
+  of its tiles nearest A1 whatever `flush=` says, and that is reported
+  once, on the line that wrote the `flush=`.
+- A value that cannot be read is reported on its line and ignored; on a
+  line inside a rack, or on a device on the floor, it is reported and
+  ignored. A `#~detail` line may not set it, `dccompact` keeps it on its
+  line, and the inspector shows a rack's `flush=` and the line each half
+  comes from. The editor completes it and its Syntax panel lists it.
+
 ## 2.2.1 — 2026-12-08
 
 DV-037: CI finishes in about a third of the time it took. Tests and CI

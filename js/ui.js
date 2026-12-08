@@ -4036,6 +4036,18 @@ export function renderInspector(state, host, actions) {
     structural.append(el('dt', null, 'covers'));
     structural.append(el('dd', null, parts.join(' · ')));
   }
+  // Where in those tiles it stands (DV-038): the end and the side flush=
+  // names, and each line it takes them from that is not its own (its own is
+  // among its attributes above) -- or that it cannot, with no face.
+  if (node.kind === 'rack' && node.cover && node.span && node.flush) {
+    const f = node.flush;
+    const lines = [...new Set([f.depthFrom, f.sideFrom].filter((p) => p && p !== node))];
+    const parts = node.facing ? [`its ${f.depth || 'back'} and its ${f.side || 'left'} side on the edges of its tiles`] : [];
+    for (const p of lines) parts.push(`flush=${p.attrs.flush} from ${p.kind} ${p.name}`);
+    if (!node.facing) parts.push('not used: it has no facing=, so it stands at the corner nearest tile A1');
+    structural.append(el('dt', null, 'flush'));
+    structural.append(el('dd', null, parts.join(' · ')));
+  }
   // A cable tray round the walls (DV-032): which line of tiles it runs on,
   // how wide it is, overhead or under the floor, and how long it is round
   // the room -- for ordering it -- or why it is not drawn.

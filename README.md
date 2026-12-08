@@ -19,7 +19,7 @@ hostnames on request.
 
 No build step, no dependencies, no server-side anything. Static files only.
 
-Current version **2.2.1** — see [CHANGELOG.md](CHANGELOG.md). One number
+Current version **2.3.0** — see [CHANGELOG.md](CHANGELOG.md). One number
 covers the viewer, the file formats and the tools; the formats are the
 compatibility promise, so a file that loads today loads on every later 2.x
 ([how a release is cut](docs/releasing.md)). 2.0.0 is the one change from
@@ -312,6 +312,8 @@ made either. A condition that cannot be read is reported and ignored, and
   [`spread`](#as-wide-as-the-parent-spread) is the one layout key that does,
   and [`facing`](#which-way-racks-face-facing-and-hot-and-cold-aisles),
   which way a rack's front is, inherits too: on a row, it is every rack's in it.
+  So does [`flush`](#where-in-its-tiles-a-rack-stands-flush), where in its
+  tiles a rack stands, each of its two halves on its own.
   So, in its own way, does [`footprint`](#how-big-tile-and-footprint): on a
   row or a room, it is the floor every rack in it covers that does not give
   its own.
@@ -771,6 +773,8 @@ put the real sizes in:
   tile's own left edge, so what it leaves of a tile is at its front (and to
   its right). R154, 1070 mm deep, has its back on the top edge of Q154 and
   leaves 130 mm of R154 in front of it, whatever corner `tile_start=` names.
+  [`flush=`](#where-in-its-tiles-a-rack-stands-flush) puts it against the
+  other side, or its front on the near edge, instead.
   One that does not face is drawn from the corner of its tile nearest A1.
   The grid reaches as far as the farthest footprint, a closed row covers
   its racks' footprints, and a rack drawn beside the grid (it has no tile)
@@ -873,6 +877,63 @@ into. `facing=` says it, on a rack or once on its row:
   line; a [`model`](#device-models-a-datasheet-written-once) line may give it.
 - In `examples/tiles.dc` rows R and T face each other across the empty row S,
   which both views mark as a cold aisle.
+
+#### Where in its tiles a rack stands: `flush=`
+
+A rack smaller than the tiles it covers leaves some of them as floor. A rack
+that [faces](#which-way-racks-face-facing-and-hot-and-cold-aisles) stands
+with its back on the far edge of its tiles and its left side on their left
+edge, so the floor it leaves is in front of it and on its right.
+`flush=` stands it against the other side, or the other end, instead:
+
+```
+  room HC42 name="Hall HC" layout=tiles tile=600mm flush=front
+    row R facing=south footprint=800x1000mm flush=right
+      rack AI_HC_42_R154_73 u=48 grid=R154
+      rack AI_HC_42_R156_74 u=48 grid=R156 flush=left
+```
+
+- **`flush=` names the side and the end of a rack that stand on the edges of
+  its tiles, seen from its face**: `left` or `right`, `front` or `back`, or
+  one of each with `-` or `,` between them, either way round:
+  `flush=front-right`. Without it a rack stands on its back and its left
+  side, as above. Left and right are the rack's own, looking at its face,
+  as its front-left tile is: facing south, `flush=right` stands it against
+  the east edge of its tiles and leaves the floor to its west; facing north,
+  against the west edge; facing east, the top edge; facing west, the bottom
+  edge. `front` puts its front on the near edge of its tiles, by the aisle,
+  and leaves the floor behind it. Case does not matter.
+- **On a row, a room, the dc or any line above a rack, it is every rack's
+  beneath it, each half on its own.** A rack takes its side from the nearest
+  line that names `left` or `right`, its own line first, and its end from the
+  nearest that names `front` or `back`. So a row's `flush=right` keeps the
+  front or back its room says. In the example, R154 stands front-right: its
+  front from the room and its right side from its row. R156's own
+  `flush=left` wins over its row's side, and it keeps the room's front. A
+  [`model`](#device-models-a-datasheet-written-once) line may give it, as it
+  may any value; a rack whose own line gives `flush=` takes none of its
+  model's.
+- **Only where a rack stands in its tiles moves.** The tiles it covers, its
+  front-left tile, one rack per tile, the hot and cold aisles and the front
+  view are all as they were, and a rack that fills its tiles exactly does not
+  move at all. A file with no `flush=`, or with `flush=left`, `back` or
+  `back-left`, draws exactly as before. [On paper](#on-paper-the-floor-plan-as-a-drawing-dxf-pdf-and-svg)
+  a rack stands where the plan view draws it.
+- **It needs `facing=`.** Left and front mean nothing with no face to see
+  them from, so a rack that does not say which way it faces stands at the
+  corner of its tiles nearest A1, whatever `flush=` says. That is reported
+  once, on the line that wrote the `flush=`, naming the first rack that takes
+  it there.
+- **The inspector shows it**, for a rack with a footprint: `flush  its front
+  and its right side on the edges of its tiles · flush=front from room Hall HC
+  · flush=right from row R`, naming each line a half comes from when it is
+  not the rack's own (its own is among its attributes).
+- A value that is not one of those words, or that names two sides or two
+  ends, is reported on its line and ignored, as if it were not written: the
+  rack takes the next line's above it. On a line inside a rack, or on a
+  device on the floor, it is reported and ignored; outside a tile room it
+  draws nothing. A `#~detail` line may not set it, and `dccompact` keeps it
+  on its line.
 
 #### Moving what is on the floor: `shift=`
 
@@ -1191,7 +1252,9 @@ What is on it, room by room:
   nothing, which the sheet's notes say — and a rack is its
   [`footprint=`](#how-big-tile-and-footprint) on the tiles it covers, from
   its front-left tile if it faces and from the corner nearest A1 if not,
-  flush at its back as the plan view draws it. So a rack with
+  flush at its back, or where its
+  [`flush=`](#where-in-its-tiles-a-rack-stands-flush) says, as the plan view
+  draws it. So a rack with
   `footprint=800x1200mm` measures 800 x 1200 in the
   file, and racks on neighbouring tiles touch, with none of the plan view's
   gap between them. Tile A1 is where the viewer draws it, and north is the

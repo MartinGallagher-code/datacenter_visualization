@@ -4844,6 +4844,55 @@ await test('footprint= from a row, each rack flush at its back', async () => {
      `the inspector shows the tiles s1 covers, its front-left tile, and the row its footprint comes from  (${text.slice(0, 400).replace(/\n/g, ' | ')})`);
 }, { url: '?layout=examples/tiles.dc&view=plan' });
 
+// Where in its tiles a rack stands, flush= (DV-038): racks 800 mm wide and
+// 1000 mm deep on 600 mm tiles, each covering two tiles by two. Row N says
+// flush=right, so each rack in it stands on the right edge of its tiles, seen
+// from its face -- facing south, the east edge -- and leaves its 400 mm of
+// floor on its left; the room says flush=front, so each front is on the near
+// edge of its tiles and the 200 mm left over is behind it. n2's own
+// flush=left wins over its row's side, and keeps the room's front.
+const SIDE_HALL = [
+  'dc D',
+  '  room H name="Hall" layout=tiles tile=600mm extent=A1..E6 flush=front',
+  '    row N facing=south footprint=800x1000mm flush=right',
+  '      rack n1 u=42 grid=B1',
+  '      rack n2 u=42 grid=B4 flush=left',
+].join('\n');
+
+await test('flush=: a rack against the right edge and the front of its tiles', async () => {
+  await openLayout(SIDE_HALL);
+  eq(await page.evaluate(() => document.querySelector('#editor-warnings').textContent), '', 'flush= on a room, a row and a rack loads with no warning');
+  eq((await planButton()).text, 'Front view', 'still from above');
+  await key('0');
+  await settle(300);
+  const { RACK_W } = await import(join(root, 'js/layout.js'));
+  const g = await geometryOf(SIDE_HALL, true);
+  const room = g.boxOf('D/H');
+  const { grid } = g.model.byKey.get('D/H').tileView;
+  const tile = (i, j) => ({ x: room.x + grid.x + j * grid.colPitch, y: room.y + grid.y + i * grid.rowPitch, w: RACK_W, h: RACK_W });
+  const [n1, n2] = ['D/H/N/n1', 'D/H/N/n2'].map((k) => g.boxOf(k));
+  const near = (a, b) => Math.abs(a - b) < 1e-6;
+  const [a1, b2, a4, b4] = [tile(0, 0), tile(1, 1), tile(0, 3), tile(1, 3)];
+  ok(near(n1.x + n1.w, b2.x + b2.w) && n1.x > a1.x + 5 && near(n1.y + n1.h, b2.y + b2.h) && n1.y > a1.y + 2,
+     `worked out with the modules, n1's right side is on the east edge of A2 and B2, its front on B's bottom edge, and the floor it leaves is to its west and behind it  (${JSON.stringify(n1)}; A1 at ${a1.x}, ${a1.y}; B2 ending ${b2.x + b2.w}, ${b2.y + b2.h})`);
+  ok(near(n2.x, a4.x) && near(n2.y + n2.h, b4.y + b4.h),
+     `and n2, its own flush=left, stands on the west edge of A4, its front still on B's bottom edge  (${JSON.stringify(n2)}; A4 at ${a4.x})`);
+
+  // On the canvas: inside n1 is rack; the strip it leaves to its west is not.
+  const inN1 = await pixelAt(g.toScreen(n1.x + n1.w / 2, n1.y + n1.h / 2));
+  const west = await pixelAt(g.toScreen((a1.x + n1.x) / 2, n1.y + n1.h / 2));
+  const floor = await pixelAt(g.toScreen(tile(4, 5).x + RACK_W / 2, tile(4, 5).y + RACK_W / 2));
+  ok(unlike(inN1, floor) > 20, `n1 is drawn  (${inN1}; the floor on E6 ${floor})`);
+  ok(unlike(west, inN1) > 20, `and the 400 mm it leaves on its left, to the west, is not rack  (${west} beside n1, ${inN1} in it)`);
+
+  // The inspector: the end and the side it stands on, and the lines they come from.
+  await page.mouse.click(g.centre('D/H/N/n1').x, g.centre('D/H/N/n1').y);
+  await settle(250);
+  const text = await page.evaluate(() => document.querySelector('#inspector').innerText);
+  ok(/^n1/.test(text.trim()) && /flush\s+its front and its right side on the edges of its tiles · flush=front from room Hall · flush=right from row N/.test(text),
+     `the inspector shows where n1 stands in its tiles, and the room and the row each half comes from  (${text.slice(0, 500).replace(/\n/g, ' | ')})`);
+}, { url: '?layout=examples/tiles.dc&view=plan' });
+
 // The floor itself (DV-024): a hall whose line gives its outline -- an L, its
 // corner C7 to D8 cut out -- a column, a door and a strip kept clear, and two
 // CRAH units standing on its floor beside the racks: one a node, one a line

@@ -40,7 +40,7 @@ export const GROUP_KINDS = ['kind', 'name', 'tag'];
 const LAYOUT_KEYS = new Set([
   'id', 'name', 'at', 'u', 'w', 'cols', 'dir', 'gap', 'label', 'size', 'seq', 'align', 'if',
   'layout', 'tile_start', 'tile_row', 'tile_col', 'grid', 'cell', 'tile', 'footprint', 'shift',
-  'extent', 'outline', 'columns', 'doors', 'nogo', 'spread', 'facing', 'color',
+  'extent', 'outline', 'columns', 'doors', 'nogo', 'spread', 'facing', 'flush', 'color',
 ]);
 
 const CONTAINER_KINDS = new Set(['dc', 'room', 'row', 'rack']);

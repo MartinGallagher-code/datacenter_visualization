@@ -637,7 +637,8 @@ function checkFacing(attrs, what, model, line) {
 // NetBox's tile -- and the footprint runs back from it and on to the rack's
 // right. One smaller than the tiles it covers (a real size) is drawn with its
 // back on the far edge of them and its left side on the tile's own left edge,
-// so what it leaves of a tile is at its front and its right.
+// so what it leaves of a tile is at its front and its right -- unless flush=
+// says otherwise (DV-038, below).
 
 /** The line a rack takes its footprint= from: its own, or the nearest above it that has one; null when none. */
 export function footprintFrom(el) {
@@ -677,15 +678,77 @@ export function coverFrom(row, col, rows, cols, facing, flipX, flipY) {
 /**
  * Which edges of the tiles it covers a footprint smaller than them is drawn
  * against, on the page: { right, bottom }, each false for the left or top
- * edge. Facing, its back and its left side seen from its face; otherwise the
- * corner nearest tile A1.
+ * edge. Facing, its back and its left side seen from its face, or the end and
+ * the side `flush` names instead ({ side, depth }, as flushFrom gives it,
+ * DV-038); otherwise the corner nearest tile A1, whatever `flush` says.
  */
-export function flushOf(facing, flipX, flipY) {
-  if (facing === 'south') return { right: false, bottom: false };  // back up the page, left side on the left
-  if (facing === 'north') return { right: true, bottom: true };    // back down the page, left side on the right
-  if (facing === 'east') return { right: false, bottom: true };    // back on the left, left side at the bottom
-  if (facing === 'west') return { right: true, bottom: false };    // back on the right, left side at the top
+export function flushOf(facing, flipX, flipY, flush = null) {
+  const right = !!flush && flush.side === 'right';   // its right side, not its left
+  const front = !!flush && flush.depth === 'front';  // its front, not its back
+  // Each comment is where a facing rack stands without flush=: right takes it
+  // to the other edge across its face, front to the other edge along it.
+  if (facing === 'south') return { right, bottom: front };              // back up the page, left side on the left
+  if (facing === 'north') return { right: !right, bottom: !front };     // back down the page, left side on the right
+  if (facing === 'east') return { right: front, bottom: !right };       // back on the left, left side at the bottom
+  if (facing === 'west') return { right: !front, bottom: right };       // back on the right, left side at the top
   return { right: !!flipX, bottom: !!flipY };
+}
+
+// Where a rack smaller than its tiles stands in them (DV-038): flush= on the
+// rack, or on a row, a room or any line above it, says which of its sides
+// and which of its ends, seen from its face, stand on the edges of its tiles:
+// left or right, front or back, or one of each, as flush=front-right. Each
+// half is found on its own, the way facing= is -- the rack's own line, then
+// the nearest above it that names one -- so a row's flush=right keeps the
+// front or back its room says. Without it a rack stands on its back and its
+// left side, as DV-033 drew it. It needs facing=: left and front mean nothing
+// with no face to see them from, so a rack that does not face stands at the
+// corner nearest A1 whatever flush= says, and that is reported. The tiles a
+// rack covers are the same either way; only where it stands in them moves.
+export const FLUSH_SIDES = ['left', 'right'];
+export const FLUSH_DEPTHS = ['front', 'back'];
+
+/**
+ * A flush= value as { side, depth }: `side` left, right or null, `depth`
+ * front, back or null, at least one of them given. One word of each at most,
+ * with - or , between them, in either order. Null for anything else.
+ */
+export function readFlush(raw) {
+  let side = null;
+  let depth = null;
+  for (const word of String(raw ?? '').trim().toLowerCase().split(/\s*[-,]\s*/)) {
+    if (FLUSH_SIDES.includes(word) && !side) side = word;
+    else if (FLUSH_DEPTHS.includes(word) && !depth) depth = word;
+    else return null;
+  }
+  return { side, depth };
+}
+
+/**
+ * Where a rack stands in its tiles, and what says so: { side, sideFrom,
+ * depth, depthFrom }, each half from the nearest line, its own first, whose
+ * flush= names one -- null for a half none does. Null when no line says.
+ */
+export function flushFrom(el) {
+  let side = null;
+  let sideFrom = null;
+  let depth = null;
+  let depthFrom = null;
+  for (let p = el; p && !(side && depth); p = p.parent) {
+    const f = p.attrs && p.attrs.flush !== undefined ? readFlush(p.attrs.flush) : null;
+    if (!f) continue;
+    if (f.side && !side) [side, sideFrom] = [f.side, p];
+    if (f.depth && !depth) [depth, depthFrom] = [f.depth, p];
+  }
+  return side || depth ? { side, sideFrom, depth, depthFrom } : null;
+}
+
+function checkFlush(attrs, what, model, line) {
+  const raw = attrs.flush;
+  if (raw !== undefined && !readFlush(raw)) {
+    warnOnce(model, `flush\u0000${line}\u0000${raw}`, `line ${line}: ${what}: flush=${raw} is not left, right, front or back, `
+      + 'or one of left and right with one of front and back, as flush=front-right -- ignored, as if it were not written');
+  }
 }
 
 // Moving what stands on the floor (DV-027): shift= on a tile room's line, on
@@ -1297,7 +1360,16 @@ function placeOnTile(el, attrs, what, model, line, leaf = true) {
     } else if (attrs.footprint !== undefined) {
       warnOnce(model, `fnot\u0000${line}`, `line ${line}: ${what}: footprint= is the floor ${which} covers, ${isnt}`);
     }
+    // And so is a line above the racks' flush= (DV-038): one in a rack is not.
+    if (attrs.flush !== undefined && inRack) {
+      warnOnce(model, `flnot\u0000${line}`, `line ${line}: ${what}: flush= is where a rack stands in the tiles it covers, ${isnt}`);
+    }
     return;
+  }
+  // A device on the floor has no face to see its sides from (DV-038).
+  if (device && attrs.flush !== undefined) {
+    warnOnce(model, `flnot\u0000${line}`, `line ${line}: ${what}: flush= is where a rack stands in the tiles it covers, `
+      + `seen from its face, and this ${el.kind} is not a rack -- ignored; a device on the floor stands at the corner of its tiles nearest tile A1`);
   }
   // A device that says nothing of a tile is drawn beside the grid, as it
   // always was, and nothing is said about it.
@@ -1438,6 +1510,21 @@ function placeOnTile(el, attrs, what, model, line, leaf = true) {
   (device ? room.tiles.devices : room.tiles.racks).push(el);
   el.tile = { row, col };
   el.cover = cover;
+  // Where in its tiles it stands (DV-038): flush=, its own or from above.
+  // Seen from its face, so a rack with no facing= cannot use it, and that is
+  // said once, on the line that wrote it, whatever number of racks take it.
+  const flush = kind === 'rack' && el.span ? flushFrom(el) : null;
+  if (flush) {
+    el.flush = flush;
+    for (const from of new Set(facing ? [] : [flush.sideFrom, flush.depthFrom].filter(Boolean))) {
+      warnOnce(model, `flface\u0000${from === el ? line : from.line}`, from === el
+        ? `line ${line}: ${kind} ${what}: flush=${from.attrs.flush} is seen from the rack's face, and it has no facing= -- `
+          + 'ignored: it stands at the corner of its tiles nearest tile A1'
+        : `line ${from.line}: ${from.kind} "${from.id}": flush=${from.attrs.flush} is seen from a rack's face, and rack "${el.id}" `
+          + `(line ${line}) takes it with no facing= -- ignored for it, and for every other rack beneath it with none: `
+          + 'they stand at the corner of their tiles nearest tile A1');
+    }
+  }
   // Where its line put it, and what moved it, for the inspector.
   if (given) {
     el.tileGiven = given;
@@ -1914,6 +2001,7 @@ function materialize(syn, parent, model) {
     checkAlign(attrs, wrote, model, syn.line);
     checkSpread(attrs, wrote, model, syn.line);
     checkFacing(attrs, wrote, model, syn.line);
+    checkFlush(attrs, wrote, model, syn.line);
     checkCables(attrs, wrote, model, syn.line);
     checkNumbers(attrs, wrote, model, syn.line);
     checkNumbers(attrs, wrote, model, syn.line, ELEMENT_REALS, false);
@@ -2056,7 +2144,7 @@ function strayLabels(syntax, model) {
 // What a details line may not set. On an element: what places it, sizes it,
 // numbers it or decides whether it is made at all -- its details say what it
 // is, never where, so the floor plan is the same with or without them. A
-// rack's tile, footprint=, facing= and shift=, its room's layout=, tile_start=,
+// rack's tile, footprint=, facing=, flush= and shift=, its room's layout=, tile_start=,
 // tile= and floor (extent=, outline=, columns=, doors=, nogo=), a cable tray's
 // perimeter= (DV-032), and the cell= an element takes in its parent's grid
 // are where, too. (A tray's width= and level= say what it is, as a datasheet
@@ -2064,7 +2152,7 @@ function strayLabels(syntax, model) {
 // On a cable: its link rule's options, which make the cables.
 export const DETAIL_REFUSED = new Set([
   'id', 'u', 'w', 'at', 'size', 'cols', 'dir', 'gap', 'align', 'seq', 'if', 'cables', 'model',
-  'layout', 'tile_start', 'tile_row', 'tile_col', 'grid', 'cell', 'spread', 'tile', 'footprint', 'facing', 'shift',
+  'layout', 'tile_start', 'tile_row', 'tile_col', 'grid', 'cell', 'spread', 'tile', 'footprint', 'facing', 'flush', 'shift',
   'extent', 'outline', 'columns', 'doors', 'nogo', 'perimeter',
 ]);
 export const CABLE_DETAIL_REFUSED = LINK_OPTS;
@@ -2676,6 +2764,7 @@ const truthy = (value) => {
           checkUnits(child.attrs, what, model, child.line);
           checkColor(child.attrs, what, model, child.line);
           checkFacing(child.attrs, what, model, child.line);
+          checkFlush(child.attrs, what, model, child.line);
           model.models.set(name.toLowerCase(), { name, attrs: { ...child.attrs }, tags: child.tags, line: child.line });
         }
       } else {

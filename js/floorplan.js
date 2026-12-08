@@ -542,15 +542,16 @@ function drawRoom(d, ox, oy, n, add) {
 
   // The racks, each its footprint at its real size on the tiles it covers,
   // against the edges of them flushOf says: its back and its left side, seen
-  // from its face, for a rack that says which way it faces (DV-033); the
-  // corner nearest tile A1 otherwise -- as the plan view draws it.
+  // from its face, for a rack that says which way it faces (DV-033), or the
+  // end and side its flush= names (DV-038); the corner nearest tile A1
+  // otherwise -- as the plan view draws it.
   const footprint = (el) => {
     const { r0, c0, r1, c1 } = el.cover;
     const w = (el.span ? el.span.w : 1) * T;
     const h = (el.span ? el.span.d : 1) * T;
     const x = X(pageCol(t.flipX ? c1 : c0));
     const y = Y(pageRow(t.flipY ? r1 : r0));
-    const f = flushOf(el.kind === 'rack' ? el.facing : null, t.flipX, t.flipY);
+    const f = el.kind === 'rack' ? flushOf(el.facing, t.flipX, t.flipY, el.flush) : flushOf(null, t.flipX, t.flipY);
     return { x: f.right ? x + (c1 - c0 + 1) * T - w : x, y: f.bottom ? y + (r1 - r0 + 1) * T - h : y, w, h };
   };
   const named = (el, b, layer, second = '') => {

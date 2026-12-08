@@ -29,7 +29,7 @@ import {
   DETAIL_REFUSED, FOOTPRINT_TILES, readFootprint, readLength, TILE_MM, tilesCovered, FACINGS, facingOf, facingSide,
   readShift, shiftOf, shiftText,
   FLOOR_KEYS, readTileArea, tileOutside, LAYOUTS,
-  coverFrom, flushOf, footprintFrom,
+  coverFrom, flushOf, footprintFrom, FLUSH_DEPTHS, FLUSH_SIDES, flushFrom, readFlush,
   readTrayDepth, TRAY_LEVELS, TRAY_WIDTH_MM,
 } from '../js/parse.js';
 import { bandOf, erode, lineText, longestRun, outlineOf, runText, trayPath, trayRun } from '../js/trays.js';
@@ -2785,6 +2785,7 @@ const segsOf = (cache, net) => {
 }
 
 // ------------------------- facing footprints, and footprints from above (DV-033)
+// ------------------------- and where in its tiles a rack stands, flush= (DV-038)
 // A rack that says which way it faces stands its footprint at its front-left
 // tile, seen looking at its face -- NetBox's tile -- and it runs back from it;
 // one smaller than its tiles is drawn flush at its back, its left side on its
@@ -2899,6 +2900,172 @@ const segsOf = (cache, net) => {
   const short = compactLayout(hallText).text;
   eq(sameDrawing(short, hallText), null, 'dccompact on a hall whose rows give their racks a footprint draws the same');
   ok(/row R .*footprint=600x1070mm/.test(short) && /row T .*footprint=600x1070mm/.test(short), 'and keeps each footprint= on its row');
+
+  // ----------------------- where in its tiles a rack stands: flush= (DV-038)
+  // Which side and which end of a facing rack smaller than its tiles stand on
+  // their edges, seen from its face: left and back without it, as above. Each
+  // half comes from the nearest line, the rack's own first, that names it.
+  eq(['left', 'Right', 'front', 'back', 'front-right', 'right,front', ' back - left ', 'BACK-RIGHT'].map(readFlush), [
+    { side: 'left', depth: null }, { side: 'right', depth: null }, { side: null, depth: 'front' }, { side: null, depth: 'back' },
+    { side: 'right', depth: 'front' }, { side: 'right', depth: 'front' }, { side: 'left', depth: 'back' }, { side: 'right', depth: 'back' },
+  ], 'readFlush: a side, an end, or one of each, with - or , between them, either way round, in any case');
+  eq(['', 'up', 'east', 'centre', 'left-right', 'front-back', 'front-', '-left', 'front-left-back', 'front right', null, undefined].map(readFlush),
+     Array(12).fill(null), 'and nothing else');
+  eq([FLUSH_SIDES, FLUSH_DEPTHS], [['left', 'right'], ['front', 'back']], 'the two halves and their words');
+  const F = (s) => (s ? readFlush(s) : null);
+  const corner = ({ right, bottom }) => `${bottom ? 'bottom' : 'top'}-${right ? 'right' : 'left'}`;
+  for (const [flipX, flipY] of [[false, false], [true, false], [false, true], [true, true]]) {
+    eq(['south', 'north', 'east', 'west'].map((f) => [null, 'back-left', 'left', 'back', 'right', 'front', 'front-right'].map((s) => corner(flushOf(f, flipX, flipY, F(s))))), [
+      ['top-left', 'top-left', 'top-left', 'top-left', 'top-right', 'bottom-left', 'bottom-right'],
+      ['bottom-right', 'bottom-right', 'bottom-right', 'bottom-right', 'bottom-left', 'top-right', 'top-left'],
+      ['bottom-left', 'bottom-left', 'bottom-left', 'bottom-left', 'top-left', 'bottom-right', 'top-right'],
+      ['top-right', 'top-right', 'top-right', 'top-right', 'bottom-right', 'top-left', 'bottom-left'],
+    ], `flushOf with flush=, flipX ${flipX} flipY ${flipY}: right takes a rack to the far edge across its face, front to the near edge along it; left and back are as without`);
+  }
+  eq([[false, false], [true, false], [false, true], [true, true]].map(([x, y]) => corner(flushOf(null, x, y, F('front-right')))),
+     ['top-left', 'top-right', 'bottom-left', 'bottom-right'], 'and with no facing, the corner nearest A1 whatever flush= says');
+
+  // Drawn, from above and on paper, for every corner, facing and flush=: the
+  // page edges are worked out here from which edge is each facing's back and
+  // left side, not from flushOf. The 1300 x 1500 mm rack covers 3 x 3 tiles
+  // of 600 mm whatever its flush=, and leaves floor both ways, so it must
+  // touch exactly the two edges named and stand short of the other two.
+  const BACK = { south: 'top', north: 'bottom', east: 'left', west: 'right' };
+  const LEFT = { south: 'left', north: 'right', east: 'bottom', west: 'top' };
+  const OPP = { top: 'bottom', bottom: 'top', left: 'right', right: 'left' };
+  const sidesFor = (f, fl, flipX, flipY) => {
+    if (!f) return [flipY ? 'bottom' : 'top', flipX ? 'right' : 'left'];
+    const w = F(fl) || {};
+    return [w.depth === 'front' ? OPP[BACK[f]] : BACK[f], w.side === 'right' ? OPP[LEFT[f]] : LEFT[f]];
+  };
+  const against = (b, a, sides) => {
+    const gap = { top: b.y - a.y0, bottom: a.y1 - (b.y + b.h), left: b.x - a.x0, right: a.x1 - (b.x + b.w) };
+    return Object.entries(gap).every(([k, g]) => (sides.includes(k) ? Math.abs(g) < 1e-6 : g > 1e-6));
+  };
+  const FLUSHES = [null, 'left', 'back', 'back-left', 'right', 'front', 'front-right', 'front-left', 'back-right'];
+  // The tiles a rack covers, from above, in the page's coordinates (after layout).
+  const planArea = (m, roomKey, r) => {
+    const room = m.byKey.get(roomKey).box;
+    const g = m.byKey.get(roomKey).tileView.grid;
+    const { r0, c0, r1, c1 } = r.cover;
+    const x0 = room.x + g.x + (g.flipX ? g.colMax - c1 : c0 - g.colMin) * g.colPitch;
+    const y0 = room.y + g.y + (g.flipY ? g.rowMax - r1 : r0 - g.rowMin) * g.rowPitch;
+    return { x0, y0, x1: x0 + (c1 - c0) * g.colPitch + RACK_W, y1: y0 + (r1 - r0) * g.rowPitch + RACK_W };
+  };
+  const atFlush = (s, f, fl) => tileRoom([`rack r grid=E5 footprint=1300x1500mm${f ? ` facing=${f}` : ''}${fl ? ` flush=${fl}` : ''}`],
+    `room H layout=tiles tile=600mm tile_start=${s} extent=A1..J10`);
+  for (const s of TILE_STARTS) {
+    const [flipX, flipY] = [s.endsWith('right'), s.startsWith('bottom')];
+    const wrong = [];
+    for (const f of FACES) {
+      const plain = at(s, f).byKey.get('D/H/r').cover;
+      for (const fl of FLUSHES) {
+        const sides = sidesFor(f, fl, flipX, flipY);
+        const m = atFlush(s, f, fl);
+        const r = m.byKey.get('D/H/r');
+        const said = `${f || 'no facing'} flush=${fl}`;
+        if (m.warnings.length !== (f || !fl ? 0 : 1)) wrong.push(`${said}: ${m.warnings.length} warnings`);
+        if (JSON.stringify(r.cover) !== JSON.stringify(plain)) wrong.push(`${said}: covers ${covers(r)}`);
+        layout(m.root, undefined, { plan: true });
+        if (!against(r.box, planArea(m, 'D/H', r), sides)) wrong.push(`${said}: from above, not against ${sides}`);
+        const { r0, c0, r1, c1 } = r.cover;
+        const p = floorPlan(m, { date: '2026-12-08' });
+        const pg = p.sheets[0].grids[0];
+        const [it] = p.sheets[0].items.filter((i) => i.key === 'D/H/r' && i.layer === 'RACKS');
+        const b = { x: it.pts[0][0] - pg.x, y: it.pts[0][1] - pg.y, w: it.pts[1][0] - it.pts[0][0], h: it.pts[2][1] - it.pts[1][1] };
+        const px = (flipX ? 10 - c1 : c0 - 1) * 600;
+        const py = (flipY ? 10 - r1 : r0 - 1) * 600;
+        const on = { x0: px, y0: py, x1: px + (c1 - c0 + 1) * 600, y1: py + (r1 - r0 + 1) * 600 };
+        if (!against(b, on, sides)) wrong.push(`${said}: on paper, not against ${sides}`);
+        if (round3(b.w) !== 1300 || round3(b.h) !== 1500) wrong.push(`${said}: on paper ${round3(b.w)} x ${round3(b.h)}`);
+      }
+    }
+    eq(wrong, [], `from ${s}: every facing and flush=, from above and on paper, against the edges its back or front and its left or right side say, covering the same tiles`);
+  }
+
+  // flush= left, back or not at all draws exactly what DV-033 drew; and from
+  // the front, and the aisles between rows, nothing moves for any flush=.
+  const hallOf = (n, s) => parseLayout(['dc D', `  room H layout=tiles tile=600mm extent=A1..H8${n ? ` flush=${n}` : ''}`,
+    `    row R facing=south footprint=800x1000mm${s ? ` flush=${s}` : ''}`, '      rack r1 grid=B1', '      rack r2 grid=B3',
+    '    row T facing=north footprint=800x1000mm', '      rack t1 grid=E1', '      rack t2 grid=E3'].join('\n'));
+  const boxesOf = (m, plan) => {
+    layout(m.root, undefined, { plan });
+    return JSON.stringify(m.all.map((el) => [el.key, el.box, el.cover || null]));
+  };
+  const asIs = hallOf(null, null);
+  eq([['left', null], ['back', null], ['back-left', 'left'], [null, 'back-left']].map(([n, s]) => boxesOf(hallOf(n, s), true) === boxesOf(asIs, true)),
+     [true, true, true, true], 'left, back or both draw from above what no flush= draws');
+  eq(['right', 'front', 'front-right'].map((n) => boxesOf(hallOf(n, null), true) === boxesOf(asIs, true)), [false, false, false],
+     'and right or front do not');
+  eq(['right', 'front', 'front-right'].map((n) => boxesOf(hallOf(n, null), false) === boxesOf(asIs, false)), [true, true, true],
+     'from the front, a rack stands on its own tile whatever its flush=');
+  const aisles = (m) => JSON.stringify(tileAisles(m.byKey.get('D/H').tiles));
+  eq(aisles(hallOf('front-right', 'left')), aisles(asIs), 'and the aisle between the rows is the same');
+
+  // From above: a dc's, a room's, a row's, a rack's own, each half on its own.
+  const tree = parseLayout(['dc D flush=front', '  room H layout=tiles tile=600mm flush=right',
+    '    row A facing=south footprint=800x1000mm flush=left', '      rack a1 grid=B1', '      rack a2 grid=B3 flush=back-right',
+    '    row B facing=north footprint=800x1000mm', '      rack b1 grid=E2', '      rack b2 grid=E4 flush=up',
+    '  room G layout=tiles tile=600mm', '    rack g1 grid=B1 facing=south footprint=800x1000mm', '    rack g2 grid=B5 facing=south'].join('\n'));
+  eq(tree.warnings, ['line 8: "b2": flush=up is not left, right, front or back, or one of left and right with one of front and back, as flush=front-right -- ignored, as if it were not written'],
+     'flush= on a dc, a room, a row and a rack parse clean; a value that cannot be read is reported, once, on its line');
+  const halves = (k) => {
+    const f = tree.byKey.get(k).flush;
+    return f ? [f.side, f.sideFrom && f.sideFrom.key, f.depth, f.depthFrom && f.depthFrom.key] : null;
+  };
+  eq(['D/H/A/a1', 'D/H/A/a2', 'D/H/B/b1', 'D/H/B/b2', 'D/G/g1', 'D/G/g2'].map(halves), [
+    ['left', 'D/H/A', 'front', 'D'], ['right', 'D/H/A/a2', 'back', 'D/H/A/a2'], ['right', 'D/H', 'front', 'D'], ['right', 'D/H', 'front', 'D'],
+    [null, null, 'front', 'D'], null,
+  ], 'each half from the nearest line that names it, the rack\'s own first; one that cannot be read is passed over; a rack that fills one tile has none');
+  eq([flushFrom(tree.byKey.get('D/H/B/b1')).sideFrom.key, flushFrom(parseLayout('dc D\n  rack r').byKey.get('D/r'))], ['D/H', null], 'flushFrom names the line, and is null when none says');
+  layout(tree.root, undefined, { plan: true });
+  eq([['D/H/A/a1', 'south'], ['D/H/A/a2', 'south'], ['D/H/B/b1', 'north'], ['D/G/g1', 'south']].map(([k, f]) => {
+    const r = tree.byKey.get(k);
+    const w = r.flush;
+    return against(r.box, planArea(tree, k.split('/').slice(0, 2).join('/'), r), sidesFor(f, [w.depth, w.side].filter(Boolean).join('-'), false, false));
+  }), [true, true, true, true], 'and each is drawn from above against the edges its two halves say');
+
+  // A rack that does not face cannot use it: said once, on the line that wrote it.
+  const noFace = (room) => parseLayout(['dc D', `  room H layout=tiles tile=600mm${room}`, '    row R footprint=800x1000mm', '      rack r1 grid=A1',
+    '      rack r2 grid=A3', '      rack r3 grid=A5 flush=front', '      rack r4 grid=D1 facing=south', '    rack q grid=G1 flush=back'].join('\n'));
+  const nf = noFace(' flush=right');
+  eq(nf.warnings, [
+    'line 2: room "H": flush=right is seen from a rack\'s face, and rack "r1" (line 4) takes it with no facing= -- ignored for it, and for every other rack beneath it with none: they stand at the corner of their tiles nearest tile A1',
+    'line 6: rack "r3": flush=front is seen from the rack\'s face, and it has no facing= -- ignored: it stands at the corner of its tiles nearest tile A1',
+  ], 'a rack with no facing= that takes flush= is reported once for each line that wrote it; a rack that fills its tile, not at all');
+  const placedAt = (m) => {
+    layout(m.root, undefined, { plan: true });
+    return ['r1', 'r2', 'r3'].map((k) => JSON.stringify([m.byKey.get(`D/H/R/${k}`).cover, m.byKey.get(`D/H/R/${k}`).box]));
+  };
+  eq(placedAt(nf), placedAt(noFace('')), 'and those racks stand where they would with no flush=, at the corner nearest A1');
+  eq(nf.byKey.get('D/H/R/r4').flush.side, 'right', 'a rack in the same room that faces takes it');
+
+  // Nowhere else is it anything: in a rack, on a device, in the details.
+  eq(tileRoom(['rack r grid=A1 facing=south', '  node n flush=right', 'node crah grid=C1 footprint=2x1 flush=left']).warnings, [
+    'line 4: "n": flush= is where a rack stands in the tiles it covers, and this node is in rack "r", which stands on the floor for it -- ignored',
+    'line 5: "crah": flush= is where a rack stands in the tiles it covers, seen from its face, and this node is not a rack -- ignored; a device on the floor stands at the corner of its tiles nearest tile A1',
+  ], 'in a rack, or on a device on the floor, it is reported');
+  eq(parseLayout(['dc D', '  room H layout=tiles', '    rack r grid=A1', '#~detail D/H/r flush=right'].join('\n')).warnings, [
+    'line 4: #~detail D/H/r: flush= shapes the floor plan, so it belongs on the element’s own line, not in the details -- ignored',
+  ], 'a details line may not set it');
+  ok(DETAIL_REFUSED.has('flush'), 'flush= is among what a details line may not set');
+  const withModel = parseLayout(['model deep u=42 footprint=800x1000mm flush=front-right', 'model odd u=42 flush=sideways', 'dc D', '  room H layout=tiles tile=600mm',
+    '    rack m1 model=deep grid=B1 facing=south', '    rack m2 model=deep grid=B4 facing=south flush=left'].join('\n'));
+  eq(withModel.warnings, ['line 2: model "odd": flush=sideways is not left, right, front or back, or one of left and right with one of front and back, as flush=front-right -- ignored, as if it were not written'],
+     'a model line\'s flush= is checked on its own line');
+  eq(['m1', 'm2'].map((k) => { const f = withModel.byKey.get(`D/H/${k}`).flush; return [f.side, f.depth]; }), [['right', 'front'], ['left', null]],
+     'and a rack that names the model takes it, as its own; one whose line gives its own flush= takes none of the model\'s, as for any value a model gives');
+
+  // dccompact keeps flush= where it was written, and the hall draws the same.
+  const flushHall = ['dc D', '  room H layout=tiles tile=600mm flush=front', '    row R facing=south footprint=600x1070mm flush=right',
+    ...[1, 2, 3, 4].map((n) => `      rack r${n} u=42 grid=B${n}${n === 2 ? ' flush=left' : ''}`), '    row T facing=north footprint=600x1070mm',
+    ...[1, 2, 3, 4].map((n) => `      rack t${n} u=42 grid=D${n}`)].join('\n');
+  const shortFlush = compactLayout(flushHall).text;
+  eq(sameDrawing(shortFlush, flushHall), null, 'dccompact on a hall with flush= draws the same');
+  ok(/room H .*flush=front/.test(shortFlush) && /row R .*flush=right/.test(shortFlush) && /flush=left/.test(shortFlush), 'and keeps each flush= on its line');
+  const compacted = parseLayout(shortFlush);
+  eq(['R/r1', 'R/r2', 'T/t1'].map((k) => compacted.byKey.get(`D/H/${k}`).flush).map((f) => [f.side, f.depth]),
+     [['right', 'front'], ['left', 'front'], [null, 'front']], 'and each rack in it takes the same flush= it did');
 }
 
 // ---------------------------------- the floor itself, and what stands on it (DV-024)
