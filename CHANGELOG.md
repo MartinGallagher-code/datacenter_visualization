@@ -12,6 +12,43 @@ command-line tools**. A file that loads today loads on every later 1.x. The
 JavaScript modules are internal: they are read, forked and patched freely, but
 their shapes are not a promise.
 
+## 2.2.0 — 2026-12-04
+
+The editor's line highlighted on the floor plan and in the tree (DV-036).
+
+- **Wherever the cursor is in Edit layout**, clicked into or moved with the
+  arrow keys, what its line makes is highlighted: a dashed cyan outline over
+  a faint wash on the map, in the front view and the plan view, and a cyan
+  bar in the Structure tree, which scrolls to it when none of it is in view.
+  A run of lines selected highlights what each of them makes.
+- **A ranged line highlights everything it makes**: `node u[01..20]` under
+  four racks is eighty servers, and line 14 of `examples/mega.dc` is 204,800
+  of them, drawn as their 5,120 closed racks. The status bar says how many
+  are highlighted and how many boxes are drawn for them. A closed container,
+  or a rack seen from above, is highlighted for what is inside it; in the
+  tree a closed container holding any of it carries the mark, and a
+  `… N more` line says how many of the rows it leaves out are highlighted.
+- **`#~detail PATH`** highlights the element at PATH, and **`model NAME`**
+  every element whose own line or details say `model=NAME`. Comments, blank
+  lines, `net`, `link`, `title`, `#~cable` and `#~label` lines make nothing
+  and clear it.
+- **The highlight is not the selection.** The Inspector, the picks, `f`,
+  Space, isolated links and the load generator's target are left as they
+  are. A click on an element (DV-018) still selects its line, which now
+  highlights all the line makes, and the clicked element stays the selected
+  one: a click on `u07` highlights all twenty and leaves `u07` selected.
+- **The map pans to it**, at the same zoom, only when the cursor moved to a
+  line none of whose elements is on the screen; a click in the tree or on the
+  map, and typing, never move it.
+- **Line numbers are only read against the text they count.** While an edit
+  waits to be parsed the highlight stays on what it was; once parsed it shows
+  what the cursor's line makes now, a line just typed included. Escape leaves
+  it; closing the editor clears it.
+- Worked out once per line and per layout change, never per frame: on
+  mega.dc the highlight shows in well under a second and panning costs what
+  it did without it. Export plan and `dcplan` draw from the layout and are
+  unchanged.
+
 ## 2.1.0 — 2026-12-04
 
 Colour by (DV-031): every device coloured by its group, with a key.

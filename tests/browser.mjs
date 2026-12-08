@@ -3592,6 +3592,359 @@ await test('a click selects its host’s line in a plan built from the data', as
   eq(await picked('r01'), { text: rack, line: lines.indexOf(rack) + 1, focused: true }, 'and a rack its own');
 });
 
+// DV-036: wherever the cursor is in Edit layout, what its line makes is
+// highlighted on the floor plan and in the Structure tree -- the other way
+// round from DV-018, and apart from the selection and the picks. DV-018's
+// layout, with a blank line, a net and a link rule at the end, which make
+// nothing.
+await test('the editor’s line is highlighted on the floor plan and in the tree', async () => {
+  const { layout } = await import(join(root, 'js/layout.js'));
+  let LIT = `${LINED}\n\nnet data gbps=25\nlink data role=server role=tor scope=rack`;
+  let lines = LIT.split('\n');
+  const lineOf = (t) => lines.indexOf(t) + 1;
+  const ROW = '    row A';
+  const RACK = '      rack R[01..04] u=42';
+  const TOR = '        node tor at=42 role=tor +switch';
+  const NODES = '        node u[01..20] role=server';
+  const S1 = '      rack S1 u=42';
+  const R = ['R01', 'R02', 'R03', 'R04'];
+  // What is highlighted: the count on the status bar, how many boxes are
+  // drawn for it, and the tree's rows -- its own, and closed ones holding it.
+  const lit = () => page.evaluate(() => {
+    const m = /([\d,]+) highlighted(?:, drawn as ([\d,]+)|(, none drawn))?/.exec(document.querySelector('#statusinfo').textContent);
+    const num = (v) => Number(String(v).replace(/,/g, ''));
+    const names = (sel) => [...document.querySelectorAll(`#tree ${sel}`)].map((r) => r.querySelector('.tree-name').textContent);
+    return {
+      n: m ? num(m[1]) : 0,
+      drawn: !m ? 0 : m[2] ? num(m[2]) : m[3] ? 0 : num(m[1]),
+      rows: names('.tree-row.lit'),
+      closed: names('.tree-row.lit-in'),
+    };
+  });
+  const cursor = () => page.evaluate(() => {
+    const t = document.querySelector('#editor-text');
+    return {
+      line: t.value.slice(0, t.selectionStart).split('\n').length,
+      start: t.selectionStart,
+      end: t.selectionEnd,
+      scrollTop: t.scrollTop,
+      focused: document.activeElement === t,
+    };
+  });
+  const inspected = () => page.evaluate(() => document.querySelector('#inspector h3')?.textContent || '');
+  const picks = () => page.evaluate(() => [...document.querySelectorAll('#inspector .pick')].map((p) => p.textContent));
+  const settle = () => page.waitForTimeout(200);
+  const press = async (k) => { await page.keyboard.press(k); await settle(); };
+  // A real click on a line of the editor, scrolled into view first.
+  const clickLine = async (n) => {
+    const p = await page.evaluate((n) => {
+      const t = document.querySelector('#editor-text');
+      const style = getComputedStyle(t);
+      const lh = parseFloat(style.lineHeight);
+      t.scrollTop = Math.max(0, (n - 3) * lh);
+      const r = t.getBoundingClientRect();
+      return { x: r.left + 140, y: r.top + parseFloat(style.paddingTop) + (n - 1) * lh - t.scrollTop + lh / 2 };
+    }, n);
+    await page.mouse.click(p.x, p.y);
+    await settle();
+    eq((await cursor()).line, n, `the click is on line ${n}`);
+  };
+  // The cursor put at a column of a line: where Home and End would put it,
+  // which on a Mac they do not.
+  const caretTo = async (n, col = 0) => {
+    await page.evaluate(([n, col]) => {
+      const t = document.querySelector('#editor-text');
+      const all = t.value.split('\n');
+      const at = all.slice(0, n - 1).join('\n').length + (n > 1 ? 1 : 0) + Math.min(col, all[n - 1].length);
+      t.focus();
+      t.setSelectionRange(at, at);
+    }, [n, col]);
+    await settle();
+  };
+  const treeRow = (name, nth = 0) => page.locator('#tree .tree-row', {
+    has: page.locator('.tree-name', { hasText: new RegExp(`^${name}$`) }),
+  }).nth(nth);
+  // Whether any highlighted row is in view in the tree's panel.
+  const rowInView = () => page.evaluate(() => {
+    const rows = [...document.querySelectorAll('#tree .tree-row.lit, #tree .tree-row.lit-in')];
+    let box = document.querySelector('#tree').parentElement;
+    while (box && !/(auto|scroll)/.test(getComputedStyle(box).overflowY)) box = box.parentElement;
+    const v = box.getBoundingClientRect();
+    return rows.some((row) => { const r = row.getBoundingClientRect(); return r.bottom > v.top && r.top < v.bottom; });
+  });
+  // The map: where the page draws an element after its own fit, from the
+  // viewer's own modules, and the colour there.
+  const spots = async () => {
+    const model = parseLayout(LIT);
+    layout(model.root);
+    await key('0');
+    await page.waitForTimeout(300);
+    const view = await page.evaluate(() => {
+      const c = document.querySelector('#view');
+      const r = c.getBoundingClientRect();
+      return { left: r.left, top: r.top, w: c.clientWidth, h: c.clientHeight };
+    });
+    const { w, h } = model.root.box;
+    const scale = Math.min((view.w - 48) / w, (view.h - 48) / h);
+    const camX = w / 2 - view.w / 2 / scale;
+    const camY = h / 2 - view.h / 2 / scale;
+    return {
+      view,
+      box: (path) => model.byKey.get(path).box,
+      at: (path) => {
+        const b = model.byKey.get(path).box;
+        return { x: view.left + (b.x + b.w / 2 - camX) * scale, y: view.top + (b.y + b.h / 2 - camY) * scale };
+      },
+    };
+  };
+  const pixel = (p) => page.evaluate(([x, y]) => {
+    const c = document.querySelector('#view');
+    const r = c.getBoundingClientRect();
+    const k = c.width / r.width;
+    return [...c.getContext('2d').getImageData(Math.round((x - r.left) * k), Math.round((y - r.top) * k), 1, 1).data].slice(0, 3);
+  }, [p.x, p.y]);
+
+  await openLayout(LIT);
+  eq((await lit()).n, 0, 'the editor closed: nothing is highlighted');
+
+  // A click in the rack line: its four racks, in the tree and on the map.
+  await page.click('#btn-edit');
+  await settle();
+  let map = await spots();
+  await clickLine(lineOf('    # filler 60: enough lines that the editor has to scroll'));
+  eq(await lit(), { n: 0, drawn: 0, rows: [], closed: [] }, 'a comment line: nothing');
+  const plain = await pixel(map.at('D/H/A/R02'));
+  await clickLine(lineOf(ROW));
+  eq(await lit(), { n: 1, drawn: 1, rows: ['A'], closed: [] }, 'the row line: the row');
+  await clickLine(lineOf(RACK));
+  eq(await lit(), { n: 4, drawn: 4, rows: R, closed: [] }, 'a click in the rack line: the four racks, in the tree and on the floor plan');
+  ok(await rowInView(), 'and the tree shows them');
+  const shown = await pixel(map.at('D/H/A/R02'));
+  ok(shown[1] - plain[1] > 15 && shown[2] - plain[2] > 15, `the rack takes the highlight's wash on the map  (${plain} → ${shown})`);
+  eq(await inspected(), '', 'nothing is selected by it');
+
+  // The arrow keys move it, line by line; along the same line, nothing.
+  await press('ArrowUp');
+  eq((await lit()).rows, ['A'], 'ArrowUp: the row again');
+  await press('ArrowDown');
+  eq((await lit()).rows, R, 'ArrowDown: the racks');
+  await press('ArrowDown');
+  eq(await lit(), { n: 4, drawn: 4, rows: ['tor', 'tor', 'tor', 'tor'], closed: [] }, 'ArrowDown: the four tors');
+  await press('ArrowDown');
+  let now = await lit();
+  eq([now.n, now.drawn, now.rows.length], [80, 80, 80], 'ArrowDown: the eighty nodes u[01..20] makes in the four racks');
+  await page.evaluate(() => { document.querySelectorAll('#tree .tree-row')[0].dataset.mark = 'kept'; });
+  const before = await cursor();
+  await press('ArrowRight');
+  await press('ArrowRight');
+  ok(await page.evaluate(() => document.querySelectorAll('#tree .tree-row')[0].dataset.mark === 'kept'),
+     'along the same line the tree is not drawn again');
+  const after = await cursor();
+  eq([after.start, after.end, after.focused], [before.start + 2, before.end + 2, true], 'and the cursor is where the keys put it, in the editor');
+  await page.waitForTimeout(300);
+  eq(await cursor(), after, 'the tree and the map redrawing leave the cursor and the editor\'s scroll alone');
+
+  // A closed rack: its row carries the mark, and the map draws the rack.
+  await treeRow('R01').locator('.caret').click();
+  await settle();
+  now = await lit();
+  eq([now.n, now.drawn, now.rows.length, now.closed], [80, 61, 60, ['R01']],
+     'R01 closed: its twenty drawn as the rack, its row marked as holding them');
+  eq((await cursor()).line, lineOf(NODES), 'the editor\'s line is kept when it loses the cursor');
+  await treeRow('R01').locator('.caret').click();
+  await settle();
+  eq((await lit()).drawn, 80, 'opened again: each node drawn');
+
+  // Lines that make nothing clear it: a comment, a blank line, a net, a link.
+  for (const [line, what] of [['    # filler 7: enough lines that the editor has to scroll', 'a comment'],
+    ['', 'a blank line'], ['net data gbps=25', 'a net line'], ['link data role=server role=tor scope=rack', 'a link rule']]) {
+    await clickLine(lineOf(line));
+    eq(await lit(), { n: 0, drawn: 0, rows: [], closed: [] }, `${what} clears it`);
+  }
+  // A selection over several lines: what each of them makes.
+  await page.evaluate(([a, b]) => {
+    const t = document.querySelector('#editor-text');
+    const at = (n) => t.value.split('\n').slice(0, n - 1).join('\n').length + 1;
+    t.focus();
+    t.setSelectionRange(at(a) + 2, at(b) + 3);
+  }, [lineOf(RACK), lineOf(TOR)]);
+  await settle();
+  now = await lit();
+  eq([now.n, now.rows.filter((r) => r !== 'tor')], [8, R], 'from the rack line into the tor line: the racks and the tors');
+
+  // DV-018 still: a click selects its element's line, and the clicked one
+  // stays selected -- u07 is not swapped for u01 -- and nothing loops.
+  await treeRow('u07', 2).click();
+  await settle();
+  eq(await inspected(), 'u07', 'a click on u07 in the tree selects u07');
+  eq([(await cursor()).line, (await lit()).n], [lineOf(NODES), 80], 'its line in the editor, and the line\'s eighty lit');
+  const steady = [await cursor(), await inspected(), await lit()];
+  await page.waitForTimeout(500);
+  eq([await cursor(), await inspected(), await lit()], steady, 'half a second later, all as it was: nothing set anything else off');
+  map = await spots();
+  await page.mouse.click(map.at('D/H/A/R03').x, map.at('D/H/A/R03').y);
+  await settle();
+  eq([await inspected(), (await cursor()).line, (await lit()).rows], ['R03', lineOf(RACK), R], 'a click on R03 on the map: R03 selected, its line lit');
+
+  // The selection and the picks are the viewer's own: moving the cursor
+  // leaves them, and after Escape, f fits the selection, not the highlight.
+  await page.evaluate(() => {
+    const row = [...document.querySelectorAll('#tree .tree-row')].find((r) => r.querySelector('.tree-name').textContent === 'R01');
+    row.dispatchEvent(new MouseEvent('click', { shiftKey: true, bubbles: true }));
+  });
+  await settle();
+  eq([await inspected(), await picks()], ['R01', ['1 R01']], 'a Shift-click picks R01');
+  await clickLine(lineOf(NODES));
+  eq([await inspected(), await picks(), (await lit()).n], ['R01', ['1 R01'], 80], 'the cursor moved to the nodes: R01 still selected and picked');
+  await press('Escape');
+  ok(!(await cursor()).focused, 'Escape gives the keys back to the floor plan');
+  eq((await lit()).n, 80, 'and leaves the highlight');
+  await page.keyboard.press('f');
+  await page.waitForTimeout(300);
+  const b = map.box('D/H/A/R01');
+  const want = Math.min(60, Math.max(0.002, Math.min((map.view.w - 48) / b.w, (map.view.h - 48) / b.h)));
+  eq(await zoom(), want.toFixed(2), 'f fits the selected rack');
+  await page.evaluate(() => document.querySelector('#inspector .picks-head button')?.click());
+  await settle();
+
+  // Typing: until the re-parse the highlight stays on what it was, never on
+  // what the line number would be in the old text; after it, it is the
+  // cursor's line in the new text.
+  await caretTo(lineOf(RACK));
+  await page.keyboard.insertText('    # one more line\n');
+  await press('ArrowDown');
+  eq(await lit(), { n: 4, drawn: 4, rows: R, closed: [] }, 'typed, before the re-parse: still the racks, not the line below in the old text');
+  await page.waitForTimeout(500);
+  LIT = await page.evaluate(() => document.querySelector('#editor-text').value);
+  lines = LIT.split('\n');
+  eq((await cursor()).line, lineOf(TOR), 'the cursor is on the tor line of the new text');
+  eq((await lit()).rows, ['tor', 'tor', 'tor', 'tor'], 'after the re-parse: the tors, the cursor\'s line now');
+  await caretTo(lineOf(S1), 99);
+  await page.keyboard.insertText('\n      rack Z u=42');
+  await page.waitForTimeout(600);
+  eq(await lit(), { n: 1, drawn: 1, rows: ['Z'], closed: [] }, 'a rack line typed: once parsed, the new rack');
+
+  // Completions take the arrow keys while they are open, and the cursor
+  // stays where it is; Tab still indents. A click in the editor closes any
+  // completion the typing above opened.
+  lines = (await page.evaluate(() => document.querySelector('#editor-text').value)).split('\n');
+  await clickLine(lineOf('      rack Z u=42'));
+  await caretTo(lineOf('      rack Z u=42'), 99);
+  await page.keyboard.insertText('\n');
+  await page.keyboard.type('        no');
+  await settle();
+  ok(await page.evaluate(() => !document.querySelector('.suggest').hidden), 'typing opens the completions');
+  const typing = await cursor();
+  await press('ArrowDown');
+  await press('ArrowUp');
+  eq((await cursor()).start, typing.start, 'their arrow keys do not move the cursor');
+  await press('Enter');
+  ok((await page.evaluate(() => document.querySelector('#editor-text').value)).includes('\n        node'), 'Enter takes the completion');
+  await clickLine(lineOf(S1));        // a click closes the completions
+  await caretTo(lineOf(S1));
+  const indented = await page.evaluate(() => document.querySelector('#editor-text').value);
+  await press('Tab');
+  ok((await page.evaluate(() => document.querySelector('#editor-text').value)) !== indented && (await cursor()).focused,
+     'Tab indents, and the editor keeps the cursor');
+
+  // The filter hides what a line makes: nothing is drawn for it, and
+  // nothing is thrown.
+  await page.fill('#filter', 'n1');
+  await page.check('#opt-hide');
+  await page.waitForTimeout(400);
+  await clickLine(lineOf(NODES));
+  now = await lit();
+  eq([now.n, now.drawn, now.rows], [80, 0, []], 'hidden by the filter: lit, none drawn, no rows');
+  await page.uncheck('#opt-hide');
+  await page.fill('#filter', '');
+  await page.waitForTimeout(400);
+  eq((await lit()).drawn, 80, 'the filter cleared: drawn again');
+
+  // Closing the editor clears it; opening it again lights the line the
+  // cursor was left on.
+  await page.click('#editor-close');
+  await settle();
+  eq(await lit(), { n: 0, drawn: 0, rows: [], closed: [] }, 'the editor closed: nothing highlighted');
+  await page.click('#btn-edit');
+  await settle();
+  eq((await lit()).n, 80, 'opened again: the nodes, where the cursor was');
+});
+
+// DV-036 in the plan view: a device in a rack seen from above is drawn as
+// the rack; a cable tray, drawn only from above, is drawn as its band.
+await test('the editor’s line is highlighted in the plan view', async () => {
+  const TILES = readFileSync(join(root, 'examples/tiles.dc'), 'utf8');
+  const lines = TILES.split('\n');
+  const lineOf = (t) => lines.indexOf(t) + 1;
+  const status = async () => {
+    const text = await page.evaluate(() => document.querySelector('#statusinfo').textContent);
+    const m = /([\d,]+) highlighted(?:, drawn as ([\d,]+)|(, none drawn))?/.exec(text);
+    if (!m) return [0, 0];
+    return [Number(m[1]), m[2] ? Number(m[2]) : m[3] ? 0 : Number(m[1])];
+  };
+  const toLine = async (n) => {
+    await page.evaluate((n) => {
+      const t = document.querySelector('#editor-text');
+      const at = t.value.split('\n').slice(0, n - 1).join('\n').length + (n > 1 ? 1 : 0);
+      t.focus();
+      t.setSelectionRange(at, at);
+    }, n);
+    await page.waitForTimeout(200);
+  };
+  await openLayout(TILES);
+  await page.click('#btn-edit');
+  await page.waitForTimeout(200);
+  const servers = lineOf('        node s[01..04] role=server name={rack}-{id}');
+  const tray = lineOf('    tray PT1 name="Data tray" perimeter=1 width=300mm');
+  await toLine(servers);
+  eq(await status(), [4, 4], 'from the front, the four servers the line makes, each drawn');
+  await toLine(tray);
+  eq(await status(), [1, 0], 'from the front a tray is not drawn, so neither is its highlight');
+  await key('p');
+  await page.waitForTimeout(400);
+  eq(await status(), [1, 1], 'from above, the tray\'s band');
+  await toLine(servers);
+  eq(await status(), [4, 1], 'from above, the rack seen from above stands for its four servers');
+});
+
+// DV-036 at the size of mega.dc: line 14 makes 204,800 of its 255,679
+// elements, in 5,120 racks that start out closed. The highlight is worked
+// out once, and a frame costs what it did without it.
+await test('the editor’s line on mega.dc: 204,800 servers, no pause', async () => {
+  await page.waitForFunction(() => /255,679 elements/.test(document.querySelector('#statusinfo').textContent), null, { timeout: 60000 });
+  await page.click('#btn-edit');
+  await page.waitForTimeout(300);
+  const frames = () => page.evaluate(async () => {
+    const c = document.querySelector('#view');
+    const r = c.getBoundingClientRect();
+    const t0 = performance.now();
+    for (let i = 0; i < 20; i++) {
+      c.dispatchEvent(new WheelEvent('wheel', { deltaY: i % 2 ? 60 : -60, clientX: r.left + r.width / 2, clientY: r.top + r.height / 2, bubbles: true }));
+      await new Promise(requestAnimationFrame);
+    }
+    return (performance.now() - t0) / 20;
+  });
+  const plain = await frames();
+  const took = await page.evaluate(() => new Promise((resolve) => {
+    const t = document.querySelector('#editor-text');
+    const at = t.value.split('\n').slice(0, 13).join('\n').length + 1;
+    const t0 = performance.now();
+    t.focus();
+    t.setSelectionRange(at, at);
+    const poll = () => {
+      if (/204,800 highlighted/.test(document.querySelector('#statusinfo').textContent)) resolve(performance.now() - t0);
+      else if (performance.now() - t0 > 10000) resolve(Infinity);
+      else requestAnimationFrame(poll);
+    };
+    requestAnimationFrame(poll);
+  }));
+  ok(took < 1500, `line 14's highlight shows in ${took.toFixed(0)} ms (ceiling 1.5 s)`);
+  ok((await page.evaluate(() => document.querySelector('#statusinfo').textContent)).includes('204,800 highlighted, drawn as 5,120'),
+     'its 204,800 servers drawn as their 5,120 racks');
+  const lit = await frames();
+  ok(lit < plain * 2 + 8, `a frame with it on takes ${lit.toFixed(1)} ms, against ${plain.toFixed(1)} ms without`);
+}, { url: '?layout=examples/mega.dc' });
+
 // module tests can prove the two source files agree; only this can prove the
 // number reaches the screen.
 await test('the About box shows the version', async () => {

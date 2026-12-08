@@ -57,6 +57,10 @@ export function renderTree(state, host, actions) {
   // the colour most of a container's devices are -- as the floor shows them,
   // so not while an overlay is drawn in their place.
   const groups = state.colour && !state.activeOverlays.length ? state.colour : null;
+  // What the editor's line makes (DV-036): its rows, and a closed container
+  // holding any of them, since what is inside it has no row to mark.
+  const lit = state.lit && state.lit.els.length ? state.lit : null;
+  const holdsLit = (node) => !!lit && (lit.set.has(node) || lit.holders.has(node));
 
   const addRow = (node, depth) => {
     if (budget-- <= 0) return false;
@@ -67,6 +71,11 @@ export function renderTree(state, host, actions) {
     if (!node.match) row.classList.add('nomatch');
 
     const hasKids = node.children.length > 0;
+    if (lit && lit.set.has(node)) row.classList.add('lit');
+    else if (lit && hasKids && node.collapsed && lit.holders.has(node)) {
+      row.classList.add('lit-in');
+      row.title = 'Closed, with what the editor’s line makes inside it';
+    }
     const caret = el('span', `caret${hasKids ? '' : ' leaf'}${hasKids && !node.collapsed ? ' open' : ''}`, '▸');
     if (hasKids) {
       caret.addEventListener('click', (ev) => {
@@ -107,7 +116,11 @@ export function renderTree(state, host, actions) {
       const shown = kids.slice(0, TREE_CHILDREN_PER_NODE);
       for (const child of shown) if (!addRow(child, depth + 1)) return false;
       if (kids.length > shown.length) {
-        const more = el('div', 'tree-more', `… ${kids.length - shown.length} more`);
+        // Rows past the limit cannot be marked, so say how many would be.
+        let marked = 0;
+        if (lit) for (let i = shown.length; i < kids.length; i++) if (holdsLit(kids[i])) marked++;
+        const more = el('div', `tree-more${marked ? ' lit-in' : ''}`,
+          `… ${kids.length - shown.length} more${marked ? `, ${marked} of them highlighted` : ''}`);
         more.style.paddingLeft = `${(depth + 1) * 11}px`;
         host.append(more);
       }
@@ -117,7 +130,8 @@ export function renderTree(state, host, actions) {
 
   const complete = addRow(root, 0);
   if (!complete) {
-    host.append(el('div', 'tree-more', '… tree truncated — collapse a level or narrow the filter'));
+    host.append(el('div', `tree-more${lit ? ' lit-in' : ''}`, '… tree truncated — collapse a level or narrow the filter'
+      + (lit ? '; what is highlighted past here is not marked' : '')));
   }
 }
 

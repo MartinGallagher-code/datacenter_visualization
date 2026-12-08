@@ -41,8 +41,9 @@ import {
 } from '../js/results.js';
 import { drawnAs, layout, padOf, PLAN_PITCH, planSize, RACK_W, scaleBar, tileAisles, U_PX, wallsOf } from '../js/layout.js';
 import { routesBetween } from '../js/paths.js';
+import { elementsOnLines, lineAt, selectedLines } from '../js/lines.js';
 import {
-  Renderer, capacityWidth, changeColor, labelFigure, LOAD_COLORS, linkSummary, loadColor, sharesLineage, spliceSummary, THEME,
+  Renderer, capacityWidth, changeColor, FINDING_COLORS, labelFigure, LOAD_COLORS, linkSummary, loadColor, setTheme, sharesLineage, spliceSummary, THEME,
 } from '../js/render.js';
 import {
   betweenPicks, biggestChanges, bitRate, burstRisk, busiest, cableKeys, cablesOf, compareLoads, countersOf, devicesOf,
@@ -12534,6 +12535,186 @@ if (python.error) {
   ], 'cableTip: one port’s cables, drawn as one');
   eq(cableTip(st, { net: 'mgmt', cables: [{ cable: { a: h1, b: tor, link: lmgmt } }] }, null, null),
      ['mgmt: r1/h1 ↔ r1/tor', '1 cable · no gbps='], 'cableTip: a net with no label, a cable with no gbps=');
+}
+
+// ------------------------------------------------- the editor's line (DV-036)
+// What Edit layout highlights for the line its cursor is on: every element
+// the line makes, in every place the lines above it put it, and what a
+// #~detail or model line points at.
+{
+  const text = [
+    'title Lines',                                   // 1
+    'model fast u=2 +switch gbps=400',               // 2
+    'model slow u=1',                                // 3
+    'dc D',                                          // 4
+    '  # a comment',                                 // 5
+    '',                                              // 6
+    '  row A..B',                                    // 7
+    '    rack R[01..04] u=42',                       // 8
+    '      node tor at=42 role=tor model=fast',      // 9
+    '      node u[01..20] role=server',              // 10
+    '      node gpu if={rack}=R02 u=4',              // 11
+    '  row C',                                       // 12
+    '    rack S1 u=42 model=slow',                   // 13
+    '      node n1',                                 // 14
+    '#~detail D/C/S1/n1 serial=SN1',                 // 15
+    '#~cable data D/A/R01/u01 D/A/R01/tor',          // 16
+    'net data gbps=25',                              // 17
+    'link data role=server role=tor scope=rack',     // 18
+    'model slow u=2',                                // 19: defined again, the later is used
+  ].join('\n');
+  const m = parseLayout(text);
+  const paths = (from, to) => elementsOnLines(m, from, to).map((el) => el.path);
+  eq(paths(4), ['D'], 'a plain element line: its one element');
+  eq(paths(7), ['D/A', 'D/B'], 'a ranged row: both rows');
+  eq(paths(8).length, 8, 'rack R[01..04] under row A..B: four racks in each row, eight');
+  eq(paths(8).slice(0, 4), ['D/A/R01', 'D/A/R02', 'D/A/R03', 'D/A/R04'], 'in the order the layout makes them');
+  eq(paths(10).length, 160, 'node u[01..20] under them: twenty in each of the eight racks');
+  ok(paths(10).every((p) => /^D\/[AB]\/R0[1-4]\/u\d\d$/.test(p)), 'all of them nodes u01 to u20');
+  eq(paths(11), ['D/A/R02/gpu', 'D/B/R02/gpu'], 'an if= line: only where it holds');
+  for (const [line, what] of [[1, 'a title'], [5, 'a comment'], [6, 'a blank line'], [16, 'a #~cable'], [17, 'a net'], [18, 'a link']]) {
+    eq(paths(line), [], `${what} line makes no element`);
+  }
+  eq(paths(15), ['D/C/S1/n1'], 'a #~detail line: the element at its path');
+  eq(paths(2), [...m.all.filter((el) => el.kind === 'node' && el.id === 'tor').map((el) => el.path)],
+     'a model line: every element whose own line says model= its name');
+  eq(paths(2).length, 8, 'the eight tors');
+  eq(paths(3), [], 'a model defined twice: the earlier line is not the one used');
+  eq(paths(19), ['D/C/S1'], 'the later one is, for the rack whose own line names it, not the node in it');
+  eq(paths(12, 14), ['D/C', 'D/C/S1', 'D/C/S1/n1'], 'a range of lines: what each of them makes');
+  eq(paths(14, 12), paths(12, 14), 'either way round');
+  eq(paths(13, 15), ['D/C/S1', 'D/C/S1/n1'], 'an element its own line and its #~detail both name, once');
+  eq(paths(1, 19).length, m.all.length, 'every line: every element, once');
+  eq(paths(99), [], 'past the end: nothing');
+  eq(paths(0), [], 'line 0, the dc a layout without one is given: nothing');
+  eq(elementsOnLines(parseLayout(''), 1), [], 'an empty layout: nothing');
+
+  // Every element of every example is found under its own line, and every
+  // line names only what it makes or points at.
+  const examples = readdirSync(join(root, 'examples'), { recursive: true }).filter((f) => f.endsWith('.dc')).sort();
+  for (const file of examples) {
+    const src = readFileSync(join(root, 'examples', file), 'utf8');
+    const model = parseLayout(src);
+    const lost = model.all.filter((el) => el.line && !elementsOnLines(model, el.line).includes(el));
+    eq(lost.map((el) => el.path), [], `${file}: every element is found on its own line`);
+    const modelLine = new Map([...model.models.values()].map((d) => [d.name.toLowerCase(), d.line]));
+    const belongs = (el, line) => el.line === line
+      || (model.details.elements.get(el) || {}).line === line
+      || (el.attrs.model !== undefined && modelLine.get(String(el.attrs.model).toLowerCase()) === line);
+    const n = src.split('\n').length;
+    const strays = [];
+    for (let line = 1; line <= n; line++) {
+      for (const el of elementsOnLines(model, line)) if (!belongs(el, line)) strays.push(`${line}:${el.path}`);
+    }
+    eq(strays, [], `${file}: and on no line that does not make it or point at it`);
+  }
+  const mega = parseLayout(readFileSync(join(root, 'examples/mega.dc'), 'utf8'));
+  const t0 = performance.now();
+  const servers = elementsOnLines(mega, 14);
+  const first = performance.now() - t0;
+  const t1 = performance.now();
+  elementsOnLines(mega, 13);
+  const again = performance.now() - t1;
+  eq(servers.length, 204800, 'mega.dc line 14: 204,800 servers');
+  ok(first < 1500 && again < 100, `the first lookup builds the index once, the next only looks up  (${first.toFixed(0)} ms, then ${again.toFixed(1)} ms)`);
+
+  // Which lines a textarea's selection is on.
+  const t = 'ab\ncd\nef';
+  eq([lineAt(t, 0), lineAt(t, 2), lineAt(t, 3), lineAt(t, 8), lineAt(t, 99)], [1, 1, 2, 3, 3], 'lineAt: the line an offset is on');
+  eq(selectedLines(t, 4, 4), { from: 2, to: 2 }, 'a cursor: its line');
+  eq(selectedLines(t, 1, 7), { from: 1, to: 3 }, 'a selection over three lines: all three');
+  eq(selectedLines(t, 7, 1), { from: 1, to: 3 }, 'made backwards: the same');
+  eq(selectedLines(t, 3, 6), { from: 2, to: 2 }, 'a whole line with its newline, as a triple-click takes it: that line only');
+  eq(selectedLines(t, 0, 3), { from: 1, to: 1 }, 'the first line with its newline: the first line');
+  eq(selectedLines(t, 2, 3), { from: 1, to: 1 }, 'only the newline at the end of a line: that line');
+  eq(selectedLines(t, 0, 8), { from: 1, to: 3 }, 'all of it: every line');
+
+  // The renderer: what is drawn for them is each one's stand-in, once, and
+  // worked out once per highlight and topology version.
+  const small = parseLayout(text);
+  layout(small.root);
+  const lit = (els) => ({ els, set: new Set(els) });
+  const state = { ...viewOf(small), lit: lit(elementsOnLines(small, 10)), activeOverlays: [] };
+  const r = new Renderer({ getContext: () => null, clientWidth: 800, clientHeight: 600 }, state);
+  let shapes = r.litShapes();
+  eq([shapes.count, shapes.groups.length], [160, 8], 'open racks: every node drawn, grouped by its rack');
+  ok(r.litShapes() === shapes, 'and not worked out again for the next frame');
+  small.byKey.get('D/A/R01').collapsed = true;
+  ok(r.litShapes() === shapes, 'a collapse without a new version is not seen');
+  state.version++;
+  shapes = r.litShapes();
+  eq(shapes.count, 141, 'a new version: rack R01 closed, its twenty drawn as the rack itself');
+  ok(shapes.groups.some((g) => g.items.length === 1 && g.items[0].path === 'D/A/R01'), 'which stands in for them');
+  state.drawnEndpoint = (node) => drawnAs(node, (n) => !n.path.startsWith('D/A'));
+  state.version++;
+  eq(r.litShapes().count, 80, 'the filter hides row A: only row B\'s are drawn');
+  state.drawnEndpoint = () => null;
+  state.version++;
+  eq(r.litShapes(), null, 'all of them hidden: nothing to draw');
+  state.drawnEndpoint = (node) => drawnAs(node);
+  state.lit = lit([]);
+  eq(r.litShapes(), null, 'a line that makes nothing: nothing to draw');
+  state.lit = null;
+  eq(r.litShapes(), null, 'no highlight: nothing');
+
+  // Drawn: one wash and one dashed outline over a band of the background,
+  // culled by group and box, and a group that is a speck on the screen as
+  // the one box round it.
+  small.byKey.get('D/A/R01').collapsed = false;
+  state.version++;
+  state.lit = lit(elementsOnLines(small, 10));
+  const strokes = [];
+  let rects = 0;
+  const sink = new Proxy({}, {
+    get: (o, k) => (k in o ? o[k] : () => {}),
+    set: (o, k, v) => { o[k] = v; return true; },
+  });
+  sink.stroke = () => strokes.push([sink.strokeStyle, sink.lineDash || []]);
+  sink.setLineDash = (d) => { sink.lineDash = d; };
+  sink.fill = () => {};
+  const RealPath = globalThis.Path2D;
+  globalThis.Path2D = class { rect() { rects++; } moveTo() {} lineTo() {} };
+  try {
+    r.ctx = sink;
+    r.stats = {};
+    r.camera.scale = 4;
+    r.view = { x0: -1e6, y0: -1e6, x1: 1e6, y1: 1e6 };
+    r.drawLit();
+    eq(r.stats.lit, 160, 'close up: an outline round each of the 160 nodes');
+    eq(rects, 320, 'each one a box in the wash and one in the outline');
+    eq(strokes.map(([c]) => c), [THEME.bg, THEME.lit], 'the outline over a band of the background');
+    ok(strokes[1][1].length === 2 && !strokes[0][1].length, 'dashed, over a solid band');
+    r.camera.scale = 0.001;
+    rects = 0;
+    r.drawLit();
+    eq(r.stats.lit, 8, 'far out: one box per rack, round its twenty');
+    r.camera.scale = 4;
+    const b = small.byKey.get('D/B/R04').box;
+    r.view = { x0: b.x, y0: b.y, x1: b.x + b.w, y1: b.y + b.h };
+    r.drawLit();
+    eq(r.stats.lit, 20, 'only what is in view: one rack\'s twenty');
+  } finally {
+    globalThis.Path2D = RealPath;
+  }
+
+  // The colour: apart from the selection, the picks, the hover, the
+  // findings, and the filter's match, in both looks.
+  for (const look of ['dark', 'light']) {
+    setTheme(look);
+    const others = [THEME.selected, THEME.picked, THEME.hover, THEME.hoverCable, THEME.match, ...Object.values(FINDING_COLORS)];
+    ok(!others.includes(THEME.lit), `${look}: the highlight's colour is none of the selection's, the picks', the hover's or the findings'`);
+    ok(/^rgba\(/.test(THEME.litFill) && THEME.litFill !== THEME.lit, `${look}: and its wash is see-through`);
+  }
+  setTheme('dark');
+  const css = readFileSync(join(root, 'css/app.css'), 'utf8');
+  ok(/--lit: #22d3ee/.test(css) && /--lit: #0e7490/.test(css), 'the tree marks its rows in the same colours as the floor plan, in both looks');
+
+  // Export plan draws from the model, not from what is highlighted.
+  const hallText = readFileSync(join(root, 'examples/tiles.dc'), 'utf8');
+  const hall = parseLayout(hallText);
+  const before = toSVG(floorPlan(hall, { date: '2026-12-04', file: 'tiles.dc' }));
+  for (let line = 1; line <= hallText.split('\n').length; line++) elementsOnLines(hall, line);
+  eq(toSVG(floorPlan(hall, { date: '2026-12-04', file: 'tiles.dc' })), before, 'Export plan: the same drawing after every line has been looked up');
 }
 
 console.log(failures ? `${failures}/${count} tests FAILED` : `all ${count} tests passed`);

@@ -34,6 +34,12 @@ const THEMES = {
     inkDim: '#8b949e',
     selected: '#f5d442',
     picked: '#ff6bd5',
+    // What the editor's line makes (DV-036): a dashed outline over a wash,
+    // kept apart from the selection, the picks and the hover by its dashes
+    // as well as its colour, and drawn over a band of the background so it
+    // reads on whatever colour an overlay gives the box under it.
+    lit: '#22d3ee',
+    litFill: 'rgba(34,211,238,0.16)',
     hover: 'rgba(255,255,255,0.55)',
     hoverCable: '#ffffff',
     gaugeTrack: 'rgba(0,0,0,0.55)',
@@ -83,6 +89,8 @@ const THEMES = {
     inkDim: '#59636e',
     selected: '#bf8700',
     picked: '#d6249f',
+    lit: '#0e7490',
+    litFill: 'rgba(14,116,144,0.14)',
     hover: 'rgba(0,0,0,0.55)',
     hoverCable: '#000000',
     gaugeTrack: 'rgba(0,0,0,0.15)',
@@ -357,6 +365,7 @@ export class Renderer {
     this.stats.drawn = 0;
     this.stats.flows = 0;
     this.stats.labels = 0;
+    this.stats.lit = 0;
     // Endpoints of whatever connections are on screen, so the eye does not
     // have to trace a hairline to find where it lands. Only filled when the
     // set is a selective one -- see markEndpoint.
@@ -1918,10 +1927,127 @@ export class Renderer {
     ctx.restore();
   }
 
+  /**
+   * What is drawn for the elements the editor's line makes (DV-036): each
+   * one's stand-in, once however many of them it stands in for, grouped by
+   * the container it stands in, each group with the box round its members.
+   * Worked out once per highlight and topology version -- a collapse, the
+   * filter or the plan view bumps it -- never per frame: one line in
+   * mega.dc makes 204,800 servers, drawn as 5,120 racks.
+   *
+   * @returns { groups: [{ box, items }], first, count } or null
+   */
+  litShapes() {
+    const lit = this.state.lit;
+    if (!lit || !lit.els.length) return null;
+    const cache = this.litCache;
+    if (cache && cache.lit === lit && cache.version === this.state.version) return cache.value;
+    const seen = new Set();
+    const byParent = new Map();
+    let first = null;
+    for (const el of lit.els) {
+      const shown = this.standIn(el);
+      if (!shown || !shown.box || seen.has(shown)) continue;
+      seen.add(shown);
+      if (!first) first = shown;
+      const b = shown.box;
+      let group = byParent.get(shown.parent);
+      if (!group) {
+        group = { x0: b.x, y0: b.y, x1: b.x + b.w, y1: b.y + b.h, items: [] };
+        byParent.set(shown.parent, group);
+      } else {
+        group.x0 = Math.min(group.x0, b.x);
+        group.y0 = Math.min(group.y0, b.y);
+        group.x1 = Math.max(group.x1, b.x + b.w);
+        group.y1 = Math.max(group.y1, b.y + b.h);
+      }
+      group.items.push(shown);
+    }
+    const groups = [...byParent.values()].map((g) => ({
+      box: { x: g.x0, y: g.y0, w: g.x1 - g.x0, h: g.y1 - g.y0 }, items: g.items,
+    }));
+    const value = seen.size ? { groups, first, count: seen.size } : null;
+    this.litCache = { lit, version: this.state.version, value };
+    return value;
+  }
+
+  /** Whether any of what the editor's line makes is on the screen now. */
+  litInView() {
+    const shapes = this.litShapes();
+    if (!shapes) return false;
+    const { scale } = this.camera;
+    const v = {
+      x0: this.camera.x, y0: this.camera.y,
+      x1: this.camera.x + this.canvas.clientWidth / scale, y1: this.camera.y + this.canvas.clientHeight / scale,
+    };
+    const meets = (b) => b.x + b.w >= v.x0 && b.x <= v.x1 && b.y + b.h >= v.y0 && b.y <= v.y1;
+    return shapes.groups.some((g) => meets(g.box) && g.items.some((el) => meets(el.box)));
+  }
+
+  /**
+   * The highlight (DV-036): a wash over each stand-in and a dashed outline
+   * round it, on a band of the background. One path each, culled by group
+   * and then by box; a group smaller than a few pixels on the screen is
+   * drawn as the one box round it, so a far-out view draws a box per rack
+   * row, not one per server.
+   */
+  drawLit() {
+    const shapes = this.litShapes();
+    if (!shapes) return;
+    const ctx = this.ctx;
+    const scale = this.camera.scale;
+    const fill = new Path2D();
+    const edge = new Path2D();
+    let n = 0;
+    const add = (el) => {
+      const b = el.box;
+      if (el.band) {
+        // A cable tray (DV-032): its band, not the whole room its box takes in.
+        for (const r of el.band.rects) fill.rect(b.x + r.x, b.y + r.y, r.w, r.h);
+        for (const e of el.band.outline) {
+          edge.moveTo(b.x + e.x0, b.y + e.y0);
+          edge.lineTo(b.x + e.x1, b.y + e.y1);
+        }
+      } else {
+        fill.rect(b.x, b.y, b.w, b.h);
+        edge.rect(b.x, b.y, b.w, b.h);
+      }
+      n++;
+    };
+    const SMALL = 4;   // px
+    for (const group of shapes.groups) {
+      const gb = group.box;
+      if (!this.intersects(gb)) continue;
+      if (group.items.length > 1 && gb.w * scale < SMALL && gb.h * scale < SMALL) {
+        fill.rect(gb.x, gb.y, gb.w, gb.h);
+        edge.rect(gb.x, gb.y, gb.w, gb.h);
+        n++;
+        continue;
+      }
+      for (const el of group.items) if (this.intersects(el.box)) add(el);
+    }
+    this.stats.lit = n;
+    if (!n) return;
+    ctx.save();
+    ctx.fillStyle = THEME.litFill;
+    ctx.fill(fill);
+    ctx.setLineDash([]);
+    ctx.strokeStyle = THEME.bg;
+    ctx.lineWidth = 4 / scale;
+    ctx.stroke(edge);
+    ctx.setLineDash([5 / scale, 3 / scale]);
+    ctx.strokeStyle = THEME.lit;
+    ctx.lineWidth = 2 / scale;
+    ctx.stroke(edge);
+    ctx.restore();
+  }
+
   drawSelection() {
     const ctx = this.ctx;
     const scale = this.camera.scale;
     this.drawHoverCable();
+    // Under the picks and the selection, which are drawn over it.
+    this.drawLit();
     // Picks: a solid outline and their number, so the inspector's list and
     // the floor can be matched up.
     const picked = this.state.picked || [];
