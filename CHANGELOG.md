@@ -12,6 +12,41 @@ command-line tools**. A file that loads today loads on every later 1.x. The
 JavaScript modules are internal: they are read, forked and patched freely, but
 their shapes are not a promise.
 
+## 2.2.1 — 2026-12-08
+
+DV-037: CI finishes in about a third of the time it took. Tests and CI
+only: nothing in the viewer, the formats or the tools changes.
+
+- **The browser tests wait for the page, not the clock.** The suite's 414
+  fixed pauses after an action (200 ms to 1.2 s each, two thirds of its
+  time) are `settle()` now. The page counts the work it still has to do:
+  the timers its own modules set, its fetches, and the files and responses
+  it is still reading. The test goes on once there has been none for two
+  frames in a row, so what that work changed has been drawn too. Each old
+  pause is kept as the longest it will wait, so a page that never goes
+  quiet is waited on as long as before and never longer.
+- **Each test opens the page the same way**, instead of with
+  `networkidle`, which waits half a second after the last request on every
+  one of the suite's hundred-odd loads. The page comes up once with
+  `networkidle` still, before any test, as before.
+- **Three pauses stay real**, where real time passing is the point: live
+  reload's interval, twice, and the check that a tile room with nothing in
+  it saves no file.
+- **The suite says where its time went**: at the end, the time spent
+  opening the page, letting it settle and in fixed pauses, and its five
+  slowest tests. `BROWSER_TIMING=1` also lists any wait that never saw the
+  page go quiet.
+- **CI installs only the headless Chromium the suite starts, and no
+  `--with-deps`.** The runner image already has Chromium's libraries; that
+  step only fetched nine font packages (CJK, Thai, X11) from Ubuntu's
+  mirror, which took from seconds to five minutes. The browser job's
+  ceiling goes from 30 minutes to 15, and the suite's from 15 to 10.
+- On the owner's Mac the browser suite went from 364 s to 117 s, its fixed
+  pauses from 233 s to 8 s and its page loads from 67 s to 9 s, with the
+  same 824 checks and no new failures.
+- Built on 2.2.0 (DV-031, DV-036). It was written as 2.0.2, but DV-031 and
+  DV-036 were merged first, so this is 2.2.1.
+
 ## 2.2.0 — 2026-12-04
 
 The editor's line highlighted on the floor plan and in the tree (DV-036).
