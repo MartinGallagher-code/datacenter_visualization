@@ -222,6 +222,120 @@ const { server, port } = await serve();
 const base = `http://127.0.0.1:${port}/`;
 const page = await browser.newPage();
 
+// ------------------------------------------------------------------ waiting for the page
+//
+// A test acts, then has to let the page finish what that started before it
+// reads anything. That used to be a fixed pause after every action, 200 ms
+// to 2.6 s each, and the pauses were most of this suite's time: waiting for
+// work that was over within a frame or two (DV-037). So the page counts its
+// own unfinished work -- the timers it has set (the editor's debounced
+// re-parse, the explain panel's deferred routing, a hovered cable's flows),
+// its fetches, and the files and responses it is still reading -- and
+// settle() returns once there has been none for two frames in a row, so
+// whatever that work changed has been drawn as well.
+//
+// The figure each settle() carries is the pause it replaced, kept as the
+// longest it will wait: a page that never goes quiet is waited on exactly as
+// long as it used to be, and never longer. Live reload's timer is an
+// interval, which is not counted, so the test that needs real time to pass
+// for it says so with page.waitForTimeout.
+await page.addInitScript(() => {
+  const timers = new Set();
+  let reading = 0;
+  const { setTimeout: set, clearTimeout: clear } = window;
+  window.setTimeout = function setTimeout(fn, ms, ...args) {
+    // The app's own timers: those set from its modules under js/. Not
+    // index.html's, which checks 1.2 s after every load that the modules
+    // started, and would otherwise hold up every load by that long.
+    if (typeof fn !== 'function' || !/\/js\/[^/]+\.m?js/.test(new Error().stack)) {
+      return set.call(this, fn, ms, ...args);
+    }
+    const id = set.call(this, (...a) => { timers.delete(id); fn(...a); }, ms, ...args);
+    timers.add(id);
+    return id;
+  };
+  window.clearTimeout = function clearTimeout(id) {
+    timers.delete(id);
+    return clear.call(this, id);
+  };
+  const counted = (owner, name) => {
+    const real = owner[name];
+    if (typeof real !== 'function') return;
+    owner[name] = function (...a) {
+      reading++;
+      const done = () => { reading--; };
+      let p;
+      try { p = real.apply(this, a); } catch (err) { done(); throw err; }
+      Promise.resolve(p).then(done, done);
+      return p;
+    };
+  };
+  counted(window, 'fetch');
+  for (const name of ['text', 'json', 'arrayBuffer', 'blob']) counted(Response.prototype, name);
+  for (const name of ['text', 'arrayBuffer']) counted(Blob.prototype, name);
+  window.__dcPending = () => timers.size + reading;
+});
+
+// Where the run's time goes, said at the end of it, so a suite that has
+// grown slow says which tests made it so.
+const clock = { start: performance.now(), settle: 0, paused: 0, loads: 0, tests: [], full: [] };
+const pause = page.waitForTimeout.bind(page);
+page.waitForTimeout = async (ms) => {
+  const t = performance.now();
+  try { return await pause(ms); } finally { clock.paused += performance.now() - t; }
+};
+
+/** Wait until the page has nothing left to do, for at most `most` ms. */
+async function settle(most = 1000) {
+  const t = performance.now();
+  try {
+    if (!await quiet(most)) clock.full.push([most, current]);
+  } finally {
+    clock.settle += performance.now() - t;
+  }
+}
+
+async function quiet(most) {
+  const t = performance.now();
+  try {
+    return await page.evaluate((limit) => new Promise((resolve) => {
+      const until = performance.now() + limit;
+      let quiet = 0;
+      const look = () => {
+        quiet = window.__dcPending && window.__dcPending() ? 0 : quiet + 1;
+        if (quiet >= 2) resolve(true);
+        else if (performance.now() >= until) resolve(false);
+        else requestAnimationFrame(look);
+      };
+      requestAnimationFrame(look);
+    }), most);
+  } catch {
+    // The page navigated away under the question: wait as the pause did.
+    await pause(Math.max(0, most - (performance.now() - t)));
+    return false;
+  }
+}
+
+/**
+ * Open the page (`url` after the base, as test() takes it), or `reload` it,
+ * and wait until the app has run and finished what it started: the files
+ * ?layout= and ?results= name are fetches, so settle() waits for them. This
+ * replaces waitUntil: 'networkidle', which by definition waits half a second
+ * after the last request, on every one of the suite's hundred-odd loads.
+ */
+async function open(url = '', { reload = false, most = 10000 } = {}) {
+  const t = performance.now();
+  try {
+    if (reload) await page.reload({ waitUntil: 'load' });
+    else await page.goto(base + url, { waitUntil: 'load' });
+    // A page that never says ready is the test's to fail, on what it reads.
+    await page.waitForFunction(() => window.__dcLayoutViewer === 'ready', null, { timeout: most }).catch(() => {});
+    await quiet(most);
+  } finally {
+    clock.loads += performance.now() - t;
+  }
+}
+
 // Anything the page complains about is a failure of the test that caused it.
 // Several of the bugs below were silent in the UI and loud in the console.
 // It is all listed as failures at the end; an uncaught error is also said
@@ -268,6 +382,14 @@ async function finish() {
   }
   await browser.close();
   server.close();
+  const s = (ms) => `${(ms / 1000).toFixed(1)}s`;
+  console.log(`  time  ${s(performance.now() - clock.start)}: ${s(clock.loads)} opening the page, `
+    + `${s(clock.settle)} letting it settle, ${s(clock.paused)} in fixed pauses`
+    + (clock.full.length ? `; ${clock.full.length} settle() calls never saw the page go quiet` : ''));
+  if (process.env.BROWSER_TIMING) for (const [ms, name] of clock.full) console.log(`  full  ${ms} ms  ${name}`);
+  for (const [ms, name] of clock.tests.sort((a, b) => b[0] - a[0]).slice(0, 5)) {
+    console.log(`  slow  ${s(ms).padStart(6)}  ${name.length > 90 ? `${name.slice(0, 89)}…` : name}`);
+  }
   console.log(failures
     ? `${failures}/${count} browser tests FAILED`
     : `all ${count} browser tests passed`);
@@ -284,7 +406,8 @@ const RESULTS = readFileSync(join(root, 'examples/small-results.tsv'), 'utf8');
 async function test(name, fn, { url = '' } = {}) {
   if (process.env.BROWSER_ONLY && !name.includes(process.env.BROWSER_ONLY)) return;
   current = name;
-  await page.goto(base + url, { waitUntil: 'networkidle' });
+  const t = performance.now();
+  await open(url);
   try {
     await fn();
   } catch (err) {
@@ -292,6 +415,7 @@ async function test(name, fn, { url = '' } = {}) {
     count++;
     console.error(`  FAIL  ${name}: threw -- ${String(err).split('\n')[0]}`);
   }
+  clock.tests.push([performance.now() - t, name]);
   current = '';
 }
 
@@ -333,7 +457,7 @@ const drop = (name, text) => page.evaluate(([n, t]) => {
 // hash's: the page routes hashed per connection unless told otherwise.
 const ideal = async () => {
   await page.locator('#cable-load .btnrow select').first().selectOption('even');
-  await page.waitForTimeout(300);
+  await settle(300);
 };
 
 const openLayout = async (text = LAYOUT) => {
@@ -343,7 +467,7 @@ const openLayout = async (text = LAYOUT) => {
     ta.value = t;
     ta.dispatchEvent(new Event('input', { bubbles: true }));
   }, text);
-  await page.waitForTimeout(500);      // the editor re-parse is debounced at 250ms
+  await settle(500);      // the editor re-parse is debounced at 250ms
   await page.click('#btn-edit');
 };
 
@@ -373,7 +497,7 @@ const sampleCount = (name) => page.evaluate((wanted) => {
 const buildPlan = async ({ confirm = false } = {}) => {
   await page.click('#build .btnrow button');
   if (confirm) await page.click('#build .btnrow button');
-  await page.waitForTimeout(700);
+  await settle(700);
 };
 
 /**
@@ -387,7 +511,7 @@ const setTail = async (value) => {
     box.value = v;
     box.dispatchEvent(new Event('change', { bubbles: true }));
   }, String(value));
-  await page.waitForTimeout(600);
+  await settle(600);
 };
 
 const statsLine = () => page.evaluate(() =>
@@ -422,7 +546,7 @@ await test('two files, one name', async () => {
     dt.items.add(new File([b], 'results.tsv', { type: 'text/plain' }));
     document.body.dispatchEvent(new DragEvent('drop', { dataTransfer: dt, bubbles: true, cancelable: true }));
   }, ['!test alpha unit=A\nalpha\tDH1/A/R01/u01\t1\n', '!test beta unit=B\nbeta\tDH1/A/R01/u02\t2\n']);
-  await page.waitForTimeout(700);
+  await settle(700);
   eq((await cardNames()).sort(), ['alpha', 'beta'], 'both files keep their metric');
   eq(await groupNames(), ['results.tsv', 'results.tsv (2)'], 'as two groups, numbered apart');
   // Numbering them is a note, not a warning, so the report stays folded away
@@ -449,14 +573,14 @@ await test('two results URLs, one file name', async () => {
 await test('the × on a metric card removes that metric', async () => {
   await openLayout();
   await drop('r.tsv', RESULTS);
-  await page.waitForTimeout(700);
+  await settle(700);
   const before = await cardNames();
   ok(before.length === 4, `four metrics load  (${before.length})`);
   await page.click('#overlays .overlay .overlay-x');
-  await page.waitForTimeout(300);
+  await settle(300);
   eq(await cardNames(), before.slice(1), 'the first card goes, and only it');
   await page.click('#overlays .overlay-group .overlay-x');
-  await page.waitForTimeout(300);
+  await settle(300);
   eq(await cardNames(), [], 'and the group × takes the rest');
 });
 
@@ -478,25 +602,25 @@ await test('standardizing does not depend on click order', async () => {
 
   await openLayout();
   await drop('r.tsv', RESULTS);
-  await page.waitForTimeout(700);
+  await settle(700);
   await expandCards();
   await setAgg('max');
   await setAll('colour');
-  await page.waitForTimeout(300);
+  await settle(300);
   const direct = await statsLine();
   ok(/mean .* ± /.test(direct), `the card reports the distribution it is using  (${direct})`);
 
-  await page.reload({ waitUntil: 'networkidle' });
+  await open('', { reload: true });
   await openLayout();
   await drop('r.tsv', RESULTS);
-  await page.waitForTimeout(700);
+  await settle(700);
   await expandCards();
   await setAll('colour');
-  await page.waitForTimeout(200);
+  await settle(200);
   await setAll('off');
   await setAgg('max');
   await setAll('colour');
-  await page.waitForTimeout(300);
+  await settle(300);
   eq(await statsLine(), direct, 'reached the other way round, it is the same distribution');
 });
 
@@ -506,7 +630,7 @@ await test('standardizing does not depend on click order', async () => {
 await test('a verdict metric offers no aggregation to pick', async () => {
   await openLayout();
   await drop('r.tsv', RESULTS);
-  await page.waitForTimeout(700);
+  await settle(700);
   await expandCards();
   const combines = await page.evaluate(() =>
     [...document.querySelectorAll('#overlays .overlay')].map((o) => {
@@ -529,21 +653,21 @@ await test('a net tick belongs to its own floor plan', async () => {
     + 'net data color=#4fa3ff show=yes\nnet mgmt color=#888 show=yes\nlink data n1 n2\nlink mgmt n1 n2\n';
 
   await drop('a.dc', A);
-  await page.waitForTimeout(600);
+  await settle(600);
   eq(await netTicks(), [true, true], 'both nets start drawn');
   await page.evaluate(() => {
     const c = document.querySelector('#nets input[type=checkbox]');
     c.checked = false;
     c.dispatchEvent(new Event('change', { bubbles: true }));
   });
-  await page.waitForTimeout(300);
+  await settle(300);
   eq(await netTicks(), [false, true], 'unticking one hides it');
 
   await openLayout(`${A}    node n3 at=3\n`);
   eq(await netTicks(), [false, true], 'editing the same layout keeps the choice');
 
   await drop('b.dc', B);
-  await page.waitForTimeout(600);
+  await settle(600);
   eq(await netTicks(), [true, true], "another file's show=yes is not overruled");
 });
 
@@ -553,7 +677,7 @@ await test('a net tick belongs to its own floor plan', async () => {
 await test('browser chords are the browser\'s', async () => {
   await openLayout();
   await wheelIn();
-  await page.waitForTimeout(200);
+  await settle(200);
   const zoomed = await zoom();
   ok(zoomed !== '', 'the wheel zooms in');
   for (const [label, k, mods] of [
@@ -564,11 +688,11 @@ await test('browser chords are the browser\'s', async () => {
     ['Alt+f', 'f', { altKey: true }],
   ]) {
     await key(k, mods);
-    await page.waitForTimeout(120);
+    await settle(120);
     eq(await zoom(), zoomed, `${label} leaves the camera alone`);
   }
   await key('0');
-  await page.waitForTimeout(200);
+  await settle(200);
   ok(await zoom() !== zoomed, 'and a bare 0 still fits the view');
 });
 
@@ -579,7 +703,7 @@ await test('browser chords are the browser\'s', async () => {
 await test('a range box never shows what is not in force', async () => {
   await openLayout();
   await drop('r.tsv', RESULTS);
-  await page.waitForTimeout(700);
+  await settle(700);
   await expandCards();
   const boxes = () => page.evaluate(() =>
     [...document.querySelectorAll('#overlays .overlay .rangerow input')].slice(0, 2).map((i) => i.value));
@@ -592,13 +716,13 @@ await test('a range box never shows what is not in force', async () => {
   const start = await boxes();
   ok(start[0] !== '' && start[1] !== '', `the domain is filled in  (${start})`);
   await type('');
-  await page.waitForTimeout(200);
+  await settle(200);
   eq(await boxes(), start, 'clearing the box puts back what is in force');
   await type('abc');
-  await page.waitForTimeout(200);
+  await settle(200);
   eq(await boxes(), start, 'and so does a word');
   await type('5');
-  await page.waitForTimeout(200);
+  await settle(200);
   eq(await boxes(), ['5', start[1]], 'a number applies');
 });
 
@@ -609,7 +733,7 @@ await test('a bad decimals= is reported, not thrown', async () => {
   await openLayout();
   await drop('bad.tsv', '!test crash unit=C decimals=-1 max=abc\n'
     + 'crash\tDH1/A/R01/u01\t21.5\ncrash\tDH1/A/R01/u02\t23.5\n');
-  await page.waitForTimeout(700);
+  await settle(700);
   // A load with something wrong in it opens its own report; nothing less and
   // a broken file is still something you have to go looking for.
   ok(!await page.evaluate(() => document.querySelector('#notices').hidden),
@@ -619,7 +743,7 @@ await test('a bad decimals= is reported, not thrown', async () => {
   ok(report.includes('max=abc is not a number'), 'and the other one beside it');
   eq((await cardNames()), ['crash'], 'the metric still loads');
   await wheelIn(20);
-  await page.waitForTimeout(300);
+  await settle(300);
   ok(true, 'and zooming in to draw its labels does not throw');
 });
 
@@ -630,7 +754,7 @@ await test('a wildcard finds what the substring finds', async () => {
   await openLayout();
   const countFor = async (term) => {
     await page.fill('#filter', term);
-    await page.waitForTimeout(300);
+    await settle(300);
     return page.evaluate(() => document.querySelector('#filter-count').textContent);
   };
   const plain = await countFor('serv');
@@ -649,7 +773,7 @@ await test('a wildcard finds what the substring finds', async () => {
 await test('the scale says what it could not reach', async () => {
   await openLayout();
   await drop('r.tsv', RESULTS);
-  await page.waitForTimeout(700);
+  await settle(700);
   await page.evaluate(() => document.querySelectorAll('#overlays .overlay input[type=checkbox]')
     .forEach((c) => c.click()));
   await page.evaluate(() => {
@@ -657,7 +781,7 @@ await test('the scale says what it could not reach', async () => {
     s.value = 'colour';
     s.dispatchEvent(new Event('change', { bubbles: true }));
   });
-  await page.waitForTimeout(500);
+  await settle(500);
   await expandCards();
 
   const card = (name) => page.evaluate((n) => {
@@ -689,7 +813,7 @@ await test('the scale says what it could not reach', async () => {
 
   // Fit widens the shared range until every metric fits inside it.
   await page.click('.allstd .zfit');
-  await page.waitForTimeout(500);
+  await settle(500);
   eq(await page.evaluate(() => document.querySelector('.zspread').value), '5',
      'fit reaches past the furthest point on any standardised metric');
   for (const name of ['Inlet temp', 'iperf to ToR', 'fio random read']) {
@@ -702,16 +826,16 @@ await test('the scale says what it could not reach', async () => {
 await test('a reading shows the number and how unusual it is', async () => {
   await openLayout();
   await drop('r.tsv', RESULTS);
-  await page.waitForTimeout(700);
+  await settle(700);
   await page.evaluate(() => document.querySelectorAll('#overlays .overlay input[type=checkbox]')
     .forEach((c) => c.click()));
   await page.fill('#filter', 'u01');
-  await page.waitForTimeout(400);
+  await settle(400);
   const rows = await page.evaluate(() =>
     [...document.querySelectorAll('#tree .tree-row')].map((r) => r.innerText.trim()));
   await page.evaluate((i) => document.querySelectorAll('#tree .tree-row')[i].click(),
     rows.findIndex((r) => /^u01/.test(r)));
-  await page.waitForTimeout(400);
+  await settle(400);
 
   const readings = () => page.evaluate(() => {
     const h = [...document.querySelectorAll('#inspector h2')].find((x) => x.textContent === 'Readings');
@@ -729,7 +853,7 @@ await test('a reading shows the number and how unusual it is', async () => {
   ok(!plain.some((r) => r.includes('σ')), 'and mentions no sigma at all');
 
   await setAll('values');
-  await page.waitForTimeout(400);
+  await settle(400);
   const std = await readings();
   ok(std.some((r) => /Inlet temp [\d.]+C [-+][\d.]+σ/.test(r)),
      `standardised shows both the value and the z  (${std[0]})`);
@@ -760,7 +884,7 @@ const WIDE = [
 
 await test('a table loads without inventing a floor plan', async () => {
   await drop('live/room.tsv', WIDE);
-  await page.waitForTimeout(700);
+  await settle(700);
   eq((await cardNames()).sort(), ['loss %', 'rtt', 'verdict'], 'one metric per column');
   // The .dc file is what says where the machines are. A viewer that answers
   // that question because a results file arrived is guessing at the one thing
@@ -773,7 +897,7 @@ await test('a table loads without inventing a floor plan', async () => {
 
 await test('building a floor plan from the names in the data', async () => {
   await drop('live/room.tsv', WIDE);
-  await page.waitForTimeout(700);
+  await settle(700);
   await buildPlan();
   const counts = await page.evaluate(() => document.querySelector('#filter-count').textContent);
   ok(/\d+ elements/.test(counts) && counts !== '0 elements', `a floor plan is built  (${counts})`);
@@ -786,14 +910,14 @@ await test('building a floor plan from the names in the data', async () => {
   ok(rooms.includes('wr01'), `the room comes out of the hostname  (${rooms.slice(0, 4).join(', ')})`);
   // It is an ordinary layout: the editor opens it, and Download .dc keeps it.
   await page.click('#btn-edit');
-  await page.waitForTimeout(300);
+  await settle(300);
   const text = await page.evaluate(() => document.querySelector('#editor-text').value);
   ok(/^dc DATA /m.test(text), 'the editor holds it as .dc text');
   ok(text.includes('name=wr01r01u01'), 'with every host named, so the readings still resolve');
   await page.click('#btn-edit');
   // And it can be thrown away again without unloading the data.
   await page.click('#build .btnrow button:nth-child(2)');
-  await page.waitForTimeout(400);
+  await settle(400);
   eq(await page.evaluate(() => document.querySelector('#filter-count').textContent), '0 elements',
      'Clear takes the built plan away');
   eq((await cardNames()).length, 3, 'and leaves the data loaded');
@@ -804,7 +928,7 @@ await test('building a floor plan from the names in the data', async () => {
 // building one is particular to a table.
 await test('a results file builds a floor plan from its targets', async () => {
   await drop('r.tsv', 'alpha\tDH1/A/R01/u01\t1\nalpha\tDH1/A/R01/u02\t2\nalpha\tDH1/B/R02/tor\t3\n');
-  await page.waitForTimeout(700);
+  await settle(700);
   eq(await page.evaluate(() => document.querySelector('#filter-count').textContent), '0 elements',
      'nothing is built on its own here either');
   await buildPlan();
@@ -824,16 +948,16 @@ await test('a results file builds a floor plan from its targets', async () => {
 await test('a loaded floor plan is not replaced by one click', async () => {
   await openLayout();
   await drop('r.tsv', RESULTS);
-  await page.waitForTimeout(700);
+  await settle(700);
   const before = await page.evaluate(() => document.querySelector('#filter-count').textContent);
   await page.click('#build .btnrow button');
-  await page.waitForTimeout(400);
+  await settle(400);
   eq(await page.evaluate(() => document.querySelector('#filter-count').textContent), before,
      'the first click changes nothing');
   ok(await page.evaluate(() => /Replace the loaded floor plan\?/.test(document.querySelector('#build').innerText)),
      'and asks');
   await page.click('#build .btnrow button');
-  await page.waitForTimeout(700);
+  await settle(700);
   ok(await page.evaluate(() => document.querySelector('#filter-count').textContent) !== before,
      'the second click does it');
 });
@@ -843,12 +967,12 @@ await test('a loaded floor plan is not replaced by one click', async () => {
 // -- so the three stamps became three metrics holding one sample each.
 await test('a counter for a stamp is a stamp, not a metric name', async () => {
   await drop('t.tsv', '1\thost_1\t5\n2\thost_1\t6\n3\thost_1\t3\n');
-  await page.waitForTimeout(700);
+  await settle(700);
   eq(await cardNames(), ['A'], 'one column, one metric, named for the column it is');
   eq(await sampleCount('A'), 3, 'holding all three rows');
   await buildPlan();
   await page.click('#overlays .overlay-head');
-  await page.waitForTimeout(300);
+  await settle(300);
   const reading = await page.evaluate(() => {
     const row = [...document.querySelectorAll('#tree .tree-row')].pop();
     row.click();
@@ -861,17 +985,17 @@ await test('a counter for a stamp is a stamp, not a metric name', async () => {
 // `today.log`, `metrics.dat` or a file with no extension is the same table.
 await test('a table loads whatever it is called', async () => {
   for (const name of ['run47', 'today.log', 'metrics.dat']) {
-    await page.goto(base, { waitUntil: 'networkidle' });
+    await open();
     await drop(name, '1\thost_1\t5\n2\thost_1\t6\n');
-    await page.waitForTimeout(600);
+    await settle(600);
     eq(await cardNames(), ['A'], `${name} is read as the table it is`);
   }
   // ...and a floor plan whose name says nothing is still a floor plan, rather
   // than a results file that turns out to hold none.
-  await page.goto(base, { waitUntil: 'networkidle' });
+  await open();
   await drop('floor', 'dc DC1 name="No extension"\n  room R1\n    row A\n      rack R01 u=10\n'
     + '        node u[01..04] role=server\n');
-  await page.waitForTimeout(600);
+  await settle(600);
   eq(await page.evaluate(() => document.querySelector('#title').textContent), 'No extension',
      'an extension-less layout opens as the floor plan');
   eq(await cardNames(), [], 'and not as a results file with nothing in it');
@@ -879,13 +1003,13 @@ await test('a table loads whatever it is called', async () => {
 
 await test('a flow row measures a pair, not a host', async () => {
   await drop('live/room.tsv', WIDE);
-  await page.waitForTimeout(700);
+  await settle(700);
   await buildPlan();
   await page.evaluate(() => {
     document.querySelector('#filter').value = 'peer=wr01r02u01';
     document.querySelector('#filter').dispatchEvent(new Event('input', { bubbles: true }));
   });
-  await page.waitForTimeout(400);
+  await settle(400);
   const counts = await page.evaluate(() => document.querySelector('#filter-count').textContent);
   ok(/^1 \//.test(counts), `the arrow's left-hand host is the one that measured it  (${counts})`);
 });
@@ -900,7 +1024,7 @@ await test('two tables in one folder are one dashboard', async () => {
     'Timestamp\thost\trtt\n2026-09-16T12:00:00\twr01r01u01\t10\n',
     'Timestamp\thost\trtt\n2026-09-16T12:00:00\twr01r01u02\t20\n',
   ]);
-  await page.waitForTimeout(700);
+  await settle(700);
   eq(await cardNames(), ['rtt'], 'the same column in both files is one metric');
   eq(await groupNames(), ['*'], 'grouped by the folder they share, not by file');
   // Both files' rows are in it. One sample each, and the metric holds two --
@@ -916,7 +1040,7 @@ await test('two tables in one folder are one dashboard', async () => {
 
 await test('every metric prints the name the filter takes', async () => {
   await drop('live/room.tsv', WIDE);
-  await page.waitForTimeout(700);
+  await settle(700);
   await buildPlan();
   await expandCards();
   const slugs = await page.evaluate(() =>
@@ -929,7 +1053,7 @@ await test('every metric prints the name the filter takes', async () => {
     const card = cards.find((c) => c.querySelector('.overlay-slug').textContent.trim() === 'loss');
     card.querySelector('.overlay-slug').click();
   });
-  await page.waitForTimeout(400);
+  await settle(400);
   eq(await page.evaluate(() => document.querySelector('#filter').value), 'has:loss',
      'clicking it filters by the metric');
   await page.evaluate(() => {
@@ -937,7 +1061,7 @@ await test('every metric prints the name the filter takes', async () => {
     box.value = 'loss>0.2';
     box.dispatchEvent(new Event('input', { bubbles: true }));
   });
-  await page.waitForTimeout(400);
+  await settle(400);
   const counts = await page.evaluate(() => document.querySelector('#filter-count').textContent);
   // The two over the line are the rack-2 host at 0.30 and, at 1.20, the host
   // the flow row was measured from -- a flow belongs to where it started.
@@ -946,7 +1070,7 @@ await test('every metric prints the name the filter takes', async () => {
 
 await test('reading only the tail of a file', async () => {
   await drop('live/room.tsv', WIDE);
-  await page.waitForTimeout(700);
+  await settle(700);
   eq(await sampleCount('rtt'), 4, 'four rows carry an rtt');
   await setTail(2);
   eq(await sampleCount('rtt'), 2, 'and "last 2 records" keeps the last two of them');
@@ -968,7 +1092,7 @@ await test('reload now reads the file again', async () => {
     + FEED_ROW('10', 'DH1/A/R01/u02', 200));
   await page.evaluate(() => [...document.querySelectorAll('#live button')]
     .find((b) => b.textContent.trim() === 'Reload now').click());
-  await page.waitForTimeout(700);
+  await settle(700);
   // Two, not three: the file is re-read, not appended to what it said before.
   // Counting the first row twice is the failure this format invites.
   eq(await sampleCount('rtt'), 2, 'the new row arrives and the old one is not counted twice');
@@ -983,11 +1107,13 @@ await test('auto-reload picks up a row on its own', async () => {
     secs.dispatchEvent(new Event('change', { bubbles: true }));
     document.querySelector('#live input[type=checkbox]').click();
   });
-  await page.waitForTimeout(400);
+  await settle(400);
   fixtures.set('/fx/live/feed.tsv', FEED_HEAD
     + FEED_ROW('00', 'DH1/A/R01/u01', 100)
     + FEED_ROW('10', 'DH1/A/R01/u02', 200)
     + FEED_ROW('20', 'DH1/A/R01/u03', 300));
+  // Real time, here and below: the timer under test is live reload's
+  // interval, which settle() does not wait for.
   await page.waitForTimeout(2600);
   eq(await sampleCount('rtt'), 3, 'the timer brought the rows nobody asked for again');
   // And it stops when it is told to, or a test that leaves it running would
@@ -1007,10 +1133,10 @@ await test('auto-reload picks up a row on its own', async () => {
 await test('a folder loads as one dashboard and reloads without doubling', async () => {
   await setTail('');
   await page.setInputFiles('#dirpicker', join(root, 'examples/live'));
-  await page.waitForTimeout(600);
+  await settle(600);
   await page.evaluate(() => [...document.querySelectorAll('#browser button')]
     .find((b) => b.textContent.trim() === 'Load all').click());
-  await page.waitForTimeout(1200);
+  await settle(1200);
 
   eq(await groupNames(), ['*'], 'the folder is the group, not each file in it');
   const cards = await cardNames();
@@ -1024,7 +1150,7 @@ await test('a folder loads as one dashboard and reloads without doubling', async
 
   await page.evaluate(() => [...document.querySelectorAll('#live button')]
     .find((b) => b.textContent.trim() === 'Reload now').click());
-  await page.waitForTimeout(1200);
+  await settle(1200);
   eq(await sampleCount('rtt'), rtt, 'reading the folder again does not count its rows twice');
   // A dashboard that reorders its own cards every ten seconds is unusable:
   // re-reading a file empties the metrics only it carries, and re-adding them
@@ -1043,7 +1169,7 @@ await test('append mode keeps what the tail scrolled past', async () => {
   fixtures.set('/fx/live/feed.tsv', rows(3));
   await page.evaluate(() => [...document.querySelectorAll('#live button')]
     .find((b) => b.textContent.trim() === 'Reload now').click());
-  await page.waitForTimeout(800);
+  await settle(800);
   eq(await sampleCount('rtt'), 3, 'three rows to start with');
 
   // Read only the last two records of the file from here on.
@@ -1055,11 +1181,11 @@ await test('append mode keeps what the tail scrolled past', async () => {
     mode.value = 'append';
     mode.dispatchEvent(new Event('change', { bubbles: true }));
   });
-  await page.waitForTimeout(300);
+  await settle(300);
   const reload = async () => {
     await page.evaluate(() => [...document.querySelectorAll('#live button')]
       .find((b) => b.textContent.trim() === 'Reload now').click());
-    await page.waitForTimeout(800);
+    await settle(800);
   };
 
   await reload();
@@ -1100,16 +1226,16 @@ await test('routed and spliced cables are counted on screen', async () => {
   eq(await links(), 138, 'every cable on a fitted floor is counted, a splice as one');
 
   await page.fill('#filter', 'DH1/A/R01/u05');
-  await page.waitForTimeout(400);
+  await settle(400);
   await page.evaluate(() => [...document.querySelectorAll('#tree .tree-row')]
     .find((r) => /^u05/.test(r.innerText.trim())).click());
-  await page.waitForTimeout(200);
+  await settle(200);
   const inspector = await page.evaluate(() => document.querySelector('#inspector').innerText);
   ok(/data: 4 into one cable to tor/.test(inspector), 'the inspector names the splice a server is in');
   await page.fill('#filter', '');
-  await page.waitForTimeout(400);
+  await settle(400);
   await page.click('#inspector .isolate input');
-  await page.waitForTimeout(200);
+  await settle(200);
   eq(await links(), 2, "isolated, a server shows its spliced data cable and its mgmt cable");
 }, { url: '?layout=examples/splice.dc' });
 
@@ -1123,16 +1249,16 @@ await test('shift-click picks show only the cables between them', async () => {
   const all = await links();
   const pick = async (name, nth) => {
     await page.fill('#filter', name);
-    await page.waitForTimeout(400);
+    await settle(400);
     await page.locator('#tree .tree-row:not(.nomatch)', {
       has: page.locator('.tree-name', { hasText: new RegExp(`^${name}$`) }),
     }).nth(nth).click({ modifiers: ['Shift'] });
-    await page.waitForTimeout(200);
+    await settle(200);
   };
   await pick('u05', 0);           // DH1/A/R01/u05
   await pick('u07', 8);           // DH1/B/R03/u07
   await page.fill('#filter', '');
-  await page.waitForTimeout(400);
+  await settle(400);
   const inspector = await page.evaluate(() => document.querySelector('#inspector').innerText);
   ok(/2 picked/.test(inspector) && /u05 ↔ u07/.test(inspector) && /data: 4 hops/.test(inspector),
      `the inspector names the pair and the route  (${inspector.slice(0, 80).replace(/\n/g, ' | ')})`);
@@ -1141,7 +1267,7 @@ await test('shift-click picks show only the cables between them', async () => {
   // reaches the floor plan.
   await page.keyboard.press('Escape');
   await page.keyboard.press('Escape');
-  await page.waitForTimeout(300);
+  await settle(300);
   eq(await links(), all, 'Esc forgets the picks and every cable comes back');
 }, { url: '?layout=examples/small.dc' });
 
@@ -1151,11 +1277,11 @@ await test('a flow metric loads the cables', async () => {
   const panel = () => page.evaluate(() => document.querySelector('#cable-load').innerText);
   eq(await panel(), '', 'nothing is loaded until asked');
   await page.locator('#overlays .overlay-head input[type=checkbox]').first().check();
-  await page.waitForTimeout(200);
+  await settle(200);
   const box = page.locator('#overlays label', { hasText: 'load the cables' }).locator('input');
   ok(await box.isEnabled(), 'a flow metric in Gb/s offers to load the cables');
   await box.check();
-  await page.waitForTimeout(400);
+  await settle(400);
   await ideal();
   const text = await panel();
   ok(/17 of 17 flows routed/.test(text), `every flow is routed  (${text.slice(0, 120).replace(/\n/g, ' | ')})`);
@@ -1168,37 +1294,37 @@ await test('a flow metric loads the cables', async () => {
   const rows = () => page.locator('#cable-load .load-list').first().locator('.load-row').count();
   eq(await rows(), 8, 'the busiest cables list shows eight');
   await page.locator('#cable-load button', { hasText: /Show more \(\d+ in all\)/ }).click();
-  await page.waitForTimeout(200);
+  await settle(200);
   ok(await rows() > 8, 'Show more lists more');
   await page.locator('#cable-load button', { hasText: 'Show fewer' }).click();
-  await page.waitForTimeout(200);
+  await settle(200);
   eq(await rows(), 8, 'and Show fewer goes back to eight');
   const total = Number((/Show more \((\d+) in all\)/.exec(await panel()) || [0, 0])[1]);
   await page.locator('#cable-load button', { hasText: 'Show all' }).click();
-  await page.waitForTimeout(200);
+  await settle(200);
   ok(total > 8 && await rows() === total, `Show all lists every one  (${total})`);
   ok(await page.locator('#cable-load button', { hasText: /Show more|Show all/ }).count() === 0, 'and offers no more');
   await page.locator('#cable-load button', { hasText: 'Show fewer' }).click();
-  await page.waitForTimeout(200);
+  await settle(200);
   eq(await rows(), 8, 'Show fewer goes back to eight from there too');
   // Unticked, the cables show what the flows offer, past full.
   await page.locator('#cable-load label.contention input').uncheck();
-  await page.waitForTimeout(300);
+  await settle(300);
   ok(/R02\/tor[ab] → R02\/s5\s+40G\/25G · 160%/.test(await panel()) && !/contention: \d/.test(await panel()),
      'without contention, the incast is what it offers: past full');
   await page.locator('#cable-load label.contention input').check();
-  await page.waitForTimeout(300);
+  await settle(300);
 
   await page.locator('#cable-load select').selectOption('hashed');
-  await page.waitForTimeout(300);
+  await settle(300);
   ok(await page.locator('#cable-load button', { hasText: 'Re-roll' }).count() === 1, 'hashed routing can be rolled again');
 
   // Its inspector: a rack's uplinks, against what they carry.
   await page.fill('#filter', 'R01');
-  await page.waitForTimeout(400);
+  await settle(400);
   await page.locator('#tree .tree-row:not(.nomatch) .tree-name', { hasText: /^R01$/ }).first().click();
   await page.fill('#filter', '');
-  await page.waitForTimeout(300);
+  await settle(300);
   const inspector = await page.evaluate(() => document.querySelector('#inspector').innerText);
   ok(/fabric ×4 \(all leaving\) · 400G leaving/.test(inspector), 'the inspector gives a rack’s uplink capacity');
   // Hashed, each server's 40G flow takes one 25G NIC and is held to it.
@@ -1206,10 +1332,10 @@ await test('a flow metric loads the cables', async () => {
      'and what they carry out of it');
 
   await page.locator('#overlays .overlay-head input[type=checkbox]').first().uncheck();
-  await page.waitForTimeout(300);
+  await settle(300);
   eq(await panel(), '', 'unticking the metric takes its load off the cables');
   await page.check('#cable-capacity');
-  await page.waitForTimeout(300);
+  await settle(300);
   ok(/25G\s+100G/.test(await panel()), 'width by capacity has a key of the speeds in the layout');
 }, { url: '?layout=examples/dual-plane.dc&results=examples/dual-plane-flows.tsv' });
 
@@ -1219,30 +1345,30 @@ await test('counters, the model, and taking a spine out', async () => {
   const panel = () => page.evaluate(() => document.querySelector('#cable-load').innerText);
   const ticks = page.locator('#overlays .overlay-head input[type=checkbox]');
   await ticks.nth(0).check();
-  await page.waitForTimeout(200);
+  await settle(200);
   await page.locator('#overlays label', { hasText: /^load the cables$/ }).locator('input').check();
   await ticks.nth(1).check();
-  await page.waitForTimeout(200);
+  await settle(200);
   await page.locator('#overlays label', { hasText: 'draw on the cables' }).locator('input').check();
-  await page.waitForTimeout(400);
+  await settle(400);
   const options = await page.locator('#cable-load select.cable-view option').allTextContents();
   eq(options, ['Offered load', 'Switch port counters (measured)', 'measured − model'],
      'with flows and counters loaded, the cables can show either, or one against the other');
   ok(/127 cables measured/.test(await panel()), 'the counters land on their cables');
   await page.locator('#cable-load select.cable-view').selectOption('diff');
-  await page.waitForTimeout(400);
+  await settle(400);
   await ideal();
   ok(/Biggest differences from the model\s+R01\/torb → SP1\/spine1\s+\+120G · \+120%/.test(await panel()),
      'measured against the model, the hashed uplink stands out');
 
   await page.locator('#cable-load select.cable-view').selectOption('model');
   await page.fill('#filter', 'spine1');
-  await page.waitForTimeout(400);
+  await settle(400);
   await page.locator('#tree .tree-row:not(.nomatch) .tree-name', { hasText: /^spine1$/ }).first().click();
   await page.fill('#filter', '');
-  await page.waitForTimeout(300);
+  await settle(300);
   await page.locator('#inspector button', { hasText: 'Take out' }).click();
-  await page.waitForTimeout(400);
+  await settle(400);
   const after = await panel();
   ok(/What-if: 1 taken out/.test(after) && /every flow still has a route/.test(after),
      `the what-if names what is out and what it cost  (${after.slice(0, 160).replace(/\n/g, ' | ')})`);
@@ -1252,7 +1378,7 @@ await test('counters, the model, and taking a spine out', async () => {
      'and shows where the traffic went, as far as it fits');
   ok(await page.locator('#inspector button', { hasText: 'Put back' }).count() === 1, 'the inspector offers to put it back');
   await page.locator('#cable-load button', { hasText: 'Put all back' }).click();
-  await page.waitForTimeout(300);
+  await settle(300);
   ok(!/What-if/.test(await panel()), 'and Put all back does');
 }, { url: '?layout=examples/dual-plane.dc&results=examples/dual-plane-flows.tsv,examples/dual-plane-counters.tsv' });
 
@@ -1264,14 +1390,14 @@ await test('a fabric from a neighbour table, with its port rates on the cables',
   const panel = () => page.evaluate(() => document.querySelector('#cable-load').innerText);
   ok(await page.evaluate(() => document.querySelector('#notices').hidden), 'the layout and the counters load with no warning');
   await page.locator('#overlays .overlay-head input[type=checkbox]').first().check();
-  await page.waitForTimeout(200);
+  await settle(200);
   await page.locator('#overlays label', { hasText: 'draw on the cables' }).locator('input').check();
-  await page.waitForTimeout(400);
+  await settle(400);
   const text = await panel();
   ok(/20 cables measured by Switch port counters/.test(text), `every cable is measured  (${text.slice(0, 120).replace(/\n/g, ' | ')})`);
   ok(/Busiest cables\s+leaf\/leaf4 → spine\/spine[12]\s+60G\/100G · 60%/.test(text), 'and the busiest are leaf4\u2019s uplinks, at 60 of 100G');
   await page.locator('#cable-load label', { hasText: 'values on the cables' }).locator('input').check();
-  await page.waitForTimeout(400);
+  await settle(400);
   const printed = Number((/([\d,]+) figures/.exec(await page.evaluate(() => document.querySelector('#statusinfo').textContent)) || [0, '0'])[1]);
   ok(printed > 0, `values on the cables prints their figures  (${printed})`);
 }, { url: '?layout=examples/fabric/fabric.dc&results=examples/fabric/counters.tsv' });
@@ -1302,9 +1428,9 @@ await test('a floor plan wired from a neighbour table', async () => {
   ok(!!uplink, 'a cable added runs from leaf1 in rack a1 to spine1 in rack n1, on the floor plan\u2019s own net');
   ok(uplink && /2 cables · 100G/.test(uplink), `two of them, at the net\u2019s 100G  (${(uplink || '').replace(/\n/g, ' | ')})`);
   await page.locator('#overlays .overlay-head input[type=checkbox]').first().check();
-  await page.waitForTimeout(200);
+  await settle(200);
   await page.locator('#overlays label', { hasText: 'draw on the cables' }).locator('input').check();
-  await page.waitForTimeout(400);
+  await settle(400);
   const text = await page.evaluate(() => document.querySelector('#cable-load').innerText);
   ok(/20 cables measured by Switch port counters/.test(text), `every cable added is measured  (${text.slice(0, 120).replace(/\n/g, ' | ')})`);
 }, { url: '?layout=examples/fabric-links/wired.dc&results=examples/fabric/counters.tsv' });
@@ -1323,7 +1449,7 @@ await test('racks stand at their floor tiles', async () => {
   const status = await page.evaluate(() => document.querySelector('#statusinfo').textContent);
   ok(/141 elements/.test(status) && /126 links/.test(status), `every element and cable is there, its cable tray PT1 one of them  (${status.slice(0, 60)})`);
   await key('0');
-  await page.waitForTimeout(300);
+  await settle(300);
   const view = await page.evaluate(() => {
     const c = document.querySelector('#view');
     const r = c.getBoundingClientRect();
@@ -1341,7 +1467,7 @@ await test('racks stand at their floor tiles', async () => {
   const rackSpot = (id) => { const b = boxOf(id); return toScreen(b.x + b.w / 2, b.y + b.h / 2); };
   const selectedAt = async (p) => {
     await page.mouse.click(p.x, p.y);
-    await page.waitForTimeout(250);
+    await settle(250);
     return page.evaluate(() => document.querySelector('#inspector').innerText);
   };
   const named = (text) => (/^(\S+)/.exec(text.trim()) || [])[1];
@@ -1381,19 +1507,19 @@ await test('racks stand at their floor tiles', async () => {
   // Closing a row: its racks' tiles are covered by the row, and every other
   // rack stays where it was. Opening it puts them back.
   await page.mouse.dblclick(toScreen(r154box.x + pitch + r154box.w / 2, r154box.y + 4).x, toScreen(0, r154box.y + 4).y);
-  await page.waitForTimeout(300);
+  await settle(300);
   eq(named(await selectedAt(rackSpot('AI_HC_42_R154_73'))), 'R', 'closed, row R covers the tile its rack was on');
   eq(named(await selectedAt(rackSpot('AI_HC_42_P150_56'))), 'AI_HC_42_P150_56', 'and the racks in other rows have not moved');
   await page.mouse.dblclick(rackSpot('AI_HC_42_R154_73').x, rackSpot('AI_HC_42_R154_73').y);
-  await page.waitForTimeout(300);
+  await settle(300);
   eq(named(await selectedAt(rackSpot('AI_HC_42_R154_73'))), 'AI_HC_42_R154_73', 'opened again, the rack is back on R154');
 
   // Closing the whole room, then opening everything.
   await page.locator('button', { hasText: 'Collapse rooms' }).click();
-  await page.waitForTimeout(300);
+  await settle(300);
   const drawnClosed = await page.evaluate(() => /(\d+) drawn/.exec(document.querySelector('#statusinfo').textContent)[1]);
   await page.locator('button', { hasText: 'Expand all' }).click();
-  await page.waitForTimeout(300);
+  await settle(300);
   const drawnOpen = await page.evaluate(() => /(\d+) drawn/.exec(document.querySelector('#statusinfo').textContent)[1]);
   ok(Number(drawnClosed) < 5 && Number(drawnOpen) === 140, `closed, the hall is one block; open, every element is drawn but the cable tray, drawn only from above  (${drawnClosed}, then ${drawnOpen})`);
   eq(named(await selectedAt(rackSpot('AI_HC_42_R154_73'))), 'AI_HC_42_R154_73', 'and every rack is back on its tile');
@@ -1415,7 +1541,7 @@ await test('elements stand at their numbered cells', async () => {
   ok(new RegExp(`${model.all.length} elements`).test(status) && new RegExp(`${model.links.length} links`).test(status),
      `every element and cable is there  (${status.slice(0, 60)})`);
   await key('0');
-  await page.waitForTimeout(300);
+  await settle(300);
   const view = await page.evaluate(() => {
     const c = document.querySelector('#view');
     const r = c.getBoundingClientRect();
@@ -1433,7 +1559,7 @@ await test('elements stand at their numbered cells', async () => {
   const bandSpot = (key) => { const b = boxOf(key); return toScreen(b.x + 6, b.y + 6); };
   const selectedAt = async (p) => {
     await page.mouse.click(p.x, p.y);
-    await page.waitForTimeout(250);
+    await settle(250);
     return page.evaluate(() => document.querySelector('#inspector').innerText);
   };
   const named = (text) => (/^(\S+(?: \d)?)/.exec(text.trim()) || [])[1];
@@ -1475,11 +1601,11 @@ await test('elements stand at their numbered cells', async () => {
   // Closing room 1 leaves it in its cell, and opening it puts its racks back.
   const spRack = rackSpot('DC/1/S/SP1');
   await page.mouse.dblclick(bandSpot('DC/1').x, bandSpot('DC/1').y);
-  await page.waitForTimeout(300);
+  await settle(300);
   eq(named(await selectedAt(bandSpot('DC/1'))), 'Room 1', 'closed, room 1 is still at cell 6');
   eq(named(await selectedAt(bandSpot('DC/3'))), 'Room 3', 'and room 3 has not moved');
   await page.mouse.dblclick(bandSpot('DC/1').x, bandSpot('DC/1').y);
-  await page.waitForTimeout(300);
+  await settle(300);
   eq(named(await selectedAt(spRack)), 'SP1', 'opened again, its spine rack is back where it was');
 }, { url: '?layout=examples/cells.dc' });
 
@@ -1490,9 +1616,9 @@ await test('elements stand at their numbered cells', async () => {
 // from the same view the renderer lays the cables out by.
 await test('cables take their card’s colours, z-score included', async () => {
   await page.locator('#overlays .overlay-head input[type=checkbox]').first().check();
-  await page.waitForTimeout(200);
+  await settle(200);
   await page.locator('#overlays label', { hasText: 'draw on the cables' }).locator('input').check();
-  await page.waitForTimeout(400);
+  await settle(400);
   const key = () => page.evaluate(() => {
     const k = document.querySelector('#cable-load .load-key');
     const ramp = k ? k.querySelector('.load-ramp') : null;
@@ -1511,7 +1637,7 @@ await test('cables take their card’s colours, z-score included', async () => {
       input.value = v;
       input.dispatchEvent(new Event('change', { bubbles: true }));
     }, [label, value]);
-    await page.waitForTimeout(300);
+    await settle(300);
   };
   const first = (k) => k.colours[0];
   const last = (k) => k.colours[k.colours.length - 1];
@@ -1552,7 +1678,7 @@ await test('cables take their card’s colours, z-score included', async () => {
     s.value = '2';
     s.dispatchEvent(new Event('change', { bubbles: true }));
   });
-  await page.waitForTimeout(300);
+  await settle(300);
   eq((await key()).ends, ['≤ −2σ', '≥ +2σ'], 'a new shared σ range redraws the cables on it');
 
   await page.evaluate(() => {
@@ -1560,7 +1686,7 @@ await test('cables take their card’s colours, z-score included', async () => {
     box.checked = false;
     box.dispatchEvent(new Event('change', { bubbles: true }));
   });
-  await page.waitForTimeout(300);
+  await settle(300);
   k = await key();
   eq([k.ends, first(k)], [['≤ −3σ', '≥ +3σ'], 'rgb(0, 0, 4)'], 'with no shared scale, the card’s own: ±3σ, magma');
   ok(/the card’s ±3σ/.test(k.notes), 'and the key says whose');
@@ -1574,9 +1700,9 @@ await test('cables take their card’s colours, z-score included', async () => {
 
 await test('per-host totals load the cables as an estimate', async () => {
   await page.locator('#overlays .overlay-head input[type=checkbox]').first().check();
-  await page.waitForTimeout(200);
+  await settle(200);
   await page.locator('#overlays label', { hasText: 'load the cables (estimated)' }).locator('input').check();
-  await page.waitForTimeout(400);
+  await settle(400);
   const text = await page.evaluate(() => document.querySelector('#cable-load').innerText);
   ok(/estimated from 32 hosts’ totals/.test(text), 'the panel says it is an estimate, and from how many hosts');
   ok(/R02\/s5 → R02\/tor[ab]\s+22\.5G\/25G · 90%/.test(text), 'the hot server’s NICs are the busiest cables');
@@ -1584,15 +1710,15 @@ await test('per-host totals load the cables as an estimate', async () => {
   // Paired as the test paired them: each server's total to its peers.
   const spread = page.locator('#cable-load select').filter({ has: page.locator('option', { hasText: 'to its peers, as the test paired them' }) });
   await spread.selectOption('peers');
-  await page.waitForTimeout(400);
+  await settle(400);
   await page.fill('#cable-load input.explain-peers', '3');
   await page.locator('#cable-load input.explain-peers').dispatchEvent('change');
-  await page.waitForTimeout(400);
+  await settle(400);
   const paired = await page.evaluate(() => document.querySelector('#cable-load').innerText);
   ok(/estimated from 32 hosts’ totals, sent to 3 random peers/.test(paired), `paired to three peers each  (${(/estimated from.*/.exec(paired) || [''])[0]})`);
   ok(/96 flows/.test(paired) || /contention/.test(paired), 'routed as that many flows');
   await page.locator('#cable-load label.explain input').check();
-  await page.waitForTimeout(300);
+  await settle(300);
   ok(/paired as set above, with the estimate/.test(await page.evaluate(() => document.querySelector('#cable-load').innerText)),
      'and explaining uses the same pairing, set once');
 }, { url: '?layout=examples/dual-plane.dc&results=examples/dual-plane-hosts.tsv' });
@@ -1602,31 +1728,31 @@ await test('per-host totals load the cables as an estimate', async () => {
 await test('traffic between the picks', async () => {
   const panel = () => page.evaluate(() => document.querySelector('#cable-load').innerText);
   await page.locator('#overlays .overlay-head input[type=checkbox]').first().check();
-  await page.waitForTimeout(200);
+  await settle(200);
   await page.locator('#overlays label', { hasText: /^load the cables$/ }).locator('input').check();
-  await page.waitForTimeout(300);
+  await settle(300);
   const pick = async (name, nth) => {
     await page.fill('#filter', name);
-    await page.waitForTimeout(400);
+    await settle(400);
     await page.locator('#tree .tree-row:not(.nomatch)', {
       has: page.locator('.tree-name', { hasText: new RegExp(`^${name}$`) }),
     }).nth(nth).click({ modifiers: ['Shift'] });
-    await page.waitForTimeout(200);
+    await settle(200);
   };
   await pick('s1', 0);   // R01/s1
   await pick('s1', 2);   // R03/s1
   await page.fill('#filter', '');
-  await page.waitForTimeout(300);
+  await settle(300);
   ok(/17 of 17 flows routed/.test(await panel()), 'every flow counts until asked otherwise');
   await page.locator('#inspector .picks-traffic label', { hasText: 'count only' }).locator('input').check();
-  await page.waitForTimeout(300);
+  await settle(300);
   ok(/only the 1 of 17 flows between the picks/.test(await panel()), 'then only the one between the picks');
 
   await page.fill('#inspector .test-flow input', '50');
   await page.locator('#inspector .test-flow input').dispatchEvent('change');
-  await page.waitForTimeout(200);
+  await settle(200);
   await page.locator('#inspector .test-flow button', { hasText: 'Send' }).click();
-  await page.waitForTimeout(300);
+  await settle(300);
   const sent = await panel();
   ok(/Offered load, between the picks \+ test flow 50 Gb\/s/.test(sent), 'a test flow rides on top, in the metric’s unit');
   ok(/test flow: 50 Gb\/s from R01\/s1 to R03\/s1/.test(sent), 'from the first pick to the second');
@@ -1636,7 +1762,7 @@ await test('traffic between the picks', async () => {
 
   await page.keyboard.press('Escape');
   await page.keyboard.press('Escape');
-  await page.waitForTimeout(300);
+  await settle(300);
   ok(/17 of 17 flows routed/.test(await panel()) && !/test flow/.test(await panel()),
      'Esc forgets the picks, and the test flow with them');
 }, { url: '?layout=examples/dual-plane.dc&results=examples/dual-plane-flows.tsv' });
@@ -1644,23 +1770,23 @@ await test('traffic between the picks', async () => {
 await test('a test flow on its own', async () => {
   const pick = async (name, nth) => {
     await page.fill('#filter', name);
-    await page.waitForTimeout(400);
+    await settle(400);
     await page.locator('#tree .tree-row:not(.nomatch)', {
       has: page.locator('.tree-name', { hasText: new RegExp(`^${name}$`) }),
     }).nth(nth).click({ modifiers: ['Shift'] });
-    await page.waitForTimeout(200);
+    await settle(200);
   };
   await pick('s1', 0);
   await pick('s1', 2);
   await page.fill('#filter', '');
-  await page.waitForTimeout(300);
+  await settle(300);
   await page.locator('#inspector .test-flow select').selectOption('pps');
-  await page.waitForTimeout(200);
+  await settle(200);
   await page.fill('#inspector .test-flow input', '1000');
   await page.locator('#inspector .test-flow input').dispatchEvent('change');
-  await page.waitForTimeout(200);
+  await settle(200);
   await page.locator('#inspector .test-flow button', { hasText: 'Send' }).click();
-  await page.waitForTimeout(300);
+  await settle(300);
   const text = await page.evaluate(() => document.querySelector('#cable-load').innerText);
   ok(/Test flow 1000 pps/.test(text), 'with no metric loaded, a test flow is the whole load, in its own unit');
   ok(/pps cannot be set against a capacity/.test(text), 'and pps is drawn by load, not against capacity');
@@ -1674,7 +1800,7 @@ await test('the load generator', async () => {
   ok(/% of its NICs/.test(await gen()) && !/Cable load/.test(await panel()),
      'with gbps= on the cables it offers a share of each host’s NICs, and nothing is loaded yet');
   await page.locator('#load-gen button', { hasText: 'Run' }).click();
-  await page.waitForTimeout(400);
+  await settle(400);
   ok(/32 of 32 hosts send · 992 flows · 800Gb\/s/.test(await gen()), 'all-to-all at 50%: every server to every other');
   await ideal();
   const loaded = await panel();
@@ -1691,66 +1817,66 @@ await test('the load generator', async () => {
   await page.fill('#load-gen input.gen-value', '1');
   await page.locator('#load-gen input.gen-value').dispatchEvent('change');
   await page.locator('#load-gen select.gen-per').selectOption('peer');
-  await page.waitForTimeout(400);
+  await settle(400);
   ok(/32 of 32 hosts send · 992 flows · 496Gb\/s/.test(await gen()), `per peer: 1% of a host's 50G to each of 31 others  (${(await gen()).split('\n').pop()})`);
   ok(/generated: all-to-all, 1% of its NICs from each host to each other host/.test(await panel()), 'and the panel says so');
   await page.locator('#load-gen select.gen-per').selectOption('host');
   await page.fill('#load-gen input.gen-value', '50');
   await page.locator('#load-gen input.gen-value').dispatchEvent('change');
-  await page.waitForTimeout(400);
+  await settle(400);
   ok(/992 flows · 800Gb\/s/.test(await gen()), 'and in all again, 50% is the host’s total');
   ok(/50% of its NICs: 25Gb\/s from each host on average, of the 50G its cables carry one way/.test(await gen()),
      `and says what that comes to: half of what a host can send  (${(await gen()).split('\n').pop()})`);
 
   await page.locator('#load-gen select.gen-reach').selectOption('rack');
-  await page.waitForTimeout(400);
+  await settle(400);
   ok(/768 flows/.test(await gen()), 'outside its own rack: no flow stays inside one');
   // Hosts by name, with ranges and lists, however the numbers are padded.
   await page.fill('#load-gen input.gen-hosts', 's[1 .. 3] in:R0[1, 3]');
   await page.locator('#load-gen input.gen-hosts').dispatchEvent('input');
-  await page.waitForTimeout(300);
+  await settle(300);
   ok(/6 hosts/.test(await page.evaluate(() => document.querySelector('#load-gen .gen-count').textContent)),
      `the hosts box takes ranges and lists in a name  (${await page.evaluate(() => document.querySelector('#load-gen .gen-count').textContent)})`);
   await page.fill('#load-gen input.gen-hosts', '');
   await page.locator('#load-gen input.gen-hosts').dispatchEvent('input');
   await page.locator('#load-gen input.gen-hosts').dispatchEvent('change');
-  await page.waitForTimeout(300);
+  await settle(300);
   // Taken out at random: a number or a share of each kind, into the what-if.
   await page.fill('#load-gen input.takeout-servers', '25');
   await page.locator('#load-gen input.takeout-servers').dispatchEvent('change');
   await page.locator('#load-gen select.takeout-unit-servers').selectOption('%');
-  await page.waitForTimeout(200);
+  await settle(200);
   ok(/→ 8/.test(await page.evaluate(() => document.querySelector('#load-gen .takeout-row').textContent)), '25% of 32 servers comes to 8');
   await page.locator('#load-gen button.takeout-draw').click();
-  await page.waitForTimeout(500);
+  await settle(500);
   ok(/What-if: 8 taken out/.test(await panel()) && /8 at random/.test(await panel()), 'drawn into the what-if, as one chip');
   ok(/\d+ flows lost their route/.test(await panel()), 'and what it cost');
   await page.locator('#load-gen button.takeout-draw', { hasText: 'Draw again' }).click();
-  await page.waitForTimeout(400);
+  await settle(400);
   ok(/What-if: 8 taken out/.test(await panel()), 'a new draw replaces the last');
   await page.locator('#load-gen button.takeout-back').click();
-  await page.waitForTimeout(400);
+  await settle(400);
   ok(!/What-if/.test(await panel()), 'and Put them back does');
   await page.fill('#load-gen input.takeout-servers', '0');
   await page.locator('#load-gen input.takeout-servers').dispatchEvent('change');
-  await page.waitForTimeout(200);
+  await settle(200);
   const reaches = await page.locator('#load-gen select.gen-reach option').allTextContents();
   ok(reaches.includes('within its own rack') && reaches.includes('within its own row') && reaches.includes('outside its own row'),
      `within and outside, for each kind of container  (${reaches.join(' | ')})`);
   await page.locator('#load-gen select.gen-reach').selectOption('in:rack');
-  await page.waitForTimeout(400);
+  await settle(400);
   ok(/224 flows/.test(await gen()), 'within its own rack: each server to the other seven of its rack');
   ok(!/→ \S*spine/.test(await panel()), 'and nothing goes up to a spine');
   await page.locator('#load-gen select.gen-reach').selectOption('rack');
-  await page.waitForTimeout(400);
+  await settle(400);
   await page.locator('#load-gen select.gen-pattern').selectOption('incast');
-  await page.waitForTimeout(400);
+  await settle(400);
   ok(/pick or select where it all goes/.test(await gen()), 'incast asks for its target');
   await page.fill('#filter', 's3');
-  await page.waitForTimeout(400);
+  await settle(400);
   await page.locator('#tree .tree-row:not(.nomatch) .tree-name', { hasText: /^s3$/ }).first().click();
   await page.fill('#filter', '');
-  await page.waitForTimeout(400);
+  await settle(400);
   ok(/all to R01\/s3 \(the selection\)/.test(await gen()) && /24 of 32 hosts send/.test(await gen()),
      'then sends to the selection, from every server outside its rack');
   const into = /R01\/tor[ab] → R01\/s3\s+(.*)/.exec(await panel());
@@ -1758,17 +1884,17 @@ await test('the load generator', async () => {
      `and the target’s NICs are full, holding back every sender  (${into && into[1]})`);
 
   await page.locator('#load-gen button', { hasText: 'Stop' }).click();
-  await page.waitForTimeout(300);
+  await settle(300);
   ok(!/Cable load/.test(await panel()), 'Stop takes it off the cables');
 
   // The hosts box reads the filter language, and counts as it is typed.
   const count = () => page.evaluate(() => document.querySelector('#load-gen .gen-count').textContent);
   eq(await count(), '32 hosts', 'every server, before a filter');
   await page.fill('#load-gen input.gen-hosts', 'role=server (in:R01 or in:R0[3..4])');
-  await page.waitForTimeout(400);
+  await settle(400);
   eq(await count(), '24 hosts', 'three racks of eight, picked with or and a range');
   await page.fill('#load-gen input.gen-hosts', 'role=server not in:P1');
-  await page.waitForTimeout(400);
+  await settle(400);
   eq(await count(), '16 hosts', 'and not: every server outside pod 1');
 }, { url: '?layout=examples/dual-plane.dc' });
 
@@ -1777,9 +1903,9 @@ await test('the load generator', async () => {
 await test('the load as run files', async () => {
   const files = () => page.evaluate(() => (document.querySelector('#load-gen .run-files') || {}).innerText || '');
   await page.locator('#load-gen button', { hasText: 'Run' }).click();
-  await page.waitForTimeout(400);
+  await settle(400);
   await page.locator('#load-gen button.run-tool-mx').click();
-  await page.waitForTimeout(300);
+  await settle(300);
   ok(/two hosts are both called s1/.test(await files()), 'hosts of one name cannot go into a tool’s files, and it says why');
   await openLayout([
     'dc D',
@@ -1795,7 +1921,7 @@ await test('the load as run files', async () => {
     'link nic scope=rack role=server role=tor',
     'link up role=tor role=spine',
   ].join('\n'));
-  await page.waitForTimeout(400);
+  await settle(400);
   ok(/mx check --matrix matrix\.csv/.test(await files()) && /mx run --matrix matrix\.csv --for 60 --streams 1/.test(await files()),
      `named hosts: mx’s file and the commands that run it  (${(await files()).split('\n').slice(-6).join(' | ')})`);
   const [saved] = await Promise.all([page.waitForEvent('download'), page.locator('#load-gen button.run-save').first().click()]);
@@ -1806,7 +1932,7 @@ await test('the load as run files', async () => {
   await page.fill('#load-gen input.run-seconds', '300');
   await page.locator('#load-gen input.run-seconds').dispatchEvent('change');
   await page.locator('#load-gen button.run-tool-iperf').click();
-  await page.waitForTimeout(300);
+  await settle(300);
   ok(/iperf_plan\.conf/.test(await files()) && /--run-id dcviz --for 300/.test(await files()), 'iperf’s plan, for as long as asked');
   const [script] = await Promise.all([page.waitForEvent('download'), page.locator('#load-gen button.run-script').click()]);
   const scriptText = readFileSync(await script.path(), 'utf8');
@@ -1819,10 +1945,10 @@ await test('the load as run files', async () => {
      && listed.stdout.trim().split('\n').join(' ') === 'run-iperf/ run-iperf/iperf_plan.conf run-iperf/model.dc run-iperf/expected.tsv run-iperf/run-iperf.sh',
      `and all of it as one archive tar reads  (${listed.stdout.trim().split('\n').join(' ')})`);
   await page.locator('#load-gen button.run-tool-netmesh').click();
-  await page.waitForTimeout(300);
+  await settle(300);
   ok(/mesh\.csv/.test(await files()) && /netmesh makes no load/.test(await files()), 'netmesh’s mesh, and what it measures');
   await page.locator('#load-gen button.run-tool-netmesh').click();
-  await page.waitForTimeout(300);
+  await settle(300);
   ok(!/mesh\.csv/.test(await files()), 'and its button again closes it');
 }, { url: '?layout=examples/dual-plane.dc' });
 
@@ -1832,34 +1958,34 @@ await test('--bind goes into the run files and is kept', async () => {
   try {
     const files = () => page.evaluate(() => (document.querySelector('#load-gen .run-files') || {}).innerText || '');
     await page.locator('#load-gen button', { hasText: 'Run' }).click();
-    await page.waitForTimeout(400);
+    await settle(400);
     await page.locator('#load-gen button.run-tool-mx').click();
-    await page.waitForTimeout(300);
+    await settle(300);
     ok(/mx run --matrix matrix\.csv --for 60 --streams 1( --workers \d+)?\n/.test(await files()) && /add --user, --bind/.test(await files()),
        'none at first: the run as ever, and where a --bind would go');
     await page.fill('#load-gen input.run-bind', 'eth 1');
     await page.locator('#load-gen input.run-bind').dispatchEvent('change');
-    await page.waitForTimeout(300);
+    await settle(300);
     ok(/--bind: no spaces/.test(await files()) && !/--bind eth/.test(await files()), 'a pattern no tool could take is refused, and why');
     await page.fill('#load-gen input.run-bind', 'mlx5');
     await page.locator('#load-gen input.run-bind').dispatchEvent('change');
-    await page.waitForTimeout(300);
+    await settle(300);
     ok(/mx run --matrix matrix\.csv --for 60 --streams 1( --workers \d+)? --bind mlx5/.test(await files()) && !/no spaces/.test(await files()),
        'mx runs on it');
     await page.locator('#load-gen button.run-tool-iperf').click();
-    await page.waitForTimeout(300);
+    await settle(300);
     const [saved] = await Promise.all([page.waitForEvent('download'), page.locator('#load-gen button.run-save', { hasText: 'iperf_plan.conf' }).click()]);
     ok(/^# bind=mlx5$/m.test(readFileSync(await saved.path(), 'utf8')), 'iperf’s plan carries it as bind=');
-    await page.reload({ waitUntil: 'networkidle' });
+    await open('', { reload: true });
     await page.locator('#load-gen button', { hasText: 'Run' }).click();
-    await page.waitForTimeout(400);
+    await settle(400);
     eq(await page.inputValue('#load-gen input.run-bind'), 'mlx5', 'and it is there next time');
     await page.locator('#load-gen button.run-tool-netmesh').click();
-    await page.waitForTimeout(300);
+    await settle(300);
     ok(/netmesh run --mesh mesh\.csv --for 60 --bind mlx5/.test(await files()), 'netmesh runs on it too');
     await page.fill('#load-gen input.run-bind', '');
     await page.locator('#load-gen input.run-bind').dispatchEvent('change');
-    await page.waitForTimeout(300);
+    await settle(300);
     ok(!/--bind mlx5/.test(await files()), 'and emptied, it is gone');
   } finally {
     await page.evaluate(() => localStorage.removeItem('dcviewer.bind'));
@@ -1874,43 +2000,43 @@ await test('every titled part folds, and stays folded', async () => {
   const shown = (sel) => page.evaluate((s) => { const e = document.querySelector(s); return !!e && e.offsetParent !== null; }, sel);
   try {
     await page.locator('#load-gen button', { hasText: 'Run' }).click();
-    await page.waitForTimeout(400);
+    await settle(400);
     const heads = await page.evaluate(() => [...document.querySelectorAll('#right > .block')].filter((b) => b.offsetParent !== null)
       .map((b) => [...b.querySelector(':scope > h2').childNodes].filter((n) => n.nodeType === 3).map((n) => n.textContent).join('').trim()));
     eq(heads, ['Inspector', 'Colour by', 'Overlays', 'Networks', 'Load generator', 'Cable load', 'Host status'],
        'the inspector first, then Colour by (DV-031); the load generator and cable load sections of their own; nothing empty shown');
     await page.locator('#cable-load > h2').click();
-    await page.waitForTimeout(200);
+    await settle(200);
     ok(await off('#cable-load') && !(await shown('#cable-load .headline')), 'a click on its title folds a section to it');
     ok(/Gb\/s/.test(await page.evaluate(() => document.querySelector('#cable-load .fold-note').innerText)),
        'and folded, it still says how much the cables carry');
     await page.locator('#load-gen .fold-head', { hasText: 'Run it for real' }).click();
-    await page.waitForTimeout(200);
+    await settle(200);
     ok(!(await shown('#load-gen .run-tool-mx')) && await shown('#load-gen .run-files .fold-head'), 'a list inside a section folds too');
     await page.locator('#load-gen > h2 .head-tools button', { hasText: 'Stop' }).click();
-    await page.waitForTimeout(300);
+    await settle(300);
     ok(!(await off('#load-gen')) && !(await shown('#cable-load')), 'a button in a title acts, without folding it: Stop took the load off');
-    await page.reload({ waitUntil: 'networkidle' });
+    await open('', { reload: true });
     await page.locator('#load-gen button', { hasText: 'Run' }).click();
-    await page.waitForTimeout(400);
+    await settle(400);
     ok(await off('#cable-load') && !(await shown('#load-gen .run-tool-mx')), 'and all of it stays as it was, reloaded');
     // The inspector's parts: what the selection carries, folded on its own.
     await page.evaluate(() => [...document.querySelectorAll('#tree .tree-row')].find((r) => /\br1h1\b/.test(r.textContent)).click());
-    await page.waitForTimeout(300);
+    await settle(300);
     const part = page.locator('#inspector .fold-head', { hasText: 'Cable load' });
     ok(await part.count() === 1, 'the inspector’s parts have titles that fold');
     await part.click();
-    await page.waitForTimeout(200);
+    await settle(200);
     ok(await page.evaluate(() => [...document.querySelectorAll('#inspector .fold-run')].some((f) => f.classList.contains('off'))),
        'and fold');
     // Alt+click: that one alone, and again, all of them.
     const folded = () => page.evaluate(() => [...document.querySelectorAll('#right > .block.fold')]
       .filter((b) => b.offsetParent !== null).map((b) => b.classList.contains('off')));
     await page.locator('#right > .block[data-section="overlays"] > h2').click({ modifiers: ['Alt'] });
-    await page.waitForTimeout(200);
+    await settle(200);
     eq(await folded(), [true, true, false, true, true, true, true], 'Alt+click on a title: that section alone open, every other folded');
     await page.locator('#right > .block[data-section="overlays"] > h2').click({ modifiers: ['Alt'] });
-    await page.waitForTimeout(200);
+    await settle(200);
     eq(await folded(), [false, false, false, false, false, false, false], 'and again: all of them open');
   } finally {
     // Put everything back for the tests after this one.
@@ -1929,7 +2055,7 @@ await test('a light look, kept', async () => {
   try {
     eq((await look()).theme, 'dark', 'dark, as ever, to begin with');
     await page.locator('#btn-theme').click();
-    await page.waitForTimeout(200);
+    await settle(200);
     const light = await look();
     ok(light.theme === 'light' && light.bg === 'rgb(246, 248, 250)' && light.button === 'Dark', `light, and the button offers dark back  (${JSON.stringify(light)})`);
     // The boxes over the floor plan and the editor turn light with it: their
@@ -1946,7 +2072,7 @@ await test('a light look, kept', async () => {
     const lum = (rgb) => { const [r, g, b] = rgb.match(/\d+(\.\d+)?/g).map(Number); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
     ok(['tooltip', 'suggest'].every((k) => lum(boxes[k][0]) > 200 && lum(boxes[k][1]) < 80),
        `the tooltip and the completions: dark text on a light box  (${JSON.stringify(boxes)})`);
-    await page.reload({ waitUntil: 'networkidle' });
+    await open('', { reload: true });
     eq((await look()).theme, 'light', 'kept, reloaded');
     const corner = await page.evaluate(() => {
       const c = document.getElementById('view');
@@ -1954,7 +2080,7 @@ await test('a light look, kept', async () => {
     });
     ok(corner[0] > 200 && corner[1] > 200 && corner[2] > 200, `and the floor plan drawn light too  (${corner})`);
     await page.locator('#btn-theme').click();
-    await page.waitForTimeout(200);
+    await settle(200);
     eq((await look()).theme, 'dark', 'and back');
   } finally {
     await page.evaluate(() => localStorage.removeItem('dcviewer.theme'));
@@ -1968,7 +2094,7 @@ await test('a light look, kept', async () => {
 await test('an mx run: requests alone, and an agent at its ceiling', async () => {
   const panel = () => page.evaluate(() => (document.querySelector('#compare') || {}).innerText || '');
   await page.locator('#load-gen select.gen-unit').selectOption('pps');
-  await page.waitForTimeout(150);
+  await settle(150);
   await page.fill('#load-gen input.gen-value', '1000');
   await page.locator('#load-gen input.gen-value').dispatchEvent('change');
   await page.fill('#load-gen input.gen-bytes', '64');
@@ -1976,7 +2102,7 @@ await test('an mx run: requests alone, and an agent at its ceiling', async () =>
   await page.fill('#load-gen input.gen-reply', '500');
   await page.locator('#load-gen input.gen-reply').dispatchEvent('change');
   await page.locator('#load-gen button', { hasText: 'Run' }).click();
-  await page.waitForTimeout(500);
+  await settle(500);
   const hosts = ['r1h1', 'r1h2', 'r1h3', 'r2h1', 'r2h2', 'r2h3'];
   const requests = 1000 * (64 + 66) * 8 / 1e9;
   const lines = ['!test\tmx_request_gbps\tunit=Gb/s\thigher=good', '!test\tmx_agent_cpu\tunit=%\thigher=bad'];
@@ -1985,7 +2111,7 @@ await test('an mx run: requests alone, and an agent at its ceiling', async () =>
     lines.push(`mx_agent_cpu\t${h}\t${h === 'r1h1' ? 100 : 20}`);
   }
   await drop('mx_results.tsv', `${lines.join('\n')}\n`);
-  await page.waitForTimeout(600);
+  await settle(600);
   const text = await panel();
   ok(/mx_request_gbps counts requests only: it is set against the model’s requests, without the replies/.test(text),
      'requests alone are set against the model’s requests, and it says so');
@@ -2003,9 +2129,9 @@ await test('a run against the model', async () => {
   await page.fill('#load-gen input.gen-value', '10');
   await page.locator('#load-gen input.gen-value').dispatchEvent('change');
   await page.locator('#load-gen button', { hasText: 'Run' }).click();
-  await page.waitForTimeout(400);
+  await settle(400);
   await page.locator('#load-gen button.run-tool-iperf').click();
-  await page.waitForTimeout(300);
+  await settle(300);
   ok(/cat expected\.tsv\n[\s\S]*\n  cat iperf_results\.tsv\n\} > iperf-run\.tsv/.test(await page.evaluate(() => document.querySelector('#load-gen .run-files').innerText)),
      'the run files carry the model, and the step that collects the run with it');
   const [saved] = await Promise.all([page.waitForEvent('download'),
@@ -2024,8 +2150,8 @@ await test('a run against the model', async () => {
   fixtures.set('/fx/run/iperf_results.tsv', `${run.join('\n')}\n`);
   ok(/Measured against the model/.test(await panel()) || !(await panel()), 'nothing to compare until a run is loaded');
 
-  await page.goto(`${base}?layout=fx/tiny.dc&results=fx/run/expected.tsv,fx/run/iperf_results.tsv`, { waitUntil: 'networkidle' });
-  await page.waitForTimeout(500);
+  await open(`?layout=fx/tiny.dc&results=fx/run/expected.tsv,fx/run/iperf_results.tsv`);
+  await settle(500);
   const text = await panel();
   // iperf counts payload: 94.1% of the model's wire rate at MTU 1500.
   ok(/40\.5Gb\/s measured, of the 47\.1Gb\/s the model expects on the same flows: 86%/.test(text), `how much of it arrived  (${text.split('\n')[3]})`);
@@ -2037,22 +2163,22 @@ await test('a run against the model', async () => {
   ok(/1 host with nothing measured\s*r2h2/.test(text), 'and the host that said nothing');
   await page.fill('#compare input.compare-tolerance', '80');
   await page.locator('#compare input.compare-tolerance').dispatchEvent('change');
-  await page.waitForTimeout(300);
+  await settle(300);
   ok(/25 as modeled/.test(await panel()), 'a wider tolerance: 30% of the model is within 80% of it');
   await page.locator('#compare button.compare-show').click();
-  await page.waitForTimeout(500);
+  await settle(500);
   const names = await page.evaluate(() => document.querySelector('#overlays').innerText);
   ok(/as a share of what the model expects/.test(names), 'shown on the floor plan as overlays of its own');
 
   // Against the load generator itself, with no expected.tsv.
-  await page.goto(`${base}?layout=fx/tiny.dc&results=fx/run/iperf_results.tsv`, { waitUntil: 'networkidle' });
-  await page.waitForTimeout(400);
+  await open(`?layout=fx/tiny.dc&results=fx/run/iperf_results.tsv`);
+  await settle(400);
   ok(/load the run’s expected\.tsv, or run the load generator/.test(await panel()), 'with no model, it says where to get one');
   await page.locator('#load-gen select.gen-unit').selectOption('Gb/s');
   await page.fill('#load-gen input.gen-value', '10');
   await page.locator('#load-gen input.gen-value').dispatchEvent('change');
   await page.locator('#load-gen button', { hasText: 'Run' }).click();
-  await page.waitForTimeout(500);
+  await settle(500);
   ok(/5 short of it/.test(await panel()) && /the load generator now/.test(await page.evaluate(() => document.querySelector('#compare select.compare-against').innerText)),
      'the load generator as it is set now is a model too');
 }, { url: '?layout=fx/tiny.dc' });
@@ -2072,30 +2198,30 @@ await test('connections a flow and cores per server in the load generator', asyn
   await page.fill('#load-gen input.gen-value', '50');
   await page.locator('#load-gen input.gen-value').dispatchEvent('change');
   await page.locator('#load-gen button', { hasText: 'Run' }).click();
-  await page.waitForTimeout(500);
+  await settle(500);
   eq(await page.inputValue('#load-gen input.gen-procs'), '1', 'one connection a flow, to begin with');
   ok(/connections\s*a flow/.test(await gen()) && !/processes/.test(await gen()), 'called connections, which is what they are');
   ok(/stream=8\.5G holds 30 of 30 flows below what they were asked: 1 connection a flow carries 8\.5Gb\/s at most\. 2 would carry every one in full\./.test(await gen()),
      `stream= holding the load back, and how many processes would not  (${(await gen()).split('\n').find((l) => /stream=/.test(l))})`);
   await page.locator('#load-gen button.gen-procs-use').click();
-  await page.waitForTimeout(500);
+  await settle(500);
   ok(await page.inputValue('#load-gen input.gen-procs') === '2' && !/holds \d+ of/.test(await gen()), 'Use 2: every flow in full, and nothing said');
   eq(await page.inputValue('#load-gen input.gen-cores'), '', 'cores per server: blank, all a server has, to begin with');
   ok(/The busiest server needs 12 cores at its stream= for what it sends and takes in\./.test(await gen()),
      `and how many cores the load needs  (${(await gen()).split('\n').find((l) => /cores/.test(l))})`);
   await page.fill('#load-gen input.gen-cores', '4');
   await page.locator('#load-gen input.gen-cores').dispatchEvent('change');
-  await page.waitForTimeout(500);
+  await settle(500);
   ok(/6 of 6 servers have too few cores for their load: 4 carry 4 connections at stream=\. The busiest needs 12\./.test(await gen()),
      `four cores hold every server back  (${(await gen()).split('\n').find((l) => /cores/.test(l))})`);
   await page.locator('#load-gen button.gen-cores-use').click();
-  await page.waitForTimeout(500);
+  await settle(500);
   ok(await page.inputValue('#load-gen input.gen-cores') === '12' && !/too few cores/.test(await gen()), 'Use 12: enough, and nothing said');
   await page.fill('#load-gen input.gen-cores', '');
   await page.locator('#load-gen input.gen-cores').dispatchEvent('change');
   await page.fill('#load-gen input.gen-procs', '1');
   await page.locator('#load-gen input.gen-procs').dispatchEvent('change');
-  await page.waitForTimeout(300);
+  await settle(300);
   await page.locator('#load-gen button', { hasText: 'Stop' }).click();
 }, { url: '?layout=fx/tiny.dc' });
 
@@ -2110,17 +2236,17 @@ await test('split the hosts in the load generator', async () => {
   const gen = () => page.evaluate(() => document.querySelector('#load-gen').innerText);
   const said = () => page.evaluate(() => (document.querySelector('#load-gen .gen-split-why') || {}).textContent || '');
   await page.locator('#load-gen select.gen-split').selectOption('container');
-  await page.waitForTimeout(300);
+  await settle(300);
   eq(await said(), '2 groups: r1 3 · r2 3', 'each rack, a group each');
   await page.locator('#load-gen label.gen-within input').check();
   await page.locator('#load-gen button', { hasText: 'Run' }).click();
-  await page.waitForTimeout(500);
+  await settle(500);
   ok(/6 of 6 hosts send · 12 flows/.test(await gen()), `all to all within each rack: 12 flows, not 30  (${(await gen()).split('\n').find((l) => /flows/.test(l))})`);
   await page.locator('#load-gen select.gen-split').selectOption('interleave');
-  await page.waitForTimeout(300);
+  await settle(300);
   await page.fill('#load-gen input.gen-split-n', '3');
   await page.locator('#load-gen input.gen-split-n').dispatchEvent('change');
-  await page.waitForTimeout(500);
+  await settle(500);
   eq(await said(), '3 groups: g1 2 · g2 2 · g3 2', 'dealt in turn into three');
   ok(/6 of 6 hosts send · 6 flows/.test(await gen()), 'three pairs, each one way and back');
   const [lists] = await Promise.all([page.waitForEvent('download'), page.locator('#load-gen button.gen-split-save').click()]);
@@ -2131,15 +2257,15 @@ await test('split the hosts in the load generator', async () => {
   const grouped = spawnSync('tar', ['-xOf', await lists.path(), 'hosts-lists/hosts-grouped.txt'], { encoding: 'utf8' }).stdout;
   eq(grouped, '[g1]\nr1h1\nr2h1\n[g2]\nr1h2\nr2h2\n[g3]\nr1h3\nr2h3\n', 'grouped as model_network reads a hosts.txt');
   await page.locator('#load-gen select.gen-split').selectOption('rules');
-  await page.waitForTimeout(300);
+  await settle(300);
   await page.fill('#load-gen textarea.gen-split-rules', 'in:r1\nr1h2');
   await page.locator('#load-gen textarea.gen-split-rules').dispatchEvent('change');
-  await page.waitForTimeout(500);
+  await settle(500);
   ok(/in:r1 and r1h2 share hosts \(r1h2 is in both\)/.test(await said()) && /the split: in:r1 and r1h2 share hosts/.test(await gen()),
      'rules that overlap are refused, and nothing runs on them');
   await page.fill('#load-gen textarea.gen-split-rules', 'in:r1 ; r2h[1..2]');
   await page.locator('#load-gen textarea.gen-split-rules').dispatchEvent('change');
-  await page.waitForTimeout(500);
+  await settle(500);
   eq(await said(), '2 groups: in:r1 3 · r2h[1..2] 2 -- 1 host in none', 'a rule a group, and the host neither holds');
   ok(/5 of 6 hosts send · 8 flows/.test(await gen()), `and the host in none sends nothing  (${(await gen()).split('\n').find((l) => /flows/.test(l))})`);
   await page.locator('#load-gen select.gen-split').selectOption('none');
@@ -2160,48 +2286,48 @@ await test('load areas in the load generator', async () => {
   const hostsTo = async (text) => {
     await page.fill('#load-gen input.gen-hosts', text);
     await page.locator('#load-gen input.gen-hosts').dispatchEvent('change');
-    await page.waitForTimeout(300);
+    await settle(300);
   };
   await page.locator('#load-gen select.gen-unit').selectOption('Gb/s');
   await page.fill('#load-gen input.gen-value', '20');
   await page.locator('#load-gen input.gen-value').dispatchEvent('change');
   await hostsTo('in:r1');
   await page.locator('#load-gen button.gen-area-add').click();
-  await page.waitForTimeout(300);
+  await settle(300);
   eq(await page.evaluate(() => [...document.querySelectorAll('#load-gen button.gen-area')].map((b) => `${b.textContent}${b.classList.contains('active') ? '*' : ''}`)),
      ['A', 'B*'], 'a second area, shown');
   ok(/areas A and B share hosts \(r1h1 is in both\): give each area hosts of its own, or let areas share hosts -- B has no hosts filter, so takes every host/.test(await gen()),
      'with no hosts of its own it takes every host, and that is refused, saying why');
   await page.locator('#load-gen button', { hasText: 'Run' }).click();
-  await page.waitForTimeout(500);
+  await settle(500);
   ok(/A: areas A and B share hosts/.test(await gen()) && !/hosts send/.test(await gen()), 'and nothing runs while they overlap');
   // Allowed to share: B runs on every host, A's too, each with ports of its own.
   await page.locator('#load-gen label.gen-areas-share input').check();
-  await page.waitForTimeout(500);
+  await settle(500);
   ok(!/share hosts \(/.test(await gen()) && /3 hosts in more than one area/.test(await gen())
      && /A: 3 of 3 hosts send · 6 flows/.test(await gen()) && /B: 6 of 6 hosts send · 30 flows/.test(await gen()),
      `areas may share hosts: both run, and it says how many they share  (${(await gen()).split('\n').filter((l) => /^[AB]:|more than one/.test(l)).join(' | ')})`);
   await page.locator('#load-gen button.run-tool-mx').click();
-  await page.waitForTimeout(400);
+  await settle(400);
   const sharedFiles = await page.evaluate(() => (document.querySelector('#load-gen .run-files') || {}).innerText || '');
   ok(/The areas share 3 hosts, so each area's run has ports of its own \(A 5300, B 5400\): open them all\./.test(sharedFiles)
      && /mx 1\.11\.2 or later/.test(sharedFiles), 'each area its own port, said, with the versions that stop only their own');
   await page.locator('#load-gen button.run-tool-mx').click();
   await page.locator('#load-gen label.gen-areas-share input').uncheck();
-  await page.waitForTimeout(300);
+  await settle(300);
   ok(/areas A and B share hosts/.test(await gen()), 'and refused again with it off');
   await hostsTo('in:r2');
   await page.fill('#load-gen input.gen-value', '40');
   await page.locator('#load-gen input.gen-value').dispatchEvent('change');
-  await page.waitForTimeout(500);
+  await settle(500);
   ok(!/share hosts \(/.test(await gen()), 'hosts of its own: no longer refused');
   ok(/A: 3 of 3 hosts send · 6 flows · 60G/.test(await gen()) && /B: 3 of 3 hosts send · 6 flows · 120G/.test(await gen()),
      `each area its own load: 20 and 40 from each host  (${(await gen()).split('\n').filter((l) => /^[AB]:/.test(l)).join(' | ')})`);
   await page.locator('#load-gen button.gen-area').first().click();
-  await page.waitForTimeout(300);
+  await settle(300);
   eq(await page.inputValue('#load-gen input.gen-value'), '20', 'A shown again, with its own amount');
   await page.locator('#load-gen button.run-tool-mx').click();
-  await page.waitForTimeout(400);
+  await settle(400);
   const text = await files();
   ok(/matrix-A\.csv/.test(text) && /matrix-B\.csv/.test(text) && /expected-A\.tsv/.test(text) && /expected-B\.tsv/.test(text),
      'a matrix and an expected.tsv an area');
@@ -2215,7 +2341,7 @@ await test('load areas in the load generator', async () => {
   ok(['run-mx/matrix-A.csv', 'run-mx/matrix-B.csv', 'run-mx/expected-A.tsv', 'run-mx/expected-B.tsv', 'run-mx/model.dc', 'run-mx/run-mx.sh']
     .every((f) => listed.includes(f)), `all of it in one archive  (${listed.join(' ')})`);
   await page.locator('#load-gen button.gen-area-remove').click();
-  await page.waitForTimeout(400);
+  await settle(400);
   ok((await page.evaluate(() => document.querySelectorAll('#load-gen button.gen-area').length)) === 1 && !/^[AB]:/m.test(await gen()),
      'removed, and one load again');
   await page.locator('#load-gen button', { hasText: 'Stop' }).click();
@@ -2231,15 +2357,15 @@ await test('an area for each group of a split', async () => {
   ].join('\n'));
   const gen = () => page.evaluate(() => document.querySelector('#load-gen').innerText);
   await page.locator('#load-gen select.gen-split').selectOption('interleave');
-  await page.waitForTimeout(300);
+  await settle(300);
   await page.locator('#load-gen button.gen-split-areas').click();
-  await page.waitForTimeout(300);
+  await settle(300);
   eq(await page.evaluate(() => [...document.querySelectorAll('#load-gen button.gen-area')].map((b) => b.textContent)), ['g1', 'g2'],
      'two areas, named for their groups');
   ok(/^path=\[D\/A\/r1\/h1,D\/A\/r2\/h1,D\/A\/r3\/h1\]$/.test(await page.inputValue('#load-gen input.gen-hosts')),
      `the first's hosts its group's, by path  (${await page.inputValue('#load-gen input.gen-hosts')})`);
   await page.locator('#load-gen button', { hasText: 'Run' }).click();
-  await page.waitForTimeout(500);
+  await settle(500);
   ok(/g1: 3 of 3 hosts send · 6 flows/.test(await gen()) && /g2: 3 of 3 hosts send · 6 flows/.test(await gen()) && !/share hosts \(/.test(await gen()),
      'each its own load, sharing no host');
   await page.locator('#load-gen button', { hasText: 'Stop' }).click();
@@ -2255,17 +2381,17 @@ await test('collapse all', async () => {
       const button = page.locator(`#${side} button.fold-all`);
       eq(await button.textContent(), 'Collapse all', `${side}: Collapse all, to begin with`);
       await button.click();
-      await page.waitForTimeout(200);
+      await settle(200);
       ok((await folded(side)).every(Boolean) && (await folded(side)).length > 1, `${side}: every section folded to its title`);
       eq(await button.textContent(), 'Open all', `${side}: and the button offers to open them`);
       await button.click();
-      await page.waitForTimeout(200);
+      await settle(200);
       ok((await folded(side)).every((f) => !f), `${side}: again, every one open`);
     }
     // Folding the sections by hand turns it into Open all as well.
     const heads = page.locator('#right > .block.fold:visible > h2');
     for (let i = 0; i < await heads.count(); i++) await heads.nth(i).click({ position: { x: 30, y: 6 } });
-    await page.waitForTimeout(300);
+    await settle(300);
     eq(await page.locator('#right button.fold-all').textContent(), 'Open all', 'and folding every one by hand says the same');
   } finally {
     await page.evaluate(() => localStorage.removeItem('dcviewer.folds'));
@@ -2287,20 +2413,20 @@ await test('host status from dcprobe', async () => {
   // The load generator's hosts: only those its filter picks are probed.
   await page.fill('#load-gen input.gen-hosts', 'in:r1');
   await page.locator('#load-gen input.gen-hosts').dispatchEvent('change');
-  await page.waitForTimeout(400);
+  await settle(400);
   const [narrowed] = await Promise.all([page.waitForEvent('download'), page.locator('#host-status button.probe-save', { hasText: 'hosts.txt' }).click()]);
   eq(readFileSync(await narrowed.path(), 'utf8').split('\n').filter((l) => l && !l.startsWith('#')), ['r1h1 gbps=25', 'r1h2 gbps=25', 'r1h3 gbps=25'],
      'the load generator’s host filter picks the hosts probed');
   ok(/The load generator’s hosts: those its filter picks \(in:r1\) -- 3 of them\./.test(await pane()), 'and the pane says so');
   await page.fill('#load-gen input.gen-hosts', 'in:nowhere');
   await page.locator('#load-gen input.gen-hosts').dispatchEvent('change');
-  await page.waitForTimeout(400);
+  await settle(400);
   ok(/the load generator’s host filter \(in:nowhere\) picks no hosts/.test(await pane()), 'a filter that picks none says so');
   await page.fill('#load-gen input.gen-hosts', '');
   await page.locator('#load-gen input.gen-hosts').dispatchEvent('change');
-  await page.waitForTimeout(400);
+  await settle(400);
   await page.locator('#host-status input.probe-why-slow').check();
-  await page.waitForTimeout(200);
+  await settle(200);
   ok(/dcprobe scan --servers hosts\.txt --model model\.dc -o host_status\.tsv --mtu 1500 --why-slow/.test(await pane()), 'why-slow too, when ticked');
   const [archive] = await Promise.all([page.waitForEvent('download'), page.locator('#host-status button.probe-tar').click()]);
   const listed = spawnSync('tar', ['-tf', await archive.path()], { encoding: 'utf8' });
@@ -2316,7 +2442,7 @@ await test('host status from dcprobe', async () => {
     ...['r1h1', 'r1h2', 'r1h3', 'r2h1', 'r2h2'].map((h, i) => `host_cpu_pct\t${h}\t${i === 0 ? 96 : 12}`),
   ].join('\n');
   await drop('host_status.tsv', `${scan}\n`);
-  await page.waitForTimeout(600);
+  await settle(600);
   const text = await pane();
   ok(/5 of 6 hosts answered the probe; 3 worth a look\./.test(text), `how many answered, and how many need a look  (${text.split('\n').slice(1, 3).join(' | ')})`);
   ok(/did not answer: 1 host/.test(text) && /NIC not as the layout says: 1 host/.test(text) && /CPU busy \(90% or more\): 1 host/.test(text),
@@ -2324,7 +2450,7 @@ await test('host status from dcprobe', async () => {
   const chip = page.locator('#host-status .finding-hosts .pick', { hasText: 'r1/h2' });
   ok(/eth1 at 10G, the layout says 25G/.test(await chip.getAttribute('title')), 'each host with what it said');
   await chip.click();
-  await page.waitForTimeout(300);
+  await settle(300);
   ok(/r1h2|r1\/h2/.test(await page.evaluate(() => document.querySelector('#inspector').innerText)), 'and a click goes to it');
   ok(/5 of 6 answered · 3 to look at/.test(await page.evaluate(() => document.querySelector('#host-status h2').textContent)),
      'folded, it still says how things stand');
@@ -2347,9 +2473,9 @@ await test('a run file brings its layout', async () => {
     await page.fill('#load-gen input.gen-value', '1');
     await page.locator('#load-gen input.gen-value').dispatchEvent('change');
     await page.locator('#load-gen button', { hasText: 'Run' }).click();
-    await page.waitForTimeout(400);
+    await settle(400);
     await page.locator('#load-gen button.run-tool-mx').click();
-    await page.waitForTimeout(300);
+    await settle(300);
     const [archive] = await Promise.all([page.waitForEvent('download'), page.locator('#load-gen button.run-tar').click()]);
     const dir = mkdtempSync(join(tmpdir(), 'dcviz-stamp-'));
     spawnSync('tar', ['-xf', await archive.path(), '-C', dir]);
@@ -2365,7 +2491,7 @@ await test('a run file brings its layout', async () => {
     const original = await title();
 
     await drop('mx-run.tsv', run);
-    await page.waitForTimeout(500);
+    await settle(500);
     ok(!asked.length && /made on this very layout/.test(await notices()), 'over its own layout: nothing asked, and it says they match');
     ok(/mx-run\.tsv: made \S+ by datacenter_visualization \S+ for mx; ran 2026-10-28T10:00:00Z to 2026-10-28T10:01:00Z on jumpbox; mx 1\.11\.1/.test(await notices()),
        `and when it was made and ran, where, and with what  (${(await notices()).split('\n').find((l) => /made 2/.test(l))})`);
@@ -2374,26 +2500,26 @@ await test('a run file brings its layout', async () => {
     const other = await title();
     answer(false);
     await drop('mx-run.tsv', run);
-    await page.waitForTimeout(500);
+    await settle(500);
     ok(/^mx-run\.tsv was made on another layout than the one in the viewer: \S*tiny\.dc, sha256 [0-9a-f]{12}…, made /.test(asked[0] || '')
        && /Load that layout in place of this one \(\S*tiny\.dc, sha256 [0-9a-f]{12}…\)\?/.test(asked[0]), `over another: it asks first  (${asked[0]})`);
     ok(other !== original && await title() === other && /you kept/.test(await notices()), 'Cancel keeps the layout there, and says what that means');
     answer(true);
     await drop('mx-run.tsv', run);
-    await page.waitForTimeout(500);
+    await settle(500);
     ok(asked.length === 2 && await title() === original && /the layout mx-run\.tsv was made on .*loaded from it/.test(await notices()), 'OK loads the run’s own');
     ok((await cardNames()).some((n) => /model/i.test(n)), `with its readings  (${await cardNames()})`);
 
     await openLayout(TINY.replace('dc D', 'dc E'));
     await drop('mx-run.tsv', run.replace('#~ dc D', '#~ dc X'));
-    await page.waitForTimeout(500);
+    await settle(500);
     ok(asked.length === 2 && await title() === other && /no longer matches its sha256/.test(await notices()), 'a layout edited since it was written is not loaded, nor asked about');
 
     answer(true);
     await page.locator('#btn-restart').click();
-    await page.waitForTimeout(400);
+    await settle(400);
     await drop('mx-run.tsv', run);
-    await page.waitForTimeout(500);
+    await settle(500);
     ok(asked.length === 3 && await title() === original, 'into an empty viewer it just loads');
   } finally {
     page.removeAllListeners('dialog');
@@ -2417,8 +2543,8 @@ await test('netmesh round trips against the model', async () => {
     }
   }
   fixtures.set('/fx/mesh/netmesh_results.tsv', `${lines.join('\n')}\n`);
-  await page.goto(`${base}?layout=fx/tiny.dc&results=fx/mesh/netmesh_results.tsv`, { waitUntil: 'networkidle' });
-  await page.waitForTimeout(500);
+  await open(`?layout=fx/tiny.dc&results=fx/mesh/netmesh_results.tsv`);
+  await settle(500);
   const text = await panel();
   ok(/rtt_p50/.test(await page.evaluate(() => document.querySelector('#compare select.compare-measured').innerText)), 'a round trip is something to compare');
   ok(/the layout/.test(await page.evaluate(() => document.querySelector('#compare select.compare-against').innerText)),
@@ -2430,7 +2556,7 @@ await test('netmesh round trips against the model', async () => {
   ok(/1 pair with a path MTU under the fabric’s 1500/.test(text) && /r1h3 → r2h3 carries 1,?400 bytes/.test(text), 'the path that will not carry the fabric’s MTU');
   ok(/1 pair losing more than 1%[\s\S]*r2h1 → r1h1 losing 3%/.test(text), 'and the loss, by pair');
   await page.locator('#compare button.compare-show').click();
-  await page.waitForTimeout(500);
+  await settle(500);
   ok(/Round trip, as a share of what the model expects/.test(await page.evaluate(() => document.querySelector('#overlays').innerText)),
      'shown on the floor plan, red where slow');
 }, { url: '?layout=fx/tiny.dc' });
@@ -2450,7 +2576,7 @@ await test('Ctrl+R and Restart cannot empty the viewer unasked', async () => {
   });
   ok(!(await reloadKey('r', { ctrlKey: true })) && !(await leaving()), 'a page as its URL loaded it, untouched, reloads as ever');
   await page.fill('#filter', 's3');
-  await page.waitForTimeout(300);
+  await settle(300);
   ok(await reloadKey('r', { ctrlKey: true }), 'touched: Ctrl+R does nothing');
   ok(await reloadKey('R', { metaKey: true, shiftKey: true }) && await reloadKey('F5', {}), 'nor ⌘⇧R, nor F5');
   ok(!(await reloadKey('f', { ctrlKey: true })), 'and every other chord is still the browser’s');
@@ -2462,17 +2588,17 @@ await test('Ctrl+R and Restart cannot empty the viewer unasked', async () => {
   const asked = [];
   page.once('dialog', (d) => { asked.push(d.message()); d.dismiss(); });
   await page.locator('#btn-restart').click();
-  await page.waitForTimeout(300);
+  await settle(300);
   ok(/^Restart empties the viewer: the floor plan will be gone\. Restart anyway\?$/.test(asked[0] || ''), `Restart asks first, and says what goes  (${asked[0]})`);
   ok(await page.evaluate(() => document.querySelector('#tree').innerText.trim().length > 0), 'and No keeps the floor plan');
   page.once('dialog', (d) => { asked.push(d.message()); d.accept(); });
   await page.locator('#btn-restart').click();
-  await page.waitForTimeout(300);
+  await settle(300);
   ok(asked.length === 2 && !(await page.evaluate(() => document.querySelector('#tree').innerText.trim())), 'and Yes empties it');
   let again = false;
   page.once('dialog', (d) => { again = true; d.dismiss(); });
   await page.locator('#btn-restart').click();
-  await page.waitForTimeout(300);
+  await settle(300);
   ok(!again, 'an empty viewer restarts without asking');
   page.removeAllListeners('dialog');
 }, { url: '?layout=examples/dual-plane.dc' });
@@ -2487,10 +2613,10 @@ await test('a random load of 160k flows', async () => {
   await openLayout(big);
   const gen = () => page.evaluate(() => document.querySelector('#load-gen').innerText);
   await page.locator('#load-gen select.gen-pattern').selectOption('random');
-  await page.waitForTimeout(300);
+  await settle(300);
   await page.fill('#load-gen input.gen-peers', '280');
   await page.locator('#load-gen input.gen-peers').dispatchEvent('change');
-  await page.waitForTimeout(300);
+  await settle(300);
   await page.locator('#load-gen button', { hasText: 'Run' }).click();
   await page.waitForFunction(() => /flows/.test(document.querySelector('#cable-load').innerText), null, { timeout: 60000 });
   ok(/576 of 576 hosts send · 161280 flows/.test(await gen()), 'every server sends to 280 others, and the page is still there');
@@ -2508,9 +2634,9 @@ await test('a random load of 160k flows', async () => {
 await test('routing as a real fabric does it', async () => {
   const panel = () => page.evaluate(() => document.querySelector('#cable-load').innerText);
   await page.locator('#load-gen select.gen-pattern').selectOption('shift');
-  await page.waitForTimeout(200);
+  await settle(200);
   await page.locator('#load-gen button', { hasText: 'Run' }).click();
-  await page.waitForTimeout(400);
+  await settle(400);
   const split = page.locator('#cable-load .btnrow select').first();
   eq(await split.inputValue(), 'hashed', 'the switches hash per connection unless told otherwise');
   const labels = await split.locator('option').allTextContents();
@@ -2522,15 +2648,15 @@ await test('routing as a real fabric does it', async () => {
   const one = await busiest();
   await page.fill('#cable-load input.connections', '32');
   await page.locator('#cable-load input.connections').dispatchEvent('change');
-  await page.waitForTimeout(500);
+  await settle(500);
   const many = await busiest();
   ok(many < one, `more connections a flow, hashing evens out  (${one}% → ${many}%)`);
   await split.selectOption('adaptive');
-  await page.waitForTimeout(500);
+  await settle(500);
   ok(/Busiest cables/.test(await panel()) && await page.locator('#cable-load input.connections').count() === 1,
      'adaptive routes it too, and its hosts still hash, so the connections stay');
   await split.selectOption('even');
-  await page.waitForTimeout(300);
+  await settle(300);
   eq(await page.locator('#cable-load input.connections').count(), 0, 'the ideal split has no connections to count');
 }, { url: '?layout=examples/dual-plane.dc' });
 
@@ -2540,14 +2666,14 @@ await test('routing as a real fabric does it', async () => {
 await test('why a metric cannot load the cables', async () => {
   const card = (name) => page.locator('#overlays .overlay', { has: page.locator('.overlay-name', { hasText: new RegExp(`^${name}$`) }) });
   await drop('cpu.tsv', '!test cpu_pct unit=% label="CPU"\ncpu_pct\tR01/s1\t40\n');
-  await page.waitForTimeout(500);
+  await settle(500);
   await card('CPU').locator('.overlay-head input[type=checkbox]').check();
-  await page.waitForTimeout(300);
+  await settle(300);
   eq(await card('CPU').locator('label', { hasText: 'load the cables' }).count(), 0, 'a per-host CPU in % is not offered');
   await drop('loss.tsv', '!test loss_pct unit=% label="Loss"\nloss_pct\tR01/s1\t2\tpeer=R03/s1\n');
-  await page.waitForTimeout(500);
+  await settle(500);
   await page.locator('#overlays .overlay-head input[type=checkbox]').last().check();
-  await page.waitForTimeout(300);
+  await settle(300);
   const flow = page.locator('#overlays label', { hasText: 'load the cables' }).last().locator('input');
   ok(await flow.isEnabled(), 'a loss in % between two hosts is offered');
   eq(await page.locator('#overlays select.on-cable').last().inputValue(), 'mean', 'averaged, since a percentage does not add up');
@@ -2561,9 +2687,9 @@ await test('a host-and-peer table on the cables', async () => {
   const card = (name) => page.locator('#overlays .overlay', { has: page.locator('.overlay-name', { hasText: new RegExp(`^${name}$`) }) });
   const show = async (name) => {
     await card(name).locator('.overlay-head input[type=checkbox]').check();
-    await page.waitForTimeout(200);
+    await settle(200);
     await card(name).locator('label', { hasText: 'load the cables' }).locator('input').check();
-    await page.waitForTimeout(400);
+    await settle(400);
   };
   const busiest = () => page.evaluate(() => {
     const list = document.querySelector('#cable-load .load-list');
@@ -2588,7 +2714,7 @@ await test('a host-and-peer table on the cables', async () => {
   const status = () => page.evaluate(() => document.querySelector('#statusinfo').textContent);
   ok(!/figures/.test(await status()), 'no figures are printed until asked for');
   await page.locator('#cable-load label', { hasText: 'values on the cables' }).locator('input').check();
-  await page.waitForTimeout(400);
+  await settle(400);
   const printed = Number((/([\d,]+) figures/.exec(await status()) || [0, '0'])[1].replace(/,/g, ''));
   ok(printed > 0, `asked for, each cable’s figure is printed  (${printed})`);
 
@@ -2608,10 +2734,10 @@ await test('a host-and-peer table on the cables', async () => {
 
   // Chosen the other way, the same column adds up.
   await card('rtt').locator('select.on-cable').selectOption('sum');
-  await page.waitForTimeout(400);
+  await settle(400);
   ok(/Busiest cables/.test(await panel()), 'added up instead, it is a load again');
   await card('rtt').locator('select.on-cable').selectOption('mean');
-  await page.waitForTimeout(400);
+  await settle(400);
   ok(/Highest averages/.test(await panel()), 'and back');
 }, { url: '?layout=examples/dual-plane.dc&results=examples/dual-plane-peers.tsv' });
 
@@ -2620,11 +2746,11 @@ await test('a host-and-peer table on the cables', async () => {
 await test('buffers, latency and device models', async () => {
   const panel = () => page.evaluate(() => document.querySelector('#cable-load').innerText);
   await page.locator('#load-gen button', { hasText: 'Run' }).click();
-  await page.waitForTimeout(400);
+  await settle(400);
   await ideal();
   await page.fill('#cable-load input.burst', '2.5');
   await page.locator('#cable-load input.burst').dispatchEvent('change');
-  await page.waitForTimeout(400);
+  await settle(400);
   const absorbed = await panel();
   ok(/with bursts of 2\.5× the average for 100 µs, 64 cables would overflow: 64 absorbed by their switch’s buffer/.test(absorbed),
      `a 100 µs burst fits the ToRs' buffers  (${(/with bursts.*/.exec(absorbed) || [''])[0]})`);
@@ -2632,7 +2758,7 @@ await test('buffers, latency and device models', async () => {
      'and says how much it queues, of how much');
   await page.fill('#cable-load input.burst-length', '1000');
   await page.locator('#cable-load input.burst-length').dispatchEvent('change');
-  await page.waitForTimeout(400);
+  await settle(400);
   const dropping = await panel();
   ok(/64 drop — more than their switch’s buffer holds: 35\.8 MB lost a burst, 7% of what they carry while it lasts/.test(dropping),
      `a millisecond one drops, and says how much  (${(/64 drop.*/.exec(dropping) || [''])[0]})`);
@@ -2641,16 +2767,16 @@ await test('buffers, latency and device models', async () => {
 
   const pick = async (name, nth) => {
     await page.fill('#filter', name);
-    await page.waitForTimeout(400);
+    await settle(400);
     await page.locator('#tree .tree-row:not(.nomatch)', {
       has: page.locator('.tree-name', { hasText: new RegExp(`^${name}$`) }),
     }).nth(nth).click({ modifiers: ['Shift'] });
-    await page.waitForTimeout(200);
+    await settle(200);
   };
   await pick('s1', 0);   // R01/s1
   await pick('s1', 1);   // R02/s1
   await page.fill('#filter', '');
-  await page.waitForTimeout(300);
+  await settle(300);
   const picks = await page.evaluate(() => document.querySelector('#inspector').innerText);
   ok(/latency: 2\.78 µs at 64 B, 3\.7 µs at 1500 B · 3 switches/.test(picks),
      `between the picks, the floor of a packet's trip  (${(/latency.*/.exec(picks) || [''])[0]})`);
@@ -2663,17 +2789,17 @@ await test('buffers, latency and device models', async () => {
 await test('explaining results by the network', async () => {
   const panel = () => page.evaluate(() => document.querySelector('#cable-load').innerText);
   await page.locator('#overlays .overlay-head input[type=checkbox]').first().check();
-  await page.waitForTimeout(200);
+  await settle(200);
   await page.locator('#overlays label', { hasText: 'load the cables (estimated)' }).locator('input').check();
-  await page.waitForTimeout(400);
+  await settle(400);
   await ideal();
   await page.locator('#cable-load label.explain input').check();
-  await page.waitForTimeout(200);
+  await settle(200);
   // The results were all-to-all: explained so, set in the panel itself.
   await page.locator('#cable-load select.explain-pattern').selectOption('all');
   let text = '';
   for (let i = 0; i < 40; i++) {
-    await page.waitForTimeout(250);
+    await settle(250);
     text = await panel();
     if (/What would explain these results/.test(text) && !/working it out/.test(text) && /every other host/.test(text)) break;
   }
@@ -2688,23 +2814,23 @@ await test('explaining results by the network', async () => {
 
   // Set up as the test ran: two layers, each its own peers and scope.
   await page.locator('#cable-load select.explain-pattern').selectOption('random');
-  await page.waitForTimeout(200);
+  await settle(200);
   await page.fill('#cable-load input.explain-peers', '4');
   await page.locator('#cable-load input.explain-peers').dispatchEvent('change');
-  await page.waitForTimeout(200);
+  await settle(200);
   await page.locator('#cable-load select.explain-reach').selectOption('in:rack');
-  await page.waitForTimeout(200);
+  await settle(200);
   await page.locator('#cable-load button.explain-add').click();
-  await page.waitForTimeout(200);
+  await settle(200);
   await page.locator('#cable-load input.explain-peers').nth(1).fill('8');
   await page.locator('#cable-load input.explain-peers').nth(1).dispatchEvent('change');
-  await page.waitForTimeout(200);
+  await settle(200);
   await page.locator('#cable-load select.explain-reach').nth(1).selectOption('any');
-  await page.waitForTimeout(200);
+  await settle(200);
   await page.locator('#cable-load input.explain-share').nth(1).fill('300');
   await page.locator('#cable-load input.explain-share').nth(1).dispatchEvent('change');
   for (let i = 0; i < 40; i++) {
-    await page.waitForTimeout(250);
+    await settle(250);
     text = await panel();
     if (!/working it out/.test(text) && /\+ to 8/.test(text)) break;
   }
@@ -2718,14 +2844,14 @@ await test('explaining results by the network', async () => {
 await test('explaining results by the servers themselves', async () => {
   const panel = () => page.evaluate(() => document.querySelector('#cable-load').innerText);
   await page.locator('#overlays .overlay-head input[type=checkbox]').first().check();
-  await page.waitForTimeout(200);
+  await settle(200);
   await page.locator('#overlays label', { hasText: 'load the cables (estimated)' }).locator('input').check();
-  await page.waitForTimeout(400);
+  await settle(400);
   await ideal();
   await page.locator('#cable-load label.explain input').check();
   let text = '';
   for (let i = 0; i < 40; i++) {
-    await page.waitForTimeout(250);
+    await settle(250);
     text = await panel();
     if (/What would explain these results/.test(text) && !/working it out/.test(text)) break;
   }
@@ -2741,12 +2867,12 @@ await test('explaining results by the servers themselves', async () => {
 await test('expected load in the inspector', async () => {
   await page.locator('#load-gen select.gen-pattern').selectOption('random');
   await page.locator('#load-gen button', { hasText: 'Run' }).click();
-  await page.waitForTimeout(500);
+  await settle(500);
   await page.fill('#filter', 'tora');
-  await page.waitForTimeout(400);
+  await settle(400);
   await page.locator('#tree .tree-row:not(.nomatch) .tree-name', { hasText: /^tora$/ }).first().click();
   await page.fill('#filter', '');
-  await page.waitForTimeout(400);
+  await settle(400);
   const insp = () => page.evaluate(() => document.querySelector('#inspector').innerText);
   const own = await insp();
   const before = await page.evaluate(() => document.querySelector('#cable-load').innerText);
@@ -2754,10 +2880,10 @@ await test('expected load in the inspector', async () => {
   const levels = await page.locator('#inspector select.expected-level option').allTextContents();
   ok(levels.includes('rack (4)') && levels.includes('row (2)'), `every one in its place, in every rack or row  (${levels.join(' | ')})`);
   await page.locator('#inspector label.expected input').check();
-  await page.waitForTimeout(400);
+  await settle(400);
   ok(/the average of 2/.test(await insp()) && /switching, expected/.test(await insp()), 'ticked: the average of its place in every row');
   await page.locator('#inspector select.expected-level').selectOption('rack');
-  await page.waitForTimeout(400);
+  await settle(400);
   ok(/the average of 4/.test(await insp()), 'or in every rack');
   eq(await page.evaluate(() => document.querySelector('#cable-load').innerText), before, 'and the load itself is as it was: only the report changes');
 }, { url: '?layout=examples/dual-plane.dc' });
@@ -2765,13 +2891,13 @@ await test('expected load in the inspector', async () => {
 await test('a server’s CPU and connections', async () => {
   const panel = () => page.evaluate(() => document.querySelector('#cable-load').innerText);
   await page.locator('#load-gen select.gen-unit').selectOption('Gb/s');
-  await page.waitForTimeout(200);
+  await settle(200);
   await page.fill('#load-gen input.gen-value', '40');
   await page.locator('#load-gen input.gen-value').dispatchEvent('change');
-  await page.waitForTimeout(200);
+  await settle(200);
   await page.locator('#load-gen select.gen-reach').selectOption('rack');
   await page.locator('#load-gen button', { hasText: 'Run' }).click();
-  await page.waitForTimeout(500);
+  await settle(500);
   const text = await panel();
   ok(/contention: .*32 hosts out of CPU/.test(text), `sending and receiving 40 each, the servers run out of CPU  (${(/contention: .*/.exec(text) || [''])[0]})`);
   const tip = await page.evaluate(() => {
@@ -2793,15 +2919,15 @@ await test('a server’s CPU and connections', async () => {
 
 await test('a server’s CPU busy elsewhere, as measured', async () => {
   await page.locator('#overlays .overlay-head input[type=checkbox]').first().check();
-  await page.waitForTimeout(200);
+  await settle(200);
   await page.locator('#load-gen select.gen-unit').selectOption('Gb/s');
-  await page.waitForTimeout(200);
+  await settle(200);
   await page.fill('#load-gen input.gen-value', '20');
   await page.locator('#load-gen input.gen-value').dispatchEvent('change');
-  await page.waitForTimeout(200);
+  await settle(200);
   await page.locator('#load-gen select.gen-reach').selectOption('rack');
   await page.locator('#load-gen button', { hasText: 'Run' }).click();
-  await page.waitForTimeout(500);
+  await settle(500);
   await ideal();
   ok(await page.locator('#cable-load input.connections').count() === 1,
      'with stream= on the servers, the connections box shows even where the split keeps flows whole');
@@ -2810,7 +2936,7 @@ await test('a server’s CPU busy elsewhere, as measured', async () => {
   const before = await page.evaluate(() => document.querySelector('#cable-load').innerText);
   ok(!/out of CPU/.test(before), 'sending and receiving 20 each fits in 60 of CPU');
   await page.locator('#cable-load select.busy-from').selectOption({ label: 'CPU busy' });
-  await page.waitForTimeout(500);
+  await settle(500);
   const after = await page.evaluate(() => document.querySelector('#cable-load').innerText);
   ok(/32 hosts out of CPU/.test(after), `half busy, 30 of CPU is too little for 20 each way  (${(/contention: .*/.exec(after) || [''])[0]})`);
   const tip = await page.evaluate(() => {
@@ -2834,7 +2960,7 @@ await test('a server’s CPU busy elsewhere, as measured', async () => {
 // many they even out; the ideal split shares every flow over both exactly.
 await test('bonded NICs', async () => {
   await page.locator('#load-gen button', { hasText: 'Run' }).click();
-  await page.waitForTimeout(400);
+  await settle(400);
   const nics = () => page.evaluate(() => {
     const text = document.querySelector('#cable-load').innerText;
     return [...text.matchAll(/R0\d\/tor[ab] → R0\d\/s\d\s+[\d.]+G\/25G · (\d+)%/g)].map((m) => Number(m[1]));
@@ -2843,7 +2969,7 @@ await test('bonded NICs', async () => {
   ok(one.length > 0 && Math.max(...one) > 55, `hashed, one connection a flow, the busiest NICs carry more than half  (${one.join(', ')}%)`);
   await page.fill('#cable-load input.connections', '64');
   await page.locator('#cable-load input.connections').dispatchEvent('change');
-  await page.waitForTimeout(500);
+  await settle(500);
   const many = await nics();
   ok(many.length > 0 && Math.max(...many) < Math.max(...one) && Math.max(...many) <= 56,
      `64 connections a flow even them out  (${many.join(', ')}%)`);
@@ -2858,7 +2984,7 @@ await test('bonded NICs', async () => {
 // flow, and still each NIC carries exactly half.
 await test('a bond with balance=even', async () => {
   await page.locator('#load-gen button', { hasText: 'Run' }).click();
-  await page.waitForTimeout(400);
+  await settle(400);
   eq(await page.locator('#cable-load .btnrow select').first().inputValue(), 'hashed', 'routed hashed, as by default');
   const nics = await page.evaluate(() => {
     const text = document.querySelector('#cable-load').innerText;
@@ -2885,13 +3011,13 @@ await test('the details part', async () => {
     '#~cable data D/A/r1/leaf D/A/r1/u2 ports="Ethernet2 <-> eth0"',
   ].join('\n'));
   await page.locator('#btn-fit').click().catch(() => {});
-  await page.waitForTimeout(400);
+  await settle(400);
   await page.fill('#filter', 'serial=SN77');
-  await page.waitForTimeout(400);
+  await settle(400);
   eq(await page.evaluate(() => document.querySelector('#filter-count').textContent), '1 / 6',
      'the filter finds an element by a value from its details line, and only that one');
   await page.evaluate(() => [...document.querySelectorAll('#tree .tree-row')].find((r) => /^u2/.test(r.innerText.trim())).click());
-  await page.waitForTimeout(200);
+  await settle(200);
   const shown = await page.evaluate(() => {
     const dt = [...document.querySelectorAll('#inspector dt.from-detail')].map((d) => [d.textContent, d.title, d.nextElementSibling.textContent]);
     const tags = [...document.querySelectorAll('#inspector .tag')].map((t) => t.textContent);
@@ -2900,7 +3026,7 @@ await test('the details part', async () => {
   eq(shown.dt, [['serial', 'from its details line, line 8', 'SN77']], 'the inspector shows the value, marked as from its details line');
   ok(shown.tags.includes('asset9'), `and the tag it gives  (${shown.tags.join(' ')})`);
   await page.fill('#filter', '');
-  await page.waitForTimeout(400);
+  await settle(400);
   // Sweep the floor for each server's cable to its leaf.
   const tips = await page.evaluate(() => {
     const c = document.querySelector('#view');
@@ -2934,7 +3060,7 @@ await test('cables meeting a bus along its length', async () => {
     'net n gbps=10', 'link n name=bus name=r1|r2|r3',
   ].join('\n'));
   await page.locator('#btn-fit').click().catch(() => {});
-  await page.waitForTimeout(400);
+  await settle(400);
   const links = await page.evaluate(() => {
     const m = /([\d,]+) links/.exec(document.querySelector('#statusinfo').textContent);
     return m ? Number(m[1].replace(/,/g, '')) : -1;
@@ -2960,7 +3086,7 @@ await test('cables meeting a bus along its length', async () => {
 
 await test('hovering a cable', async () => {
   await page.locator('#load-gen button', { hasText: 'Run' }).click();
-  await page.waitForTimeout(400);
+  await settle(400);
   await ideal();
   // Sweep the floor the way a pointer would until a tooltip matches.
   const sweep = (want) => page.evaluate((want) => {
@@ -2984,7 +3110,7 @@ await test('hovering a cable', async () => {
     ok(/R01\/tora → SP1\/spine1: [\d.]+Gb\/s/.test(uplink.text) && /\d+% full, the busier way/.test(uplink.text),
        'what it carries each way, and how full it is');
     await page.mouse.move(uplink.x, uplink.y);
-    await page.waitForTimeout(500);
+    await settle(500);
     const later = await page.evaluate(() => document.querySelector('#tooltip').textContent);
     ok(/flows over it: 384/.test(later) && /R01\/s\d → R0[2-4]\/s\d/.test(later),
        `once the pointer rests, the flows that cross it  (${later.split('\n').slice(-3).join(' | ')})`);
@@ -3006,11 +3132,11 @@ await test('hovering a cable', async () => {
 await test('how full a switch is', async () => {
   const panel = () => page.evaluate(() => document.querySelector('#cable-load').innerText);
   await page.locator('#load-gen button', { hasText: 'Run' }).click();
-  await page.waitForTimeout(300);
+  await settle(300);
   await page.locator('#load-gen select.gen-reach').selectOption('rack');
-  await page.waitForTimeout(300);
+  await settle(300);
   await page.locator('#cable-load .btnrow select').first().selectOption('hashed');
-  await page.waitForTimeout(400);
+  await settle(400);
   const text = await panel();
   ok(/contention: 2 switches full, holding back \d+ of 768 flows/.test(text), 'the slow spines are what is full');
   ok(/Busiest switches[\s\S]*SP1\/spine1\s+150G\/150G · 100% · \d+ held/.test(text), 'and lead the busiest switches');
@@ -3035,11 +3161,11 @@ await test('how full a switch is', async () => {
 await test('servers make the load their metric says', async () => {
   const gen = () => page.evaluate(() => document.querySelector('#load-gen').innerText);
   await page.locator('#overlays .overlay-head input[type=checkbox]').first().check();
-  await page.waitForTimeout(300);
+  await settle(300);
   await page.locator('#load-gen select.gen-from').selectOption({ label: 'what Egress per server says' });
-  await page.waitForTimeout(200);
+  await settle(200);
   await page.locator('#load-gen button', { hasText: 'Run' }).click();
-  await page.waitForTimeout(400);
+  await settle(400);
   ok(/100 % of its reading|% of its reading/.test(await gen()) && /32 of 32 hosts send · 992 flows · 619Gb\/s/.test(await gen()),
      `every server sends what it measured, all-to-all  (${(await gen()).split('\n').slice(-2).join(' | ')})`);
   ok(/generated: all-to-all, 100% of what Egress per server says from each host/.test(
@@ -3051,16 +3177,16 @@ await test('servers make the load their metric says', async () => {
 await test('treat as duplex', async () => {
   const panel = () => page.evaluate(() => document.querySelector('#cable-load').innerText);
   await page.locator('#overlays .overlay-head input[type=checkbox]').first().check();
-  await page.waitForTimeout(200);
+  await settle(200);
   await page.locator('#overlays label', { hasText: /^load the cables \(estimated\)$/ }).locator('input').check();
-  await page.waitForTimeout(400);
+  await settle(400);
   let text = await panel();
   const box = page.locator('#cable-load label.duplex input');
   ok(await box.count() === 1 && !(await box.isChecked()) && /treat as duplex\s*—\s*32 hosts read past their cables one way/.test(text),
      'read whole, every server reads past its NICs, and the box is offered unticked');
   ok(/32 hosts read more than their cables carry one way — R0\d\/s\d: 77Gb\/s of 50G/.test(text), 'with the reason, in red');
   await box.check();
-  await page.waitForTimeout(400);
+  await settle(400);
   text = await panel();
   ok(await page.locator('#cable-load label.duplex input').isChecked() && !/read more than/.test(text)
      && /^1\.2Tb\/s$/m.test(text), `ticked, each reading is half sent, and nothing reads past its NICs  (${text.split('\n').slice(1, 3).join(' | ')})`);
@@ -3071,12 +3197,12 @@ await test('treat as duplex', async () => {
 await test('packet rates with a size', async () => {
   const panel = () => page.evaluate(() => document.querySelector('#cable-load').innerText);
   await page.evaluate(() => document.querySelectorAll('#overlays .overlay-head').forEach((h) => h.click()));
-  await page.waitForTimeout(300);
+  await settle(300);
   const card = page.locator('#overlays .overlay', { has: page.locator('.overlay-name', { hasText: /^Requests sent to one peer$/ }) });
   await card.locator('.overlay-head input[type=checkbox]').check();
-  await page.waitForTimeout(200);
+  await settle(200);
   await card.locator('label', { hasText: /^load the cables$/ }).locator('input').check();
-  await page.waitForTimeout(500);
+  await settle(500);
   let text = await panel();
   const sizes = await page.evaluate(() => [...document.querySelectorAll('#cable-load .packets input')].map((i) => i.value));
   eq(sizes, ['256', '4096'], 'the header’s run shape fills in the packet sizes');
@@ -3086,7 +3212,7 @@ await test('packet rates with a size', async () => {
   ok(/132 of 132 flows routed/.test(text), 'a reply is not counted as a flow of its own');
   await page.fill('#cable-load .packets input >> nth=1', '0');
   await page.locator('#cable-load .packets input >> nth=1').dispatchEvent('change');
-  await page.waitForTimeout(400);
+  await settle(400);
   text = await panel();
   ok(/4\.7 Mpps requests — 256 B out, framing included/.test(text) && !/replies/.test(text.split('\n').slice(0, 4).join(' ')),
      'with no reply size, only the requests are routed');
@@ -3097,17 +3223,17 @@ await test('packet rates with a size', async () => {
 await test('generated requests and replies', async () => {
   const panel = () => page.evaluate(() => document.querySelector('#cable-load').innerText);
   await page.locator('#load-gen select.gen-unit').selectOption('pps');
-  await page.waitForTimeout(200);
+  await settle(200);
   eq(await page.inputValue('#load-gen input.gen-bytes'), '316', 'choosing pps starts from the IMIX mix, never a bare count');
   eq(await page.locator('#load-gen .size-picks button').allTextContents(), ['64 B', 'IMIX', '1500 B'], 'with the usual sizes a click away');
   ok(await page.locator('#load-gen .size-picks button.active', { hasText: 'IMIX' }).count() === 1, 'IMIX the one chosen');
   for (const [cls, value] of [['gen-value', '1000000'], ['gen-bytes', '500'], ['gen-reply', '4096']]) {
     await page.fill(`#load-gen input.${cls}`, value);
     await page.locator(`#load-gen input.${cls}`).dispatchEvent('change');
-    await page.waitForTimeout(200);
+    await settle(200);
   }
   await page.locator('#load-gen button', { hasText: 'Run' }).click();
-  await page.waitForTimeout(500);
+  await settle(500);
   await ideal();
   const text = await panel();
   ok(/32 Mpps requests · 32 Mpps replies — 500 B out, 4096 B back, framing included/.test(text),
@@ -3124,42 +3250,42 @@ await test('splits, patterns, bursts and packet rates', async () => {
   const panel = () => page.evaluate(() => document.querySelector('#cable-load').innerText);
   const gen = () => page.evaluate(() => document.querySelector('#load-gen').innerText);
   await page.locator('#load-gen button', { hasText: 'Run' }).click();
-  await page.waitForTimeout(400);
+  await settle(400);
   const splits = await page.evaluate(() => [...document.querySelectorAll('#cable-load .btnrow select option')].map((o) => o.value));
   ok(splits.includes('polarized') && splits.includes('adaptive'), 'polarized and adaptive are splits to pick');
   await page.locator('#cable-load .btnrow select').first().selectOption('polarized');
-  await page.waitForTimeout(300);
+  await settle(300);
   ok(await page.locator('#cable-load .btnrow button', { hasText: 'Re-roll' }).count() === 1, 'polarized hashes, so it can be re-rolled');
   await page.locator('#cable-load .btnrow select').first().selectOption('adaptive');
-  await page.waitForTimeout(300);
+  await settle(300);
   ok(/992 flows/.test(await panel()), 'adaptive routes the same flows');
 
   await page.fill('#cable-load input.burst', '2.5');
   await page.locator('#cable-load input.burst').dispatchEvent('change');
-  await page.waitForTimeout(300);
+  await settle(300);
   ok(/with bursts of 2\.5× the average for 100 µs, \d+ cables would overflow: \d+ at switches with no buffer= to say/.test(await panel()),
      `a 2.5× burst overflows the half-full NICs, at switches that do not say what they hold  (${(/with bursts.*/.exec(await panel()) || [''])[0]})`);
 
   await page.locator('#load-gen select.gen-pattern').selectOption('shift');
-  await page.waitForTimeout(300);
+  await settle(300);
   ok(/32 of 32 hosts send · 32 flows/.test(await gen()), 'shift: each server to one other, half the hosts on');
   await page.locator('#load-gen select.gen-pattern').selectOption('outcast');
-  await page.waitForTimeout(300);
+  await settle(300);
   ok(/pick or select who sends/.test(await gen()), 'one to many asks for its sender');
 }, { url: '?layout=examples/dual-plane.dc' });
 
 await test('switches out of packets', async () => {
   const panel = () => page.evaluate(() => document.querySelector('#cable-load').innerText);
   await page.locator('#load-gen select.gen-unit').selectOption('pps');
-  await page.waitForTimeout(200);
+  await settle(200);
   for (const [cls, value] of [['gen-value', '1000000'], ['gen-bytes', '64']]) {
     await page.fill(`#load-gen input.${cls}`, value);
     await page.locator(`#load-gen input.${cls}`).dispatchEvent('change');
-    await page.waitForTimeout(200);
+    await settle(200);
   }
   await page.locator('#load-gen select.gen-reach').selectOption('rack');
   await page.locator('#load-gen button', { hasText: 'Run' }).click();
-  await page.waitForTimeout(500);
+  await settle(500);
   const text = await panel();
   ok(/contention: 4 switches out of packets, holding back/.test(text), `the spines run out of packets  (${(/contention: .*/.exec(text) || [''])[0]})`);
   ok(/Busiest switches\s+SP\d\/spine\d\s+[^\n]*100% of its pps/.test(text), 'and lead the busiest switches, full of packets');
@@ -3168,15 +3294,15 @@ await test('switches out of packets', async () => {
 await test('servers out of packets', async () => {
   const panel = () => page.evaluate(() => document.querySelector('#cable-load').innerText);
   await page.locator('#load-gen select.gen-unit').selectOption('pps');
-  await page.waitForTimeout(200);
+  await settle(200);
   for (const [cls, value] of [['gen-value', '1000000'], ['gen-bytes', '64']]) {
     await page.fill(`#load-gen input.${cls}`, value);
     await page.locator(`#load-gen input.${cls}`).dispatchEvent('change');
-    await page.waitForTimeout(200);
+    await settle(200);
   }
   await page.locator('#load-gen select.gen-reach').selectOption('rack');
   await page.locator('#load-gen button', { hasText: 'Run' }).click();
-  await page.waitForTimeout(500);
+  await settle(500);
   const text = await panel();
   ok(/contention: 32 hosts out of packets, holding back/.test(text), `the servers run out of packets  (${(/contention: .*/.exec(text) || [''])[0]})`);
   const tip = await page.evaluate(() => {
@@ -3202,9 +3328,9 @@ await test('findings', async () => {
   ok(/soft lockups or hung tasks: 2 servers/.test(await panel()), 'the files’ findings are listed as soon as they load');
   ok(!/held back/.test(await panel()), 'and nothing about contention before there is a load');
   await page.locator('#overlays .overlay-head input[type=checkbox]').first().check();
-  await page.waitForTimeout(200);
+  await settle(200);
   await page.locator('#overlays label', { hasText: /^load the cables$/ }).locator('input').check();
-  await page.waitForTimeout(400);
+  await settle(400);
   await ideal();
   const text = await panel();
   ok(/dropping packets: 2 servers/.test(text) && /1 with room — loss the load does not explain · 1 where contention explains it/.test(text),
@@ -3228,7 +3354,7 @@ await test('findings', async () => {
 // The editor had a fixed height: there was nothing to drag.
 await test('the editor resizes', async () => {
   await page.click('#btn-edit');
-  await page.waitForTimeout(300);
+  await settle(300);
   const height = () => page.evaluate(() => Math.round(document.querySelector('#editor').getBoundingClientRect().height));
   const before = await height();
   const bar = await page.locator('#editor-resize').boundingBox();
@@ -3240,10 +3366,10 @@ await test('the editor resizes', async () => {
   const after = await height();
   ok(Math.abs(after - before - 150) <= 3, `dragging it up makes the editor taller  (${before} → ${after})`);
   await page.locator('#editor-resize').dblclick();
-  await page.waitForTimeout(200);
+  await settle(200);
   eq(await height(), before, 'and a double-click puts it back');
   await page.click('#editor-close');
-  await page.waitForTimeout(200);
+  await settle(200);
   ok(await page.locator('#editor-resize').isHidden(), 'the bar goes with the editor');
 }, { url: '?layout=examples/small.dc' });
 
@@ -3253,7 +3379,7 @@ await test('the editor resizes', async () => {
 await test('Compact writes the layout shorter and draws the same', async () => {
   await openLayout(readFileSync(join(root, 'examples/fabric/fabric.dc'), 'utf8'));
   await page.click('#btn-edit');
-  await page.waitForTimeout(300);
+  await settle(300);
   const read = () => page.evaluate(() => ({
     text: document.querySelector('#editor-text').value,
     summary: document.querySelector('#editor-summary').textContent,
@@ -3263,7 +3389,7 @@ await test('Compact writes the layout shorter and draws the same', async () => {
   const before = await read();
   ok(/20 cables/.test(before.summary), `the fabric is loaded  (${before.summary})`);
   await page.click('#editor-compact');
-  await page.waitForTimeout(900);
+  await settle(900);
   const after = await read();
   // The ports move from comments to a #~cable line per cable, so the text
   // as a whole grows; the lines that make the floor plan and cables shrink.
@@ -3278,7 +3404,7 @@ await test('Compact writes the layout shorter and draws the same', async () => {
   ok(after.note && /^Compacted: 29 lines → 39 lines, 20 of them details; the same 9 elements and 20 cables, checked/.test(after.note),
      `and it says what it did  (${after.note})`);
   await page.click('#editor-compact');
-  await page.waitForTimeout(600);
+  await settle(600);
   const again = await read();
   eq(again.text, after.text, 'a second Compact changes nothing');
   ok(/nothing to compact/.test(again.note || ''), `and says so  (${again.note})`);
@@ -3286,7 +3412,7 @@ await test('Compact writes the layout shorter and draws the same', async () => {
   // promises: a replace that cannot be undone is a rewrite you must trust.
   await page.focus('#editor-text');
   await page.keyboard.press('Control+z');
-  await page.waitForTimeout(600);
+  await settle(600);
   const undone = await read();
   eq(undone.text, before.text, 'one undo puts the text back as it was');
   eq(undone.summary, before.summary, 'and the floor plan with it');
@@ -3298,14 +3424,14 @@ await test('Compact writes the layout shorter and draws the same', async () => {
 // own name, so the readings land where they did.
 await test('Compact on a plan built from the data', async () => {
   await drop('live/room.tsv', WIDE);
-  await page.waitForTimeout(700);
+  await settle(700);
   await buildPlan();
   await page.click('#btn-edit');
-  await page.waitForTimeout(300);
+  await settle(300);
   const count = () => page.evaluate(() => document.querySelector('#filter-count').textContent);
   const before = await count();
   await page.click('#editor-compact');
-  await page.waitForTimeout(900);
+  await settle(900);
   const text = await page.evaluate(() => document.querySelector('#editor-text').value);
   ok(text.includes('node u[01..08] name={room}{rack}{id} +generated') || /node u\[0?1\.\.\d+\] name=\{room\}\{rack\}\{id\}/.test(text),
      `the hosts are one line, named by placeholders  (${text.split('\n').filter((l) => l.includes('node')).join(' | ')})`);
@@ -3376,7 +3502,7 @@ await test('a click selects its element’s own line in the editor', async () =>
   layout(model.root);
   const mapSpots = async () => {
     await key('0');
-    await page.waitForTimeout(300);
+    await settle(300);
     const view = await page.evaluate(() => {
       const c = document.querySelector('#view');
       const r = c.getBoundingClientRect();
@@ -3397,11 +3523,11 @@ await test('a click selects its element’s own line in the editor', async () =>
     for (const m of mods) await page.keyboard.down(m);
     await page.mouse.click(p.x, p.y);
     for (const m of mods) await page.keyboard.up(m);
-    await page.waitForTimeout(250);
+    await settle(250);
   };
   const clickRow = async (name, nth = 0, modifiers = []) => {
     await treeRow(name, nth).click({ modifiers });
-    await page.waitForTimeout(200);
+    await settle(200);
   };
 
   await openLayout(LINED);
@@ -3422,7 +3548,7 @@ await test('a click selects its element’s own line in the editor', async () =>
 
   // Open: a tree click at every level selects that element's own line.
   await page.click('#btn-edit');
-  await page.waitForTimeout(300);
+  await settle(300);
   // Wherever the editor was scrolled to, start at the top.
   await page.evaluate(() => { document.querySelector('#editor-text').scrollTop = 0; });
   const opened = await selection();
@@ -3473,7 +3599,7 @@ await test('a click selects its element’s own line in the editor', async () =>
   eq(await picks(), ['1 u07', '2 n1'], 'Ctrl-click on the map takes a pick back out');
   await selects(RACK, 'Ctrl-click on the map');
   await page.click('#inspector .picks-head button');
-  await page.waitForTimeout(200);
+  await settle(200);
   eq(await picks(), [], 'Clear forgets the picks');
 
   // A line added above the rack: once the re-parse has run, the rack's line
@@ -3483,7 +3609,7 @@ await test('a click selects its element’s own line in the editor', async () =>
     t.value = t.value.replace('    row A\n', '    # one more line\n    row A\n');
     t.dispatchEvent(new Event('input', { bubbles: true }));
   });
-  await page.waitForTimeout(500);
+  await settle(500);
   lines.splice(lineOf('    row A') - 1, 0, '    # one more line');
   await clickRow('R02');
   const moved = await selects(RACK, 'after a line is added above it, the rack');
@@ -3504,15 +3630,15 @@ await test('a click selects its element’s own line in the editor', async () =>
   lines.splice(lineOf('    row A') - 1, 0, '    # and one more');
   eq(quick, { text: RACK, line: lineOf(RACK) }, 'a click within the re-parse delay selects the rack on its line in the new text');
   eq(await inspected(), 'R02', 'and the rack stays selected after that re-parse');
-  await page.waitForTimeout(400);
+  await settle(400);
   await selects(RACK, 'once the delay is up, the rack');
 
   // Double-click in the tree still focuses: the view fits the element.
   await key('0');
-  await page.waitForTimeout(300);
+  await settle(300);
   const zoomed = await zoom();
   await treeRow('u07').dblclick();
-  await page.waitForTimeout(300);
+  await settle(300);
   ok(Number(await zoom()) > Number(zoomed) * 2, `a double-click in the tree still fits the view to it  (zoom ${zoomed} → ${await zoom()})`);
   await selects(NODES, 'a double-click in the tree');
 
@@ -3528,7 +3654,7 @@ await test('a click selects its element’s own line in the editor', async () =>
   await selects(RACK, 'Alt-click on the map');
   // Closed, the rack draws smaller, so its caret opens it again.
   await treeRow('R03').locator('.caret').click();
-  await page.waitForTimeout(250);
+  await settle(250);
   ok(await caretOpen('R03'), 'and its caret opens it again');
 
   // The next key replaces the selected line, as the owner chose; Ctrl+Z puts
@@ -3539,18 +3665,18 @@ await test('a click selects its element’s own line in the editor', async () =>
   await clickAt(spot('D/H/A/R02'));
   await selects(RACK, 'a rack on the map, again');
   await page.keyboard.press('f');
-  await page.waitForTimeout(500);
+  await settle(500);
   const typed = await page.evaluate(() => document.querySelector('#editor-text').value);
   eq(typed.split('\n')[lineOf(RACK) - 1], 'f', 'the next key typed replaces the rack line');
   ok(await elements() !== all, `and the racks are gone from the floor plan  (${all} → ${await elements()})`);
   await page.keyboard.press('Control+z');
-  await page.waitForTimeout(500);
+  await settle(500);
   eq(await page.evaluate(() => document.querySelector('#editor-text').value), before, 'Ctrl+Z puts the line back');
   eq(await elements(), all, 'and the racks with it');
   for (let i = 0; i < 3 && (await selection()).focused; i++) await page.keyboard.press('Escape');
   ok(!(await selection()).focused, 'Escape takes the cursor out of the editor');
   await page.keyboard.press('f');
-  await page.waitForTimeout(300);
+  await settle(300);
   eq(await page.evaluate(() => document.querySelector('#editor-text').value), before, 'and then f is the floor plan’s again');
 
   // A layout loaded while the editor has the cursor still shows in it: the
@@ -3558,7 +3684,7 @@ await test('a click selects its element’s own line in the editor', async () =>
   await clickRow('R02');
   ok((await selection()).focused, 'a click gave the editor the cursor');
   await drop('other.dc', TINY);
-  await page.waitForTimeout(700);
+  await settle(700);
   eq(await page.evaluate(() => document.querySelector('#editor-text').value), TINY, 'a layout dropped then shows in the editor');
   lines = TINY.split('\n');
   await clickRow('r2');
@@ -3569,16 +3695,16 @@ await test('a click selects its element’s own line in the editor', async () =>
 // the editor, so a click on a host selects the host's own line there too.
 await test('a click selects its host’s line in a plan built from the data', async () => {
   await drop('live/room.tsv', WIDE);
-  await page.waitForTimeout(700);
+  await settle(700);
   await buildPlan();
   await page.click('#btn-edit');
-  await page.waitForTimeout(300);
+  await settle(300);
   const lines = (await page.evaluate(() => document.querySelector('#editor-text').value)).split('\n');
   const picked = async (name) => {
     await page.locator('#tree .tree-row', {
       has: page.locator('.tree-name', { hasText: new RegExp(`^${name}$`) }),
     }).click();
-    await page.waitForTimeout(200);
+    await settle(200);
     return page.evaluate(() => {
       const t = document.querySelector('#editor-text');
       const { value: v, selectionStart: s, selectionEnd: e } = t;
@@ -3633,8 +3759,7 @@ await test('the editor’s line is highlighted on the floor plan and in the tree
   });
   const inspected = () => page.evaluate(() => document.querySelector('#inspector h3')?.textContent || '');
   const picks = () => page.evaluate(() => [...document.querySelectorAll('#inspector .pick')].map((p) => p.textContent));
-  const settle = () => page.waitForTimeout(200);
-  const press = async (k) => { await page.keyboard.press(k); await settle(); };
+  const press = async (k) => { await page.keyboard.press(k); await settle(200); };
   // A real click on a line of the editor, scrolled into view first.
   const clickLine = async (n) => {
     const p = await page.evaluate((n) => {
@@ -3646,7 +3771,7 @@ await test('the editor’s line is highlighted on the floor plan and in the tree
       return { x: r.left + 140, y: r.top + parseFloat(style.paddingTop) + (n - 1) * lh - t.scrollTop + lh / 2 };
     }, n);
     await page.mouse.click(p.x, p.y);
-    await settle();
+    await settle(200);
     eq((await cursor()).line, n, `the click is on line ${n}`);
   };
   // The cursor put at a column of a line: where Home and End would put it,
@@ -3659,7 +3784,7 @@ await test('the editor’s line is highlighted on the floor plan and in the tree
       t.focus();
       t.setSelectionRange(at, at);
     }, [n, col]);
-    await settle();
+    await settle(200);
   };
   const treeRow = (name, nth = 0) => page.locator('#tree .tree-row', {
     has: page.locator('.tree-name', { hasText: new RegExp(`^${name}$`) }),
@@ -3678,7 +3803,7 @@ await test('the editor’s line is highlighted on the floor plan and in the tree
     const model = parseLayout(LIT);
     layout(model.root);
     await key('0');
-    await page.waitForTimeout(300);
+    await settle(300);
     const view = await page.evaluate(() => {
       const c = document.querySelector('#view');
       const r = c.getBoundingClientRect();
@@ -3709,7 +3834,7 @@ await test('the editor’s line is highlighted on the floor plan and in the tree
 
   // A click in the rack line: its four racks, in the tree and on the map.
   await page.click('#btn-edit');
-  await settle();
+  await settle(200);
   let map = await spots();
   await clickLine(lineOf('    # filler 60: enough lines that the editor has to scroll'));
   eq(await lit(), { n: 0, drawn: 0, rows: [], closed: [] }, 'a comment line: nothing');
@@ -3741,18 +3866,18 @@ await test('the editor’s line is highlighted on the floor plan and in the tree
      'along the same line the tree is not drawn again');
   const after = await cursor();
   eq([after.start, after.end, after.focused], [before.start + 2, before.end + 2, true], 'and the cursor is where the keys put it, in the editor');
-  await page.waitForTimeout(300);
+  await settle(300);
   eq(await cursor(), after, 'the tree and the map redrawing leave the cursor and the editor\'s scroll alone');
 
   // A closed rack: its row carries the mark, and the map draws the rack.
   await treeRow('R01').locator('.caret').click();
-  await settle();
+  await settle(200);
   now = await lit();
   eq([now.n, now.drawn, now.rows.length, now.closed], [80, 61, 60, ['R01']],
      'R01 closed: its twenty drawn as the rack, its row marked as holding them');
   eq((await cursor()).line, lineOf(NODES), 'the editor\'s line is kept when it loses the cursor');
   await treeRow('R01').locator('.caret').click();
-  await settle();
+  await settle(200);
   eq((await lit()).drawn, 80, 'opened again: each node drawn');
 
   // Lines that make nothing clear it: a comment, a blank line, a net, a link.
@@ -3768,22 +3893,24 @@ await test('the editor’s line is highlighted on the floor plan and in the tree
     t.focus();
     t.setSelectionRange(at(a) + 2, at(b) + 3);
   }, [lineOf(RACK), lineOf(TOR)]);
-  await settle();
+  await settle(200);
   now = await lit();
   eq([now.n, now.rows.filter((r) => r !== 'tor')], [8, R], 'from the rack line into the tor line: the racks and the tors');
 
   // DV-018 still: a click selects its element's line, and the clicked one
   // stays selected -- u07 is not swapped for u01 -- and nothing loops.
   await treeRow('u07', 2).click();
-  await settle();
+  await settle(200);
   eq(await inspected(), 'u07', 'a click on u07 in the tree selects u07');
   eq([(await cursor()).line, (await lit()).n], [lineOf(NODES), 80], 'its line in the editor, and the line\'s eighty lit');
   const steady = [await cursor(), await inspected(), await lit()];
+  // Real time, not settle(200): the point is that nothing goes on happening
+  // after the click, which only time passing can show.
   await page.waitForTimeout(500);
   eq([await cursor(), await inspected(), await lit()], steady, 'half a second later, all as it was: nothing set anything else off');
   map = await spots();
   await page.mouse.click(map.at('D/H/A/R03').x, map.at('D/H/A/R03').y);
-  await settle();
+  await settle(200);
   eq([await inspected(), (await cursor()).line, (await lit()).rows], ['R03', lineOf(RACK), R], 'a click on R03 on the map: R03 selected, its line lit');
 
   // The selection and the picks are the viewer's own: moving the cursor
@@ -3792,7 +3919,7 @@ await test('the editor’s line is highlighted on the floor plan and in the tree
     const row = [...document.querySelectorAll('#tree .tree-row')].find((r) => r.querySelector('.tree-name').textContent === 'R01');
     row.dispatchEvent(new MouseEvent('click', { shiftKey: true, bubbles: true }));
   });
-  await settle();
+  await settle(200);
   eq([await inspected(), await picks()], ['R01', ['1 R01']], 'a Shift-click picks R01');
   await clickLine(lineOf(NODES));
   eq([await inspected(), await picks(), (await lit()).n], ['R01', ['1 R01'], 80], 'the cursor moved to the nodes: R01 still selected and picked');
@@ -3800,12 +3927,12 @@ await test('the editor’s line is highlighted on the floor plan and in the tree
   ok(!(await cursor()).focused, 'Escape gives the keys back to the floor plan');
   eq((await lit()).n, 80, 'and leaves the highlight');
   await page.keyboard.press('f');
-  await page.waitForTimeout(300);
+  await settle(300);
   const b = map.box('D/H/A/R01');
   const want = Math.min(60, Math.max(0.002, Math.min((map.view.w - 48) / b.w, (map.view.h - 48) / b.h)));
   eq(await zoom(), want.toFixed(2), 'f fits the selected rack');
   await page.evaluate(() => document.querySelector('#inspector .picks-head button')?.click());
-  await settle();
+  await settle(200);
 
   // Typing: until the re-parse the highlight stays on what it was, never on
   // what the line number would be in the old text; after it, it is the
@@ -3814,14 +3941,14 @@ await test('the editor’s line is highlighted on the floor plan and in the tree
   await page.keyboard.insertText('    # one more line\n');
   await press('ArrowDown');
   eq(await lit(), { n: 4, drawn: 4, rows: R, closed: [] }, 'typed, before the re-parse: still the racks, not the line below in the old text');
-  await page.waitForTimeout(500);
+  await settle(500);
   LIT = await page.evaluate(() => document.querySelector('#editor-text').value);
   lines = LIT.split('\n');
   eq((await cursor()).line, lineOf(TOR), 'the cursor is on the tor line of the new text');
   eq((await lit()).rows, ['tor', 'tor', 'tor', 'tor'], 'after the re-parse: the tors, the cursor\'s line now');
   await caretTo(lineOf(S1), 99);
   await page.keyboard.insertText('\n      rack Z u=42');
-  await page.waitForTimeout(600);
+  await settle(600);
   eq(await lit(), { n: 1, drawn: 1, rows: ['Z'], closed: [] }, 'a rack line typed: once parsed, the new rack');
 
   // Completions take the arrow keys while they are open, and the cursor
@@ -3832,7 +3959,7 @@ await test('the editor’s line is highlighted on the floor plan and in the tree
   await caretTo(lineOf('      rack Z u=42'), 99);
   await page.keyboard.insertText('\n');
   await page.keyboard.type('        no');
-  await settle();
+  await settle(200);
   ok(await page.evaluate(() => !document.querySelector('.suggest').hidden), 'typing opens the completions');
   const typing = await cursor();
   await press('ArrowDown');
@@ -3851,22 +3978,22 @@ await test('the editor’s line is highlighted on the floor plan and in the tree
   // nothing is thrown.
   await page.fill('#filter', 'n1');
   await page.check('#opt-hide');
-  await page.waitForTimeout(400);
+  await settle(400);
   await clickLine(lineOf(NODES));
   now = await lit();
   eq([now.n, now.drawn, now.rows], [80, 0, []], 'hidden by the filter: lit, none drawn, no rows');
   await page.uncheck('#opt-hide');
   await page.fill('#filter', '');
-  await page.waitForTimeout(400);
+  await settle(400);
   eq((await lit()).drawn, 80, 'the filter cleared: drawn again');
 
   // Closing the editor clears it; opening it again lights the line the
   // cursor was left on.
   await page.click('#editor-close');
-  await settle();
+  await settle(200);
   eq(await lit(), { n: 0, drawn: 0, rows: [], closed: [] }, 'the editor closed: nothing highlighted');
   await page.click('#btn-edit');
-  await settle();
+  await settle(200);
   eq((await lit()).n, 80, 'opened again: the nodes, where the cursor was');
 });
 
@@ -3889,11 +4016,11 @@ await test('the editor’s line is highlighted in the plan view', async () => {
       t.focus();
       t.setSelectionRange(at, at);
     }, n);
-    await page.waitForTimeout(200);
+    await settle(200);
   };
   await openLayout(TILES);
   await page.click('#btn-edit');
-  await page.waitForTimeout(200);
+  await settle(200);
   const servers = lineOf('        node s[01..04] role=server name={rack}-{id}');
   const tray = lineOf('    tray PT1 name="Data tray" perimeter=1 width=300mm');
   await toLine(servers);
@@ -3901,7 +4028,7 @@ await test('the editor’s line is highlighted in the plan view', async () => {
   await toLine(tray);
   eq(await status(), [1, 0], 'from the front a tray is not drawn, so neither is its highlight');
   await key('p');
-  await page.waitForTimeout(400);
+  await settle(400);
   eq(await status(), [1, 1], 'from above, the tray\'s band');
   await toLine(servers);
   eq(await status(), [4, 1], 'from above, the rack seen from above stands for its four servers');
@@ -3913,7 +4040,7 @@ await test('the editor’s line is highlighted in the plan view', async () => {
 await test('the editor’s line on mega.dc: 204,800 servers, no pause', async () => {
   await page.waitForFunction(() => /255,679 elements/.test(document.querySelector('#statusinfo').textContent), null, { timeout: 60000 });
   await page.click('#btn-edit');
-  await page.waitForTimeout(300);
+  await settle(300);
   const frames = () => page.evaluate(async () => {
     const c = document.querySelector('#view');
     const r = c.getBoundingClientRect();
@@ -3989,11 +4116,11 @@ await test('a floor wired one line per cable opens in seconds', async () => {
   // the lines that join one pair twice as one thicker cable.
   const pairs = new Set(parseLayout(text).links.map((l) => `${l.a.key} ${l.b.key}`)).size;
   await page.locator('#nets input[type=checkbox]').first().check();
-  await page.waitForTimeout(300);
+  await settle(300);
   ok((await status()).includes(` · ${pairs.toLocaleString()} links · `),
      `ticking the net draws every one of the ${pairs.toLocaleString()} pairs the 46,000 lines join  (${(await status()).slice(0, 80)})`);
   await wheelIn(3);
-  await page.waitForTimeout(300);
+  await settle(300);
   ok(Number(await zoom()) > 0.3, `and the floor still zooms (${await zoom()}×)`);
 });
 
@@ -4029,7 +4156,7 @@ await test('spread=yes draws a short row as wide as the room', async () => {
   const plain = parseLayout(text.replace(' spread=yes', ''));
   layout(plain.root);
   await key('0');
-  await page.waitForTimeout(300);
+  await settle(300);
   const view = await page.evaluate(() => {
     const c = document.querySelector('#view');
     const r = c.getBoundingClientRect();
@@ -4043,7 +4170,7 @@ await test('spread=yes draws a short row as wide as the room', async () => {
   const middle = (b) => toScreen(b.x + b.w / 2, b.y + b.h / 2);
   const selectedAt = async (p) => {
     await page.mouse.click(p.x, p.y);
-    await page.waitForTimeout(250);
+    await settle(250);
     return (/^(\S+)/.exec((await page.evaluate(() => document.querySelector('#inspector').innerText)).trim()) || [])[1];
   };
   const [a6, b3] = ['D/R/A/a6', 'D/R/B/b3'].map((k) => model.byKey.get(k).box);
@@ -4070,7 +4197,7 @@ await test('a hall written with grid= stands its racks at their tiles', async ()
   layout(split.root);
   eq(model.all.map((el) => el.box), split.all.map((el) => el.box), 'worked out with the modules, it draws exactly as tile_row= and tile_col= do');
   await key('0');
-  await page.waitForTimeout(300);
+  await settle(300);
   const view = await page.evaluate(() => {
     const c = document.querySelector('#view');
     const r = c.getBoundingClientRect();
@@ -4084,7 +4211,7 @@ await test('a hall written with grid= stands its racks at their tiles', async ()
   const rackSpot = (id) => { const b = model.all.find((el) => el.id === id).box; return toScreen(b.x + b.w / 2, b.y + b.h / 2); };
   const selectedAt = async (p) => {
     await page.mouse.click(p.x, p.y);
-    await page.waitForTimeout(250);
+    await settle(250);
     return page.evaluate(() => document.querySelector('#inspector').innerText);
   };
   const r154 = await selectedAt(rackSpot('AI_HC_42_R154_73'));
@@ -4134,7 +4261,7 @@ const tabFrom = async (id) => {
 };
 const inspected = async (p) => {
   await page.mouse.click(p.x, p.y);
-  await page.waitForTimeout(250);
+  await settle(250);
   const text = await page.evaluate(() => document.querySelector('#inspector').innerText);
   return (/^(\S+)/.exec(text.trim()) || [])[1];
 };
@@ -4143,13 +4270,13 @@ const drawnCount = () => page.evaluate(() => Number((/(\d+) drawn/.exec(document
 await test('a tile room from above: the plan view', async () => {
   eq(await planButton(), { text: 'Plan view', disabled: false, pressed: 'false', hidden: false, shown: true }, 'a layout with a tile room offers the plan view');
   await key('0');
-  await page.waitForTimeout(300);
+  await settle(300);
   const frontDrawn = await drawnCount();
   await page.locator('#btn-plan').click();
-  await page.waitForTimeout(300);
+  await settle(300);
   eq(await planButton(), { text: 'Front view', disabled: false, pressed: 'true', hidden: false, shown: true }, 'pressed, it offers the front view back');
   await key('0');
-  await page.waitForTimeout(300);
+  await settle(300);
   const g = await planGeometry(true);
   const spot = (id) => { const b = g.boxOf(id); return g.toScreen(b.x + b.w / 2, b.y + b.h / 2); };
   eq(await inspected(spot('AI_HC_42_R154_73')), 'AI_HC_42_R154_73', 'the rack on R154 is picked on its square');
@@ -4165,20 +4292,20 @@ await test('a tile room from above: the plan view', async () => {
   const before = spot('AI_HC_42_R154_73');
   await inspected(before);
   await key('p');
-  await page.waitForTimeout(300);
+  await settle(300);
   eq((await planButton()).text, 'Plan view', 'P goes back to the front view');
   ok((await inspected(before) || '').startsWith('AI_HC_42_R154_73'), 'and rack R154, selected, is still under the pointer');
   await key('p');
-  await page.waitForTimeout(300);
+  await settle(300);
   eq((await planButton()).text, 'Front view', 'and P turns it from above again');
   ok((await inspected(before) || '') === 'AI_HC_42_R154_73', 'with R154 still where it was on the screen');
 
   // A double-click on a rack from above shows it from the front, fitted.
   await key('0');
-  await page.waitForTimeout(300);
+  await settle(300);
   const t = spot('AI_HC_42_T150_75');
   await page.mouse.dblclick(t.x, t.y);
-  await page.waitForTimeout(400);
+  await settle(400);
   eq((await planButton()).text, 'Plan view', 'a double-click on a rack goes to the front view');
   const front = await planGeometry(false);
   const tb = front.boxOf('AI_HC_42_T150_75');
@@ -4192,23 +4319,23 @@ await test('a tile room from above: the plan view', async () => {
 await test('?view=plan opens from above; no tile room, no Plan view button', async () => {
   eq(await planButton(), { text: 'Front view', disabled: false, pressed: 'true', hidden: false, shown: true }, '?view=plan opens the plan view');
   await key('0');
-  await page.waitForTimeout(300);
+  await settle(300);
   const g = await planGeometry(true);
   const b = g.boxOf('AI_HC_42_R157_68');
   eq(await inspected(g.toScreen(b.x + b.w / 2, b.y + b.h / 2)), 'AI_HC_42_R157_68', 'with the racks on their squares');
-  await page.goto(`${base}?layout=examples/small.dc`, { waitUntil: 'networkidle' });
+  await open(`?layout=examples/small.dc`);
   eq(await planButton(), { text: 'Plan view', disabled: false, pressed: 'false', hidden: true, shown: false },
      'a layout with no tile room has no Plan view button: not greyed out, not there');
   eq(await tabFrom('opt-values'), 'btn-fit', 'Tab passes it by (and Export plan, turned off), from values to Fit');
   ok(!(await page.getByRole('button', { name: /^(Plan|Front) view$/ }).count()), 'and a screen reader is not told of it');
   await key('p');
-  await page.waitForTimeout(200);
+  await settle(200);
   eq(await planButton(), { text: 'Plan view', disabled: false, pressed: 'false', hidden: true, shown: false }, 'and P does nothing there');
   await drop('tiles.dc', readFileSync(join(root, 'examples/tiles.dc'), 'utf8'));
-  await page.waitForTimeout(500);
+  await settle(500);
   eq(await planButton(), { text: 'Plan view', disabled: false, pressed: 'false', hidden: false, shown: true }, 'a tile room dropped on it brings the button back');
   eq(await tabFrom('opt-values'), 'btn-plan', 'and Tab reaches it again');
-  await page.goto(`${base}?layout=examples/tiles.dc&view=sideways`, { waitUntil: 'networkidle' });
+  await open(`?layout=examples/tiles.dc&view=sideways`);
   const report = await page.evaluate(() => document.querySelector('#notices').innerText);
   ok(/\?view=sideways: not a view/.test(report), `a ?view= that is not a view is reported  (${report.slice(0, 120).replace(/\n/g, ' | ')})`);
   eq((await planButton()).text, 'Plan view', 'and the front view is drawn');
@@ -4224,21 +4351,21 @@ const PLAN_ON = { text: 'Plan view', disabled: false, pressed: 'false', hidden: 
 await test('the Plan view button follows the layout: loads, a built plan, Restart', async () => {
   eq(await planButton(), PLAN_OFF, 'the empty viewer has no Plan view button');
   await drop('tiles.dc', readFileSync(join(root, 'examples/tiles.dc'), 'utf8'));
-  await page.waitForTimeout(500);
+  await settle(500);
   eq(await planButton(), PLAN_ON, 'a layout with a tile room, dropped, brings it');
   await page.focus('#btn-plan');
   await drop('small.dc', LAYOUT);
-  await page.waitForTimeout(500);
+  await settle(500);
   eq(await planButton(), PLAN_OFF, 'and one without, dropped after it, takes it away again');
   ok(await page.evaluate(() => document.activeElement === document.body),
      'with the focus it held given back to the page, not left on a hidden button');
   await drop('tiles.dc', readFileSync(join(root, 'examples/tiles.dc'), 'utf8'));
-  await page.waitForTimeout(500);
+  await settle(500);
   eq(await planButton(), PLAN_ON, 'back with the tile room');
 
   // A plan built from the names in the data has no tile room.
   await drop('live/room.tsv', WIDE);
-  await page.waitForTimeout(700);
+  await settle(700);
   await buildPlan({ confirm: true });
   const counts = await page.evaluate(() => document.querySelector('#filter-count').textContent);
   ok(counts !== '0 elements' && await page.evaluate(() => [...document.querySelectorAll('#tree .tree-name')].some((e) => e.textContent.trim() === 'wr01')),
@@ -4247,11 +4374,11 @@ await test('the Plan view button follows the layout: loads, a built plan, Restar
 
   // Restart empties the viewer, the tile room with it.
   await drop('tiles.dc', readFileSync(join(root, 'examples/tiles.dc'), 'utf8'));
-  await page.waitForTimeout(500);
+  await settle(500);
   eq(await planButton(), PLAN_ON, 'a tile room loaded over the built plan brings it back');
   page.once('dialog', (d) => d.accept());
   await page.locator('#btn-restart').click();
-  await page.waitForTimeout(400);
+  await settle(400);
   eq(await page.evaluate(() => document.querySelector('#filter-count').textContent), '0 elements', 'Restart empties the viewer');
   eq(await planButton(), PLAN_OFF, 'and the Plan view button goes with the tile room');
 });
@@ -4266,14 +4393,14 @@ await test('the Plan view button follows Edit layout as layout=tiles is typed an
       ta.value = t;
       ta.dispatchEvent(new Event('input', { bubbles: true }));
     }, text);
-    await page.waitForTimeout(500);      // the editor re-parse is debounced at 250ms
+    await settle(500);      // the editor re-parse is debounced at 250ms
   };
   await type(room);
   eq(await planButton(), PLAN_OFF, 'a room without layout=tiles: no Plan view button');
   await type(room.replace('room H1', 'room H1 layout=tiles'));
   eq(await planButton(), PLAN_ON, 'layout=tiles typed on its line: the button is there');
   await page.locator('#btn-plan').click();
-  await page.waitForTimeout(300);
+  await settle(300);
   eq((await planButton()).text, 'Front view', 'and it works: the room from above');
   await type(room);
   eq((await planButton()).hidden, true, 'layout=tiles deleted again: the button goes');
@@ -4299,8 +4426,8 @@ await test('the Plan view button does not flash up while a ?layout= is loading',
       ok(held.length === 1, `${file} is still on its way when the page is looked at`);
       eq(await planButton(), PLAN_OFF, `${file}: no Plan view button while it loads`);
       held.shift()();
-      await page.waitForLoadState('networkidle');
-      await page.waitForTimeout(300);
+      await settle(10000);
+      await settle(300);
       eq(await planButton(), after, `${file}: and once it has loaded, ${after.shown ? 'there, with its tile room' : 'still none'}`);
     }
   } finally {
@@ -4358,7 +4485,7 @@ await test('tile= and footprint=: racks bigger than a tile, and a scale bar', as
   eq(await planButton(), { text: 'Front view', disabled: false, pressed: 'true', hidden: false, shown: true }, 'the example hall opens from above');
   ok(await page.evaluate(() => document.querySelector('#notices').hidden), 'with tile= and footprints, it loads with no warning');
   await key('0');
-  await page.waitForTimeout(300);
+  await settle(300);
   const ex = await geometryOf(readFileSync(join(root, 'examples/tiles.dc'), 'utf8'), true);
   // Spine R157 faces south from its front-left tile, R157, and is 1070 mm
   // deep, its row's footprint (DV-033): it runs back into row Q, its back
@@ -4377,7 +4504,7 @@ await test('tile= and footprint=: racks bigger than a tile, and a scale bar', as
   eq(await page.evaluate(() => document.querySelector('#editor-warnings').textContent), '', 'a hall in inches with footprints loads with no warning');
   eq((await planButton()).text, 'Front view', 'still from above');
   await key('0');
-  await page.waitForTimeout(300);
+  await settle(300);
   const g = await geometryOf(FOOTPRINT_HALL, true);
   const tiles = g.model.byKey.get('D/H').tileView;
   const room = g.boxOf('D/H');
@@ -4405,9 +4532,9 @@ await test('tile= and footprint=: racks bigger than a tile, and a scale bar', as
 
   // From the front: no bar, and every rack on its own tile, as wide as any.
   await key('p');
-  await page.waitForTimeout(300);
+  await settle(300);
   await key('0');
-  await page.waitForTimeout(300);
+  await settle(300);
   const f = await geometryOf(FOOTPRINT_HALL, false);
   const { RACK_W } = await import(join(root, 'js/layout.js'));
   eq(f.model.byKey.get('D/H').tileView.scale, null, 'from the front there is no scale bar');
@@ -4460,14 +4587,14 @@ const faint = (shift) => shift > FAINT.least && shift < FAINT.most;
 const inLight = async (fn) => {
   try {
     await page.locator('#btn-theme').click();
-    await page.waitForTimeout(300);
+    await settle(300);
     eq(await page.evaluate(() => document.documentElement.dataset.theme), 'light', 'in the light look');
     return await fn();
   } finally {
     await page.evaluate(() => localStorage.removeItem('dcviewer.theme'));
     if (await page.evaluate(() => document.documentElement.dataset.theme === 'light')) {
       await page.locator('#btn-theme').click();
-      await page.waitForTimeout(300);
+      await settle(300);
     }
   }
 };
@@ -4532,7 +4659,7 @@ await test('facing=: racks’ fronts, and hot and cold aisles, from above', asyn
   // The example hall: rows R and T face each other across row S.
   ok(await page.evaluate(() => document.querySelector('#notices').hidden), 'the example hall, with facing=, loads with no warning');
   await key('0');
-  await page.waitForTimeout(300);
+  await settle(300);
   const ex = await geometryOf(readFileSync(join(root, 'examples/tiles.dc'), 'utf8'), true);
   const exHall = ex.model.all.find((el) => el.tileView);
   const [s] = exHall.tileView.aisles;
@@ -4547,7 +4674,7 @@ await test('facing=: racks’ fronts, and hot and cold aisles, from above', asyn
   eq(await page.evaluate(() => document.querySelector('#editor-warnings').textContent), '', 'a hall of facing rows loads with no warning');
   eq((await planButton()).text, 'Front view', 'still from above');
   await key('0');
-  await page.waitForTimeout(300);
+  await settle(300);
   const g = await geometryOf(FACING_HALL, true);
   const room = g.boxOf('D/H');
   const aisles = g.model.byKey.get('D/H').tileView.aisles;
@@ -4589,7 +4716,7 @@ await test('facing=: racks’ fronts, and hot and cold aisles, from above', asyn
   // The inspector says which way a rack faces, and what says so.
   const inspect = async (key) => {
     await page.mouse.click(g.centre(key).x, g.centre(key).y);
-    await page.waitForTimeout(250);
+    await settle(250);
     return page.evaluate(() => document.querySelector('#inspector').innerText);
   };
   const a1 = await inspect('D/H/A/a1');
@@ -4630,7 +4757,7 @@ await test('shift=: racks moved by whole tiles, from above', async () => {
   eq(await page.evaluate(() => document.querySelector('#editor-warnings').textContent), '', 'front-left tiles, some shifted, load with no warning');
   eq((await planButton()).text, 'Front view', 'still from above');
   await key('0');
-  await page.waitForTimeout(300);
+  await settle(300);
   const g = await geometryOf(SHIFT_HALL, true);
   const [n01, n02, s01] = ['D/H/N/N01', 'D/H/N/N02', 'D/H/S/S01'].map((k) => g.boxOf(k));
   eq([n01.x, n01.w], [s01.x, s01.w], 'worked out with the modules, N01 and S01 stand level');
@@ -4650,7 +4777,7 @@ await test('shift=: racks moved by whole tiles, from above', async () => {
 
   // The inspector shows both tiles, and what moved it.
   await page.mouse.click(g.centre('D/H/S/S01').x, g.centre('D/H/S/S01').y);
-  await page.waitForTimeout(250);
+  await settle(250);
   const s01Text = await page.evaluate(() => document.querySelector('#inspector').innerText);
   ok(/^S01/.test(s01Text.trim()) && /tile\s+D2 · D3 on its line, moved 1 tile west by row S/.test(s01Text)
      && /covers\s+D1 to E2 · its front-left tile D2/.test(s01Text),
@@ -4685,7 +4812,7 @@ await test('footprint= from a row, each rack flush at its back', async () => {
   eq(await page.evaluate(() => document.querySelector('#editor-warnings').textContent), '', 'a row\'s footprint= loads with no warning');
   eq((await planButton()).text, 'Front view', 'still from above');
   await key('0');
-  await page.waitForTimeout(300);
+  await settle(300);
   const { RACK_W } = await import(join(root, 'js/layout.js'));
   const g = await geometryOf(FLUSH_HALL, true);
   const room = g.boxOf('D/H');
@@ -4711,7 +4838,7 @@ await test('footprint= from a row, each rack flush at its back', async () => {
   // The inspector: the tiles it covers, its front-left tile, and the row its
   // footprint comes from.
   await page.mouse.click(g.centre('D/H/S/s1').x, g.centre('D/H/S/s1').y);
-  await page.waitForTimeout(250);
+  await settle(250);
   const text = await page.evaluate(() => document.querySelector('#inspector').innerText);
   ok(/^s1/.test(text.trim()) && /covers\s+D1 to E1 · its front-left tile D1 · footprint=600x1070mm from row S/.test(text),
      `the inspector shows the tiles s1 covers, its front-left tile, and the row its footprint comes from  (${text.slice(0, 400).replace(/\n/g, ' | ')})`);
@@ -4743,7 +4870,7 @@ await test('the floor itself: an outline, a column and CRAH units, from above', 
   // The example hall: its CRAH units stand along the top wall.
   ok(await page.evaluate(() => document.querySelector('#notices').hidden), 'the example hall, with its floor, loads with no warning');
   await key('0');
-  await page.waitForTimeout(300);
+  await settle(300);
   const ex = await geometryOf(readFileSync(join(root, 'examples/tiles.dc'), 'utf8'), true);
   eq(await inspected(ex.centre('B42/HC42/CRAH1')), 'CRAH1', 'clicked where it stands, the page picks CRAH1');
 
@@ -4752,7 +4879,7 @@ await test('the floor itself: an outline, a column and CRAH units, from above', 
   eq(await page.evaluate(() => document.querySelector('#editor-warnings').textContent), '', 'a hall with an outline, a column and two CRAHs loads with no warning');
   eq((await planButton()).text, 'Front view', 'still from above');
   await key('0');
-  await page.waitForTimeout(300);
+  await settle(300);
   const g = await geometryOf(FLOOR_HALL, true);
   const hall = g.model.byKey.get('D/H');
   const room = g.boxOf('D/H');
@@ -4795,16 +4922,16 @@ await test('the floor itself: an outline, a column and CRAH units, from above', 
 
   // From the front: the CRAH units are cabinets on their tiles, beside the racks.
   await key('p');
-  await page.waitForTimeout(300);
+  await settle(300);
   eq((await planButton()).text, 'Plan view', 'from the front');
   await key('0');
-  await page.waitForTimeout(300);
+  await settle(300);
   const f = await geometryOf(FLOOR_HALL, false);
   const cab = f.boxOf('D/H/CRAH1');
   eq([cab.w, cab.h], [RACK_W, 40 * U_PX], 'worked out with the modules, CRAH1 is a cabinet 40U tall');
   eq(await inspected(f.centre('D/H/CRAH1')), 'CRAH1', 'and the page picks it there');
   await key('p');
-  await page.waitForTimeout(300);
+  await settle(300);
 
   // A rack on the column, or past the outline, is reported, and drawn.
   await openLayout(`${FLOOR_HALL}\n    rack x3 u=42 grid=C3\n    rack x8 u=42 grid=D8`);
@@ -4813,7 +4940,7 @@ await test('the floor itself: an outline, a column and CRAH units, from above', 
      && /line 13: rack "x8" is on tile D8 in room "H" \(layout=tiles\), which is outside its outline -- drawn there all the same/.test(report),
      `a rack on a column, and one past the outline, are reported  (${report.slice(0, 300).replace(/\n/g, ' | ')})`);
   await key('0');
-  await page.waitForTimeout(300);
+  await settle(300);
   const x = await geometryOf(`${FLOOR_HALL}\n    rack x3 u=42 grid=C3\n    rack x8 u=42 grid=D8`, true);
   eq(await inspected(x.centre('D/H/x8')), 'x8', 'and the page draws x8 where its line says');
 }, { url: '?layout=examples/tiles.dc&view=plan' });
@@ -4838,13 +4965,13 @@ await test('cable trays round the walls: from above, picked, and not from the fr
   const inspector = () => page.evaluate(() => document.querySelector('#inspector').innerText);
   const pickText = async (p) => {
     await page.mouse.click(p.x, p.y);
-    await page.waitForTimeout(250);
+    await settle(250);
     return (await inspector()).replace(/\s+/g, ' ');
   };
   // The example hall: its overhead tray, PT1, round the walls.
   ok(await page.evaluate(() => document.querySelector('#notices').hidden), 'the example hall, with its tray, loads with no warning');
   await key('0');
-  await page.waitForTimeout(300);
+  await settle(300);
   const ex = await geometryOf(readFileSync(join(root, 'examples/tiles.dc'), 'utf8'), true);
   const pt1 = ex.model.byKey.get('B42/HC42/PT1');
   const left = pt1.band.rects.find((r) => r.h > r.w && r.x === 0);
@@ -4857,7 +4984,7 @@ await test('cable trays round the walls: from above, picked, and not from the fr
   eq(await page.evaluate(() => document.querySelector('#editor-warnings').textContent), '', 'a hall with two trays loads with no warning');
   eq((await planButton()).text, 'Front view', 'still from above');
   await key('0');
-  await page.waitForTimeout(300);
+  await settle(300);
   const g = await geometryOf(TRAY_HALL, true);
   const [t1, t2] = ['D/H/T1', 'D/H/T2'].map((k) => g.model.byKey.get(k));
   eq(g.model.byKey.get('D/H').tileView.trays.map((t) => t.el.id), ['T1', 'T2'], 'worked out with the modules, both are drawn from above');
@@ -4882,9 +5009,9 @@ await test('cable trays round the walls: from above, picked, and not from the fr
   // From the front: no tray, and the racks where they would be without one.
   const drawnWith = await (async () => {
     await key('p');
-    await page.waitForTimeout(300);
+    await settle(300);
     await key('0');
-    await page.waitForTimeout(300);
+    await settle(300);
     return drawnCount();
   })();
   eq((await planButton()).text, 'Plan view', 'from the front');
@@ -4896,7 +5023,7 @@ await test('cable trays round the walls: from above, picked, and not from the fr
   eq(f.boxOf('D/H/C/c7'), nf.boxOf('D/H/C/c7'), 'the trays take no room: c7 is where it is in the hall without them');
   await openLayout(bare);
   await key('0');
-  await page.waitForTimeout(300);
+  await settle(300);
   eq(await drawnCount(), drawnWith, 'and the page draws as many from the front without them as with them');
 }, { url: '?layout=examples/tiles.dc&view=plan' });
 
@@ -4908,7 +5035,7 @@ await test('cable trays round the walls: from above, picked, and not from the fr
 await test('facing=: hot and cold aisles from the front', async () => {
   eq(await planButton(), { text: 'Plan view', disabled: false, pressed: 'false', hidden: false, shown: true }, 'the example hall opens from the front');
   await key('0');
-  await page.waitForTimeout(300);
+  await settle(300);
   const blue = (p) => p[2] - p[0];
   const tintOf = async (g, room, a) => {
     const spots = [];
@@ -4932,7 +5059,7 @@ await test('facing=: hot and cold aisles from the front', async () => {
   eq(await page.evaluate(() => document.querySelector('#editor-warnings').textContent), '', 'a hall of facing rows loads with no warning');
   eq((await planButton()).text, 'Plan view', 'still from the front');
   await key('0');
-  await page.waitForTimeout(300);
+  await settle(300);
   const g = await geometryOf(FACING_HALL, false);
   const room = g.boxOf('D/H');
   const aisles = g.model.byKey.get('D/H').tileView.aisles;
@@ -5010,12 +5137,12 @@ await test('Export plan: the tile rooms as a DXF, a PDF and an SVG sheet', async
 
   // Results, the filter and the view change nothing.
   await drop('r.tsv', '!test temp_c unit=C\ntemp_c\tAI_HC_42_R154_73\t61.2\n');
-  await page.waitForTimeout(400);
+  await settle(400);
   ok((await cardNames()).length > 0, 'results loaded on top');
   await page.fill('#filter', 'R154');
-  await page.waitForTimeout(300);
+  await settle(300);
   await key('p');
-  await page.waitForTimeout(300);
+  await settle(300);
   eq((await planButton()).text, 'Front view', 'filtered, and seen from above');
   ok((await exportPlan('dxf')).text === dxf.text && (await exportPlan('svg')).text === svg.text && (await exportPlan('pdf')).text === pdf.text,
      'and the files are the same as before');
@@ -5055,6 +5182,9 @@ await test('Export plan: the tile rooms as a DXF, a PDF and an SVG sheet', async
   const onDownload = () => { saved = true; };
   page.on('download', onDownload);
   await page.selectOption('#btn-export', 'dxf');
+  // Real time, not settle(): a download is told to this process after the
+  // page has finished with it, so a quiet page proves nothing was saved
+  // only once the news would have had time to arrive.
   await page.waitForTimeout(400);
   page.off('download', onDownload);
   const report = await page.evaluate(() => document.querySelector('#notices').innerText);
@@ -5063,7 +5193,7 @@ await test('Export plan: the tile rooms as a DXF, a PDF and an SVG sheet', async
   eq((await exportControl()).value, '', 'the menu reads Export plan… again');
 
   // No tile room, no Export plan.
-  await page.goto(`${base}?layout=examples/small.dc`, { waitUntil: 'networkidle' });
+  await open(`?layout=examples/small.dc`);
   const off = await exportControl();
   ok(off.disabled && /has none/.test(off.title), `a layout with no tile room has it off, saying why  (${off.title})`);
 }, { url: '?layout=examples/tiles.dc' });
@@ -5085,7 +5215,7 @@ const textsDrawn = async (action) => {
     window.__texts.length = 0;
   });
   await action();
-  await page.waitForTimeout(300);
+  await settle(300);
   return page.evaluate(() => [...new Set(window.__texts)]);
 };
 const wheelAt = (p, times) => page.evaluate(([x, y, n]) => {
@@ -5115,19 +5245,19 @@ await test('labels: words of your own, on elements and on the floor', async () =
   ok(texts.some((t) => /^B3\s+\[\+5\]$/.test(t)) && showsLabel(texts, 'Do not power off'),
      `closed, B3 shows its count and, tall and narrow, its label on a line of its own  (${texts.join(' | ')})`);
   await page.locator('#inspector button', { hasText: 'Expand' }).click();
-  await page.waitForTimeout(300);
+  await settle(300);
 
   // A floor label from the front: in its line of tiles, row C, between the racks.
   const cold = f.model.byKey.get('B7/H1').tileView.labels.find((l) => l.at === 'C1..C10').box;
   const hall = f.boxOf('B7/H1');
   await key('0');
-  await page.waitForTimeout(300);
+  await settle(300);
   texts = await textsDrawn(() => wheelAt(f.toScreen(hall.x + cold.x + cold.w / 2, hall.y + cold.y + cold.h / 2), 7));
   ok(texts.includes('Cold aisle H1-C'), `from the front, the cold aisle's label is drawn in row C, {room} made H1  (${texts.join(' | ')})`);
 
   // From above: every floor label, and the room's and the row's own.
   await key('p');
-  await page.waitForTimeout(300);
+  await settle(300);
   texts = await textsDrawn(() => key('0'));
   for (const label of ['Customer X cage', 'Production', 'Cold aisle H1-C', 'Hot aisle', 'Cable route', 'Spare']) {
     ok(texts.includes(label), `from above, "${label}" is drawn`);
@@ -5141,7 +5271,7 @@ await test('labels: words of your own, on elements and on the floor', async () =
   // A floor label is not something to pick: the floor under one is the room's,
   // and the room lists its floor labels. Their boxes are the room's own.
   await key('0');
-  await page.waitForTimeout(300);
+  await settle(300);
   const room = g.boxOf('B7/H1');
   const onFloor = (at) => {
     const b = g.model.byKey.get('B7/H1').tileView.labels.find((l) => l.at === at).box;
@@ -5156,7 +5286,7 @@ await test('labels: words of your own, on elements and on the floor', async () =
   // Labels are searched; each is its element's own.
   const found = async (term) => {
     await page.fill('#filter', term);
-    await page.waitForTimeout(300);
+    await settle(300);
     return page.evaluate(() => document.querySelector('#filter-count').textContent);
   };
   ok(/^1 \//.test(await found('power off')), 'searching for words of a label finds its element');
@@ -5179,10 +5309,10 @@ await test('layout=tiles on the dc line: every room beneath it a tile room', asy
   await openLayout(SITE);
   eq(await planButton(), { text: 'Plan view', disabled: false, pressed: 'false', hidden: false, shown: true }, 'the Plan view button is on, with no room line saying layout=tiles');
   await key('p');
-  await page.waitForTimeout(300);
+  await settle(300);
   eq((await planButton()).text, 'Front view', 'P draws the rooms from above');
   await key('0');
-  await page.waitForTimeout(300);
+  await settle(300);
   const g = await geometryOf(SITE, true);
   ok(g.model.byKey.get('D/H').tileView && g.model.byKey.get('D/K').tileView, 'both rooms laid out by their tiles, worked out with the modules');
   eq([await inspected(g.centre('D/H/b')), await inspected(g.centre('D/K/c'))], ['b', 'c'], 'and each rack is picked on its square');
@@ -5198,7 +5328,7 @@ await test('layout=tiles on the dc line: every room beneath it a tile room', asy
         if (kids.some((b) => x >= b.x - 4 && x <= b.x + b.w + 4 && y >= b.y - 4 && y <= b.y + b.h + 4)) continue;
         const p = g.toScreen(x, y);
         await page.mouse.click(p.x, p.y);
-        await page.waitForTimeout(200);
+        await settle(200);
         const text = await page.evaluate(() => document.querySelector('#inspector').innerText);
         if (/^Hall|^Kage/.test(text.trim())) return text;
       }
@@ -5247,7 +5377,7 @@ const colourKey = () => page.evaluate(() => [...document.querySelectorAll('#colo
   .map((r) => [r.querySelector('.colour-name').firstChild.textContent, r.querySelector('.colour-count').textContent]));
 const colourBy = async (value) => {
   await page.selectOption('#colour-by select', value);
-  await page.waitForTimeout(300);
+  await settle(300);
 };
 // A point in a device clear of its outline and of the name in its middle.
 const inDevice = (g, key) => {
@@ -5259,7 +5389,7 @@ await test('colour by: the floor, the key, the inspector and the tree, and off a
   eq(await page.evaluate(() => document.querySelector('#colour-by').children.length), 0, 'with no layout, there is no Colour by section');
   await openLayout(COLOUR_HALL);
   await key('0');
-  await page.waitForTimeout(300);
+  await settle(300);
   const g = await geometryOf(COLOUR_HALL, false);
   const before = await canvasImage();
   const plain = await pixelAt(inDevice(g, 'D/A/r1/u3'));
@@ -5296,7 +5426,7 @@ await test('colour by: the floor, the key, the inspector and the tree, and off a
   // The inspector says where a colour comes from.
   const said = async (key) => {
     await page.mouse.click(...Object.values(inDevice(g, key)));
-    await page.waitForTimeout(250);
+    await settle(250);
     return page.evaluate(() => document.querySelector('#inspector .colour-from')?.textContent || '');
   };
   eq(await said('D/A/r1/u3'), 'role=server (colour by role)', 'the inspector: a server’s colour is its group’s');
@@ -5304,25 +5434,25 @@ await test('colour by: the floor, the key, the inspector and the tree, and off a
 
   // The other theme: the same slots, stepped for the light floor.
   await page.click('#btn-theme');
-  await page.waitForTimeout(300);
+  await settle(300);
   ok(close(await pixelAt(inDevice(g, 'D/A/r1/u3')), GROUP_COLORS.light[0]), 'light theme: a server is in the light step of the same colour');
   eq(await page.evaluate(() => document.querySelector('#colour-by input[type=color]').value), GROUP_COLORS.light[0], 'and the key says so');
   await page.click('#btn-theme');
-  await page.waitForTimeout(300);
+  await settle(300);
   ok(close(await pixelAt(inDevice(g, 'D/A/r1/u3')), GROUP_COLORS.dark[0]), 'dark again, the dark one');
 
   // Readings paint over every other colour: the groups step aside.
   await drop('reading.tsv', '!test alpha unit=A\nalpha\tD/A/r1/u3\t21\nalpha\tD/A/r1/u4\t25\n');
-  await page.waitForTimeout(500);
+  await settle(500);
   await page.locator('#overlays .overlay-head input[type=checkbox]').first().check();
-  await page.waitForTimeout(300);
+  await settle(300);
   const read = await pixelAt(inDevice(g, 'D/A/r1/u3'));
   ok(!close(read, GROUP_COLORS.dark[0]), `with an overlay shown, a server is drawn in its reading’s colour  (${read})`);
   ok(close(await pixelAt(inDevice(g, 'D/A/r1/u5')), CANVAS.leafFill), 'and one with no reading plain, not in its group’s colour');
   ok(/Not drawn while an overlay is shown/.test(await page.evaluate(() => document.querySelector('#colour-by').innerText)),
      'the Colour by section says the groups are not drawn while an overlay is');
   await page.click('#overlays .btnrow button');                 // Hide all
-  await page.waitForTimeout(300);
+  await settle(300);
   ok(close(await pixelAt(inDevice(g, 'D/A/r1/u5')), GROUP_COLORS.dark[0]), 'the overlays hidden, the groups are back');
 
   // A colour chosen by hand: drawn, kept, and given back with Reset.
@@ -5331,18 +5461,18 @@ await test('colour by: the floor, the key, the inspector and the tree, and off a
     input.value = '#ff0000';
     input.dispatchEvent(new Event('change', { bubbles: true }));
   });
-  await page.waitForTimeout(300);
+  await settle(300);
   ok(close(await pixelAt(inDevice(g, 'D/A/r1/u5')), '#ff0000'), 'servers given red in the key are drawn red');
   eq(await page.evaluate(() => JSON.parse(localStorage.getItem('dcviewer.colours'))), { role: { server: '#ff0000' } }, 'and it is kept');
   ok(close(await pixelAt(inDevice(g, 'D/B/s/leaf2')), GROUP_COLORS.dark[0]), 'leaf takes the first automatic colour, which server no longer holds');
-  await page.goto(`${base}?layout=fx/colour.dc&colorby=role`, { waitUntil: 'networkidle' });
-  await page.waitForTimeout(400);
+  await open('?layout=fx/colour.dc&colorby=role');
+  await settle(400);
   await key('0');
-  await page.waitForTimeout(300);
+  await settle(300);
   eq(await page.evaluate(() => document.querySelector('#colour-by select').value), 'role', '?colorby=role opens coloured by role');
   ok(close(await pixelAt(inDevice(g, 'D/A/r1/u5')), '#ff0000'), 'and next visit, the servers are still red');
   await page.click('#colour-by .btnrow button');                // Reset colours
-  await page.waitForTimeout(300);
+  await settle(300);
   ok(close(await pixelAt(inDevice(g, 'D/A/r1/u5')), GROUP_COLORS.dark[0]), 'Reset colours: the first colour again');
   eq(await page.evaluate(() => JSON.parse(localStorage.getItem('dcviewer.colours'))), {}, 'and nothing kept');
 });
@@ -5354,10 +5484,10 @@ await test('colour by: ?colorby= that no device has, and the plan view', async (
   ok(/No device has nosuch=/.test(await page.evaluate(() => document.querySelector('#colour-by').innerText)), 'and the section says so');
 
   // From above, a rack is one block: the colour of the group most of its devices are in.
-  await page.goto(`${base}?layout=examples/tiles.dc&view=plan&colorby=role`, { waitUntil: 'networkidle' });
-  await page.waitForTimeout(400);
+  await open('?layout=examples/tiles.dc&view=plan&colorby=role');
+  await settle(400);
   await key('0');
-  await page.waitForTimeout(300);
+  await settle(300);
   const text = readFileSync(join(root, 'examples/tiles.dc'), 'utf8');
   const g = await geometryOf(text, true);
   const rack = g.model.all.find((el) => el.kind === 'rack' && el.children.filter((c) => c.attrsEff.role === 'server').length > 1);
