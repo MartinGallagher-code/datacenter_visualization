@@ -4034,11 +4034,11 @@ await test('the editor’s line is highlighted in the plan view', async () => {
   eq(await status(), [4, 1], 'from above, the rack seen from above stands for its four servers');
 });
 
-// DV-036 at the size of mega.dc: line 14 makes 204,800 of its 255,679
+// DV-036 at the size of mega.dc: line 33 makes 204,800 of its 517,967
 // elements, in 5,120 racks that start out closed. The highlight is worked
 // out once, and a frame costs what it did without it.
 await test('the editor’s line on mega.dc: 204,800 servers, no pause', async () => {
-  await page.waitForFunction(() => /255,679 elements/.test(document.querySelector('#statusinfo').textContent), null, { timeout: 60000 });
+  await page.waitForFunction(() => /517,967 elements/.test(document.querySelector('#statusinfo').textContent), null, { timeout: 120000 });
   await page.click('#btn-edit');
   await settle(300);
   const frames = () => page.evaluate(async () => {
@@ -4054,7 +4054,7 @@ await test('the editor’s line on mega.dc: 204,800 servers, no pause', async ()
   const plain = await frames();
   const took = await page.evaluate(() => new Promise((resolve) => {
     const t = document.querySelector('#editor-text');
-    const at = t.value.split('\n').slice(0, 13).join('\n').length + 1;
+    const at = t.value.split('\n').slice(0, 32).join('\n').length + 1;
     const t0 = performance.now();
     t.focus();
     t.setSelectionRange(at, at);
@@ -4065,7 +4065,7 @@ await test('the editor’s line on mega.dc: 204,800 servers, no pause', async ()
     };
     requestAnimationFrame(poll);
   }));
-  ok(took < 1500, `line 14's highlight shows in ${took.toFixed(0)} ms (ceiling 1.5 s)`);
+  ok(took < 1500, `line 33's highlight shows in ${took.toFixed(0)} ms (ceiling 1.5 s)`);
   ok((await page.evaluate(() => document.querySelector('#statusinfo').textContent)).includes('204,800 highlighted, drawn as 5,120'),
      'its 204,800 servers drawn as their 5,120 racks');
   const lit = await frames();
@@ -4584,6 +4584,54 @@ await test('tiles off from the plan view goes to the front view; ?tiles=off', as
      `a ?tiles= that is not on or off is reported  (${report.slice(0, 160).replace(/\n/g, ' | ')})`);
   eq(await tilesSwitch(), TILES_ON, 'and the tiles are drawn');
 }, { url: '?layout=examples/tiles.dc&view=plan' });
+
+// Every example the project site links to opens (DV-043): the gallery's
+// seven and the five kept beside them, at the address the site gives, with
+// nothing reported and nothing thrown. Each opens as its query says -- from
+// above for view=plan, in rows for tiles=off -- with every element counted
+// and every test of its results a card. mega.dc has a test of its own below.
+{
+  const { parseLayout: parse } = await import(join(root, 'js/parse.js'));
+  const site = readFileSync(join(root, 'site/index.html'), 'utf8');
+  const linked = [...new Set([...site.matchAll(/href="viewer\/(\?[^"]+)"/g)].map((m) => m[1].replace(/&amp;/g, '&')))]
+    .filter((q) => !q.includes('examples/mega.dc'));
+  await test('every example the site links to opens as the site says', async () => {
+    ok(linked.length === 12, `the site links to twelve examples besides mega.dc's  (${linked.length})`);
+    for (const q of linked) {
+      const params = new URLSearchParams(q);
+      const layoutPath = params.get('layout');
+      const n = parse(readFileSync(join(root, layoutPath), 'utf8')).all.length;
+      await open(q, { most: 30000 });
+      const got = await page.evaluate(() => ({
+        status: document.querySelector('#statusinfo').textContent,
+        notices: document.querySelector('#notices').hidden ? '' : document.querySelector('#notices').innerText,
+        cards: document.querySelectorAll('#overlays .overlay').length,
+      }));
+      ok(got.status.includes(`${n.toLocaleString('en')} elements`), `${q}: ${n.toLocaleString('en')} elements  (${got.status.slice(0, 60)})`);
+      eq(got.notices, '', `${q}: with nothing to report`);
+      const tests = new Set();
+      for (const file of (params.get('results') || '').split(',').filter(Boolean)) {
+        for (const line of readFileSync(join(root, file), 'utf8').split('\n')) {
+          if (/^[^#!\s]/.test(line)) tests.add(line.split('\t')[0]);
+        }
+      }
+      eq(got.cards, tests.size, `${q}: a card for each of its ${tests.size} tests`);
+      if (params.get('view') === 'plan') eq((await planButton()).pressed, 'true', `${q}: drawn from above`);
+      if (params.get('tiles') === 'off') eq((await tilesSwitch()).checked, false, `${q}: with its tile rooms in rows`);
+    }
+  });
+}
+
+// The scale test from above (DV-043): its sixteen halls and its meet-me room
+// are layout=tiles rooms, so ?view=plan draws the whole campus to scale.
+await test('mega.dc opens from above with ?view=plan', async () => {
+  await page.waitForFunction(() => /517,967 elements/.test(document.querySelector('#statusinfo').textContent), null, { timeout: 120000 });
+  await settle(500);
+  eq(await planButton(), { text: 'Front view', disabled: false, pressed: 'true', hidden: false, shown: true }, 'mega.dc with ?view=plan opens the plan view');
+  ok(await page.evaluate(() => document.querySelector('#notices').hidden), 'with nothing to report');
+  const drawn = await page.evaluate(() => Number(((/([\d,]+) drawn/.exec(document.querySelector('#statusinfo').textContent) || [])[1] || '0').replace(/,/g, '')));
+  ok(drawn > 0 && drawn < 517967, `drawing what can be seen from above  (${drawn} drawn)`);
+}, { url: '?layout=examples/mega.dc&view=plan' });
 
 await test('the Plan view button does not flash up while a ?layout= is loading', async () => {
   // Hold the layout back, so the page is still loading it when it is looked at.

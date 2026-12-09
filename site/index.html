@@ -28,7 +28,7 @@ repository when the site is published: nothing here is a number typed in.
       <span>dcviz</span>
     </a>
     <nav aria-label="Project">
-      <a href="viewer/">Viewer</a>
+      <a href="viewer/" target="_blank" rel="noopener">Viewer<span class="sr"> (opens in a new tab)</span></a>
       <a href="https://github.com/MartinGallagher-code/datacenter_visualization#datacenter-layout-viewer">README</a>
       <a href="https://github.com/MartinGallagher-code/datacenter_visualization/blob/main/CHANGELOG.md">Changelog</a>
       <a href="https://pypi.org/project/datacenter-layout-viewer/">PyPI</a>
@@ -70,19 +70,20 @@ python3 -m http.server 8000</code></pre>
         </div>
 
         <p class="go">
-          <a class="btn" href="viewer/?layout=examples/small.dc&amp;results=examples/small-results.tsv">Open the viewer on an example</a>
-          <a class="more" href="#demos">or pick one of six</a>
+          <a class="btn" href="viewer/?layout=examples/gallery/ai-cluster/hall.dc&amp;results=examples/gallery/ai-cluster/results.tsv&amp;tiles=off" target="_blank" rel="noopener">Open the viewer on an example<span class="sr"> (opens in a new tab)</span></a>
+          <a class="more" href="#demos">or pick one of twelve</a>
         </p>
       </div>
 
       <figure class="plate hero-fig">
         <p class="tab">View 1</p>
         <div class="shot">
-          {{hero front The viewer with examples/small.dc and its results loaded: the filter bar along the top, the structure tree on the left, two data halls and a meet-me room drawn rack by rack in the middle with inlet temperatures painted over the racks in green through red, and the overlays and networks panels on the right.}}
+          {{hero front The viewer with the gallery's AI training hall and its results loaded: the filter bar along the top, the structure tree on the left, four scalable units of GPU racks and a core row drawn rack by rack in the middle with each server's hottest GPU painted over it, the third unit orange where the others are yellow, and the overlays and networks panels on the right.}}
           {{callouts front}}
         </div>
-        <figcaption><code>small.dc</code> with <code>small-results.tsv</code>, from the front:
-          1,157 elements, and <em>Inlet temp</em> painted over the racks, green to red.</figcaption>
+        <figcaption>The gallery&rsquo;s AI training hall with its results, from the front:
+          {{elements examples/gallery/ai-cluster/hall.dc}} elements, and <em>Hottest GPU</em> painted over the servers.
+          Scalable unit 3 runs hot: one of its coolant units has lost a pump.</figcaption>
       </figure>
 
       <ol class="parts" aria-label="The parts numbered on View 1">
@@ -99,9 +100,13 @@ python3 -m http.server 8000</code></pre>
     <section class="register" id="demos" data-zone="B" aria-labelledby="demos-h" tabindex="-1">
       <div class="section-head">
         <h2 id="demos-h">Open one now</h2>
-        <p>Each opens the viewer on this site with an example already loaded.
-          Nothing is installed and nothing leaves your browser. Load your own files
-          from there with <b>Load files…</b>, or drop them on the window.</p>
+        <p>Each opens the viewer on this site, in a new tab, with an example already
+          loaded. Nothing is installed and nothing leaves your browser. Load your own
+          files from there with <b>Load files…</b>, or drop them on the window.</p>
+        <p>01 to 07 are <a href="https://github.com/MartinGallagher-code/datacenter_visualization/tree/main/examples/gallery">the gallery</a>:
+          the kinds of place people build, from a hyperscale hall down to one rack, each
+          modelled on published designs, with fictional names. Each one&rsquo;s README says
+          what it is and what its results show.</p>
       </div>
 
       <div class="table-wrap" role="region" aria-labelledby="demos-h" tabindex="0">
@@ -113,38 +118,74 @@ python3 -m http.server 8000</code></pre>
         <tbody>
           <tr>
             <td class="no">01</td>
-            <td><a href="viewer/?layout=examples/small.dc&amp;results=examples/small-results.tsv"><code>small.dc</code> + results</a></td>
-            <td>Two data halls and a meet-me room, with four overlays to switch on: inlet temperature, iperf to the ToR, fio random read, and a burn-in verdict.</td>
-            <td class="num">{{lines examples/small.dc}}</td><td class="num">{{elements examples/small.dc}}</td>
+            <td><a href="viewer/?layout=examples/gallery/hyperscale/hall.dc&amp;results=examples/gallery/hyperscale/results.tsv&amp;view=plan" target="_blank" rel="noopener"><code>hyperscale</code> + results<span class="sr"> (opens in a new tab)</span></a></td>
+            <td>One hall of a cloud provider&rsquo;s building, from above: six pods of 52 racks, a leaf, spine and super-spine fabric, fan walls and two power feeds to every rack. Tick <em>Rack inlet temperature</em>: one pod&rsquo;s containment door has been left open.</td>
+            <td class="num">{{lines examples/gallery/hyperscale/hall.dc}}</td><td class="num">{{elements examples/gallery/hyperscale/hall.dc}}</td>
           </tr>
           <tr>
             <td class="no">02</td>
-            <td><a href="viewer/?layout=examples/tiles.dc&amp;view=plan&amp;colorby=role"><code>tiles.dc</code>, from above</a></td>
+            <td><a href="viewer/?layout=examples/gallery/ai-cluster/hall.dc&amp;results=examples/gallery/ai-cluster/results.tsv&amp;view=plan" target="_blank" rel="noopener"><code>ai-cluster</code> + results<span class="sr"> (opens in a new tab)</span></a></td>
+            <td>A training cluster of 1,024 GPUs: liquid-cooled racks with their coolant units, and a rail-optimised fabric kept apart from the front-end network. One warm coolant unit heats a whole row, and one server&rsquo;s link is failing.</td>
+            <td class="num">{{lines examples/gallery/ai-cluster/hall.dc}}</td><td class="num">{{elements examples/gallery/ai-cluster/hall.dc}}</td>
+          </tr>
+          <tr>
+            <td class="no">03</td>
+            <td><a href="viewer/?layout=examples/gallery/hpc/cluster.dc&amp;results=examples/gallery/hpc/results.tsv&amp;view=plan" target="_blank" rel="noopener"><code>hpc</code> + results<span class="sr"> (opens in a new tab)</span></a></td>
+            <td>A university&rsquo;s research cluster: 512 nodes on an InfiniBand fat tree, rear-door coolers and a parallel file system. One rack runs hot, and three nodes are out of service.</td>
+            <td class="num">{{lines examples/gallery/hpc/cluster.dc}}</td><td class="num">{{elements examples/gallery/hpc/cluster.dc}}</td>
+          </tr>
+          <tr>
+            <td class="no">04</td>
+            <td><a href="viewer/?layout=examples/gallery/colocation/floor.dc&amp;results=examples/gallery/colocation/results.tsv&amp;view=plan" target="_blank" rel="noopener"><code>colocation</code> + results<span class="sr"> (opens in a new tab)</span></a></td>
+            <td>A colocation hall: customers&rsquo; cages, single cabinets, space to let, and the meet-me room with the carriers. One cage runs its circuits too close to the limit, and one carrier&rsquo;s light is fading.</td>
+            <td class="num">{{lines examples/gallery/colocation/floor.dc}}</td><td class="num">{{elements examples/gallery/colocation/floor.dc}}</td>
+          </tr>
+          <tr>
+            <td class="no">05</td>
+            <td><a href="viewer/?layout=examples/gallery/enterprise/server-room.dc&amp;results=examples/gallery/enterprise/results.tsv&amp;view=plan" target="_blank" rel="noopener"><code>enterprise</code> + results<span class="sr"> (opens in a new tab)</span></a></td>
+            <td>A head office&rsquo;s server room: sixteen racks on a raised floor, two CRACs, 2N UPS and batteries, a SAN and virtualisation hosts. One rack breathes its own exhaust.</td>
+            <td class="num">{{lines examples/gallery/enterprise/server-room.dc}}</td><td class="num">{{elements examples/gallery/enterprise/server-room.dc}}</td>
+          </tr>
+          <tr>
+            <td class="no">06</td>
+            <td><a href="viewer/?layout=examples/gallery/edge/comms-room.dc&amp;view=plan" target="_blank" rel="noopener"><code>edge</code><span class="sr"> (opens in a new tab)</span></a></td>
+            <td>A regional office&rsquo;s comms room: three racks, two internet lines and a floor-standing UPS, drawn to scale.</td>
+            <td class="num">{{lines examples/gallery/edge/comms-room.dc}}</td><td class="num">{{elements examples/gallery/edge/comms-room.dc}}</td>
+          </tr>
+          <tr>
+            <td class="no">07</td>
+            <td><a href="viewer/?layout=examples/gallery/single-rack/rack.dc" target="_blank" rel="noopener"><code>single-rack</code><span class="sr"> (opens in a new tab)</span></a></td>
+            <td>A small office&rsquo;s whole IT in one 42U rack, every U accounted for: the line in, the firewall, the switch, two hosts, a NAS and the UPS.</td>
+            <td class="num">{{lines examples/gallery/single-rack/rack.dc}}</td><td class="num">{{elements examples/gallery/single-rack/rack.dc}}</td>
+          </tr>
+          <tr>
+            <td class="no">08</td>
+            <td><a href="viewer/?layout=examples/tiles.dc&amp;view=plan&amp;colorby=role" target="_blank" rel="noopener"><code>tiles.dc</code>, from above<span class="sr"> (opens in a new tab)</span></a></td>
             <td>One hall drawn by its floor tiles, to scale, every rack coloured by its role. Columns, a door, a no-go strip, hot and cold aisles, and a cable tray round the walls.</td>
             <td class="num">{{lines examples/tiles.dc}}</td><td class="num">{{elements examples/tiles.dc}}</td>
           </tr>
           <tr>
-            <td class="no">03</td>
-            <td><a href="viewer/?layout=examples/fabric/fabric.dc&amp;results=examples/fabric/counters.tsv"><code>fabric.dc</code> + counters</a></td>
+            <td class="no">09</td>
+            <td><a href="viewer/?layout=examples/fabric/fabric.dc&amp;results=examples/fabric/counters.tsv" target="_blank" rel="noopener"><code>fabric.dc</code> + counters<span class="sr"> (opens in a new tab)</span></a></td>
             <td>A leaf-spine fabric with its switch port counters drawn on the cables they were read from.</td>
             <td class="num">{{lines examples/fabric/fabric.dc}}</td><td class="num">{{elements examples/fabric/fabric.dc}}</td>
           </tr>
           <tr>
-            <td class="no">04</td>
-            <td><a href="viewer/?layout=examples/dual-plane.dc"><code>dual-plane.dc</code></a></td>
+            <td class="no">10</td>
+            <td><a href="viewer/?layout=examples/dual-plane.dc" target="_blank" rel="noopener"><code>dual-plane.dc</code><span class="sr"> (opens in a new tab)</span></a></td>
             <td>Servers with two NICs each, spliced four to a cable, on two separate planes of ToRs and spines.</td>
             <td class="num">{{lines examples/dual-plane.dc}}</td><td class="num">{{elements examples/dual-plane.dc}}</td>
           </tr>
           <tr>
-            <td class="no">05</td>
-            <td><a href="viewer/?layout=examples/iperf/floor.dc&amp;results=examples/iperf/results.tsv"><code>iperf/floor.dc</code> + results</a></td>
+            <td class="no">11</td>
+            <td><a href="viewer/?layout=examples/iperf/floor.dc&amp;results=examples/iperf/results.tsv" target="_blank" rel="noopener"><code>iperf/floor.dc</code> + results<span class="sr"> (opens in a new tab)</span></a></td>
             <td>A floor with iperf results across it, as iperf_orchestrator writes them.</td>
             <td class="num">{{lines examples/iperf/floor.dc}}</td><td class="num">{{elements examples/iperf/floor.dc}}</td>
           </tr>
           <tr class="heavy">
-            <td class="no">06</td>
-            <td><a href="viewer/?layout=examples/mega.dc"><code>mega.dc</code>, the scale test</a></td>
-            <td>A campus of {{cables examples/mega.dc}} cables. <strong>Heavy:</strong> about 8 seconds on a laptop, and best left alone on a phone.</td>
+            <td class="no">12</td>
+            <td><a href="viewer/?layout=examples/mega.dc" target="_blank" rel="noopener"><code>mega.dc</code>, the scale test<span class="sr"> (opens in a new tab)</span></a></td>
+            <td>A campus of {{cables examples/mega.dc}} cables. <strong>Heavy:</strong> about 12 seconds to open in a desktop browser, and best left alone on a phone.</td>
             <td class="num">{{lines examples/mega.dc}}</td><td class="num">{{elements examples/mega.dc}}</td>
           </tr>
         </tbody>
@@ -229,7 +270,7 @@ python3 -m http.server 8000</code></pre>
         <figure class="plate">
           <p class="tab">View 4 &middot; The scale test</p>
           <div class="shot">
-            {{picture scale The viewer with examples/mega.dc loaded: eight halls of racks so dense they read as texture, and the status bar counting 255,679 elements.}}
+            {{picture scale The viewer with examples/mega.dc loaded: sixteen halls of racks so dense they read as texture, and the status bar counting 517,967 elements.}}
             {{callouts scale}}
           </div>
           <figcaption><code>mega.dc</code>: <span class="b">1</span> {{elements examples/mega.dc}} elements, of which the

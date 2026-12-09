@@ -5485,12 +5485,20 @@ const segsOf = (cache, net) => {
   // time comparable to it without.
   {
     const text = readFileSync(join(root, 'examples/mega.dc'), 'utf8');
+    // Its halls drawn in rows rather than at their tiles (tiles=off), as
+    // spread= leaves a tile room as it is. The best of three passes each way:
+    // at 518,000 elements (DV-043) one collection of the suite's heap can
+    // land in a single pass and take a second on its own.
     const time = (src) => {
       const m = parseLayout(src);
-      layout(m.root);
-      const t0 = performance.now();
-      layout(m.root);
-      return [performance.now() - t0, m];
+      layout(m.root, () => true, { tiles: false });
+      let best = Infinity;
+      for (let i = 0; i < 3; i++) {
+        const t0 = performance.now();
+        layout(m.root, () => true, { tiles: false });
+        best = Math.min(best, performance.now() - t0);
+      }
+      return [best, m];
     };
     const [base] = time(text);
     const [with_, m] = time(text.replace(/^(dc \S+)/m, '$1 spread=yes'));
@@ -8057,8 +8065,8 @@ ok(contrastInk('#ffffff') !== contrastInk('#000000'), 'contrast ink flips');
   const mega = parseLayout(readFileSync(join(root, 'examples/mega.dc'), 'utf8'));
   const parseMs = Date.now() - t0;
   eq(mega.warnings, [], 'mega.dc parses clean');
-  ok(mega.all.length > 250000, `mega scale (${mega.all.length} elements)`);
-  ok(mega.links.length > 500000, `mega links (${mega.links.length})`);
+  ok(mega.all.length > 500000, `mega scale (${mega.all.length} elements)`);
+  ok(mega.links.length > 1000000, `mega links (${mega.links.length})`);
   ok([...mega.nets.values()].every((n) => !n.enabled),
      'past the auto-show ceiling, nets start unticked');
   const t1 = Date.now();
@@ -8076,13 +8084,42 @@ ok(contrastInk('#ffffff') !== contrastInk('#000000'), 'contrast ink flips');
     const t = Date.now();
     const groups = groupColours(mega, key);
     times[key] = Date.now() - t;
-    ok(groups.devices > 240000 && groups.ofEl.size === groups.devices, `colour by ${key} groups every mega device  (${groups.devices})`);
+    ok(groups.devices > 500000 && groups.ofEl.size === groups.devices, `colour by ${key} groups every mega device  (${groups.devices})`);
   }
   const worst = Math.max(...Object.values(times));
   ok(worst < 3000, `colour by on mega is worked out in under 3 s for any key  (${JSON.stringify(times)} ms)`);
   ok(worst < parseMs, `and in less time than parsing it takes  (${worst} ms against ${parseMs} ms)`);
   const role = groupColours(mega, 'role');
-  eq(role.groups.map((g) => [g.label, g.count]), [['server', 240000], ['tor', 7680], ['spine', 64], ['core', 8]], 'mega by role: its four roles');
+  eq(role.groups.map((g) => [g.label, g.count]), [['server', 486400], ['tor', 15360], ['fan-wall', 416], ['spine', 128], ['core', 8]],
+     'mega by role: its five roles');
+
+  // The scale test is the biggest thing in examples/, in elements and in
+  // cables, the gallery included (DV-043).
+  let biggest = { elements: [0, ''], cables: [0, ''] };
+  for (const file of readdirSync(join(root, 'examples'), { recursive: true }).filter((f) => f.endsWith('.dc') && f !== 'mega.dc')) {
+    const m = parseLayout(readFileSync(join(root, 'examples', file), 'utf8'));
+    if (m.all.length > biggest.elements[0]) biggest.elements = [m.all.length, file];
+    if (m.links.length > biggest.cables[0]) biggest.cables = [m.links.length, file];
+  }
+  ok(mega.all.length > biggest.elements[0], `mega.dc has more elements than any other example  (${mega.all.length}; next ${biggest.elements[1]}, ${biggest.elements[0]})`);
+  ok(mega.links.length > biggest.cables[0], `and more cables  (${mega.links.length}; next ${biggest.cables[1]}, ${biggest.cables[0]})`);
+
+  // Its halls are tile rooms: every rack and fan wall on its tiles, and the
+  // plan view and Export plan draw the campus from above.
+  const halls = tileRooms(mega);
+  eq(halls.length, 17, 'mega.dc: sixteen halls and the meet-me room, each laid out at its floor tiles');
+  const onFloor = mega.all.filter((el) => el.attrs.grid !== undefined).length;
+  eq(halls.reduce((n, r) => n + r.tiles.racks.length + r.tiles.devices.length, 0), onFloor, `every rack and fan wall stands on its tiles  (${onFloor})`);
+  const t2 = Date.now();
+  layout(mega.root, () => true, { plan: true });
+  const planMs = Date.now() - t2;
+  ok(planMs < 5000, `mega.dc lays out from above in ${planMs} ms`);
+  const t3 = Date.now();
+  const megaPlan = floorPlan(mega, { date: '2026-12-09', file: 'mega.dc' });
+  const megaSvg = toSVG(megaPlan);
+  const drawMs = Date.now() - t3;
+  ok(megaPlan.sheets.length > 0 && megaSvg.includes('</svg>'), `and Export plan draws it  (${megaPlan.sheets.length} sheet${megaPlan.sheets.length === 1 ? '' : 's'}, ${drawMs} ms)`);
+  console.log(`  mega plan: layout ${planMs}ms, drawing ${drawMs}ms`);
   console.log(`  mega colour by: ${Object.entries(times).map(([k, v]) => `${k} ${v}ms`).join(', ')}`);
 
   // And a frame -- what a pan redraws -- costs no more with it on: drawn as
@@ -11995,7 +12032,7 @@ if (python.error) {
          `compact: ${file} draws the same compacted${out.report.commentsToDetails ? ', its cables now with their ports' : ''}`);
       eq(compactOf(out.text).text, out.text, `compact: and compacting ${file} again changes nothing`);
     }
-    // mega.dc is 256,000 elements and 561,000 cables: the README says how
+    // mega.dc is 518,000 elements and 1,148,000 cables: the README says how
     // long that takes, and this is the ceiling nobody should see.
     if (file === 'examples/mega.dc') ok(ms < 60000, `compact: mega.dc in ${ms}ms`);
   }
@@ -13486,7 +13523,14 @@ if (python.error) {
   for (const file of examples) {
     const src = readFileSync(join(root, 'examples', file), 'utf8');
     const model = parseLayout(src);
-    const lost = model.all.filter((el) => el.line && !elementsOnLines(model, el.line).includes(el));
+    // A Set per line, asked once: mega.dc's line 33 alone is 204,800
+    // elements, and includes() on it for each of them was most of a run.
+    const onLine = new Map();
+    const lineSet = (line) => {
+      if (!onLine.has(line)) onLine.set(line, new Set(elementsOnLines(model, line)));
+      return onLine.get(line);
+    };
+    const lost = model.all.filter((el) => el.line && !lineSet(el.line).has(el));
     eq(lost.map((el) => el.path), [], `${file}: every element is found on its own line`);
     const modelLine = new Map([...model.models.values()].map((d) => [d.name.toLowerCase(), d.line]));
     const belongs = (el, line) => el.line === line
@@ -13495,18 +13539,18 @@ if (python.error) {
     const n = src.split('\n').length;
     const strays = [];
     for (let line = 1; line <= n; line++) {
-      for (const el of elementsOnLines(model, line)) if (!belongs(el, line)) strays.push(`${line}:${el.path}`);
+      for (const el of lineSet(line)) if (!belongs(el, line)) strays.push(`${line}:${el.path}`);
     }
     eq(strays, [], `${file}: and on no line that does not make it or point at it`);
   }
   const mega = parseLayout(readFileSync(join(root, 'examples/mega.dc'), 'utf8'));
   const t0 = performance.now();
-  const servers = elementsOnLines(mega, 14);
+  const servers = elementsOnLines(mega, 33);
   const first = performance.now() - t0;
   const t1 = performance.now();
-  elementsOnLines(mega, 13);
+  elementsOnLines(mega, 32);
   const again = performance.now() - t1;
-  eq(servers.length, 204800, 'mega.dc line 14: 204,800 servers');
+  eq(servers.length, 204800, 'mega.dc line 33: 204,800 servers');
   ok(first < 1500 && again < 100, `the first lookup builds the index once, the next only looks up  (${first.toFixed(0)} ms, then ${again.toFixed(1)} ms)`);
 
   // Which lines a textarea's selection is on.
@@ -13609,6 +13653,68 @@ if (python.error) {
 }
 
 // ------------------------------------------------------------------ the project site
+// ------------------------------------------------------------------ the gallery
+// examples/gallery/ (DV-043): the realistic samples the site and the README
+// lead with, from a hyperscale hall down to one rack. Each parses without a
+// word and makes what it was written to make; each opens with a comment that
+// says what it is, what it is modelled on and what to look at; every tile
+// room stands every rack and device on its tiles and draws from above; and
+// every reading of a results file lands on one element, and only one.
+{
+  const G = 'examples/gallery';
+  const gallery = [
+    // layout, results, elements, cables, tile rooms
+    ['hyperscale/hall.dc', 'hyperscale/results.tsv', 6243, 7996, 1],
+    ['ai-cluster/hall.dc', 'ai-cluster/results.tsv', 306, 2681, 1],
+    ['hpc/cluster.dc', 'hpc/results.tsv', 630, 1604, 1],
+    ['colocation/floor.dc', 'colocation/results.tsv', 1086, 1460, 2],
+    ['enterprise/server-room.dc', 'enterprise/results.tsv', 123, 311, 1],
+    ['edge/comms-room.dc', null, 123, 50, 1],
+    ['single-rack/rack.dc', null, 40, 22, 0],
+  ];
+  const dirs = readdirSync(join(root, G), { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name).sort();
+  eq(dirs, gallery.map(([f]) => f.split('/')[0]).sort(), 'every sample in examples/gallery/ is checked here');
+  for (const [file, results, elements, cables, rooms] of gallery) {
+    const text = readFileSync(join(root, G, file), 'utf8');
+    const t0 = performance.now();
+    const m = parseLayout(text);
+    const ms = performance.now() - t0;
+    eq(m.warnings, [], `${G}/${file} parses without a word`);
+    eq([m.all.length, m.links.length], [elements, cables], `${G}/${file}: ${elements} elements and ${cables} cables, as written`);
+    ok(ms < 2000, `${G}/${file} parses in under 2 s, as a sample a phone opens should  (${ms.toFixed(0)} ms)`);
+    const head = text.slice(0, text.search(/^[^#\n]/m));
+    ok(/^# What it is: /m.test(head) && /^# What it is modelled on: /m.test(head) && /^# What to look at in the viewer:/m.test(head),
+       `${file} opens by saying what it is, what it is modelled on and what to look at`);
+    ok(/Every name in this file is fictional/.test(head.replace(/\n#\s?/g, ' ')), `${file} says every name in it is fictional`);
+    ok(existsSync(join(root, G, file.split('/')[0], 'README.md')), `${file} has a README beside it`);
+
+    const tiled = tileRooms(m);
+    eq(tiled.length, rooms, `${file}: ${rooms} room${rooms === 1 ? '' : 's'} laid out at its floor tiles`);
+    for (const room of tiled) {
+      const onFloor = m.all.filter((el) => el.key.startsWith(`${room.key}/`) && el.attrs.grid !== undefined).length;
+      eq(room.tiles.racks.length + room.tiles.devices.length, onFloor, `${file}: every rack and device of ${room.id} stands on its tiles  (${onFloor})`);
+    }
+    if (tiled.length) {
+      const plan = floorPlan(m, { date: '2026-12-09', file });
+      ok(plan.sheets.length > 0 && toSVG(plan).includes('</svg>') && toDXF(plan).includes('EOF'), `${file} draws from above, as Export plan and dcplan write it`);
+    }
+
+    if (!results) continue;
+    const said = [];
+    const overlays = parseResults(readFileSync(join(root, G, results), 'utf8'), new Map(), said, results);
+    eq(said, [], `${G}/${results} reads without a word`);
+    ok(overlays.size >= 2, `${results}: ${overlays.size} overlays`);
+    for (const [name, ov] of overlays) {
+      const b = bindOverlay(ov, m);
+      eq([b.unresolved.length, b.ambiguous.length], [0, 0], `${results}: every ${name} reading lands on one element  (${ov.samples.length})`);
+    }
+    // And its generator writes it as it is, from the fixed seed.
+    const gen = spawnSync('python3', ['make-results.py'], { cwd: join(root, G, results.split('/')[0]), encoding: 'utf8' });
+    if (gen.error) ok(true, `${results}: python3 is not here, so make-results.py is not run  (skipped)`);
+    else eq(gen.stdout, readFileSync(join(root, G, results), 'utf8'), `${results} is what make-results.py writes`);
+  }
+}
+
 // site/ is the Pages site (DV-042): a page written by hand, filled in from
 // the repository at build time, with the viewer copied in beside it. The
 // pictures need a browser and are taken in the Pages workflow; everything
@@ -13635,11 +13741,41 @@ if (python.error) {
       ok(page.includes(`<b>${VERSION}</b>`) && page.includes(`<dd>${VERSION}</dd>`), `the built page shows ${VERSION}, in the stamp and the title block`);
       eq(built.version, VERSION, 'and the build says it built that version');
 
-      // The demo links: the three the ticket names, each naming files that exist.
+      // The demo links: the gallery's seven (DV-043) and the five kept beside
+      // them, each naming files that exist.
       const demos = [...page.matchAll(/href="(viewer\/\?[^"]+)"/g)].map((m) => m[1].replace(/&amp;/g, '&'));
-      for (const want of ['layout=examples/small.dc&results=examples/small-results.tsv', 'layout=examples/tiles.dc&view=plan&colorby=role', 'layout=examples/mega.dc']) {
+      const G = 'examples/gallery';
+      for (const want of [
+        `layout=${G}/ai-cluster/hall.dc&results=${G}/ai-cluster/results.tsv&tiles=off`,
+        `layout=${G}/hyperscale/hall.dc&results=${G}/hyperscale/results.tsv&view=plan`,
+        `layout=${G}/ai-cluster/hall.dc&results=${G}/ai-cluster/results.tsv&view=plan`,
+        `layout=${G}/hpc/cluster.dc&results=${G}/hpc/results.tsv&view=plan`,
+        `layout=${G}/colocation/floor.dc&results=${G}/colocation/results.tsv&view=plan`,
+        `layout=${G}/enterprise/server-room.dc&results=${G}/enterprise/results.tsv&view=plan`,
+        `layout=${G}/edge/comms-room.dc&view=plan`,
+        `layout=${G}/single-rack/rack.dc`,
+        'layout=examples/tiles.dc&view=plan&colorby=role',
+        'layout=examples/fabric/fabric.dc&results=examples/fabric/counters.tsv',
+        'layout=examples/dual-plane.dc',
+        'layout=examples/iperf/floor.dc&results=examples/iperf/results.tsv',
+        'layout=examples/mega.dc',
+      ]) {
         ok(demos.some((d) => d.endsWith(`?${want}`)), `the page opens the viewer with ?${want}`);
       }
+      eq([...page.matchAll(/<td class="no">(\d+)<\/td>/g)].map((m) => m[1]), ['01', '02', '03', '04', '05', '06', '07', '08', '09', '10', '11', '12'],
+         'the register numbers its twelve rows in order');
+      ok(/or pick one of twelve/.test(page), 'and the hero counts them');
+
+      // Every link to the viewer opens it in a new tab, and says so to a
+      // screen reader: the header's, the hero's and every row's (DV-043).
+      const toViewer = [...page.matchAll(/<a\b([^>]*)\shref="viewer\/[^"]*"([^>]*)>([\s\S]*?)<\/a>/g)];
+      eq(toViewer.length, 14, 'fourteen links to the viewer: the header, the hero and twelve rows');
+      for (const [, before, after, text] of toViewer) {
+        const attrs = before + after;
+        ok(/\starget="_blank"/.test(attrs) && /\srel="noopener"/.test(attrs) && /<span class="sr">\s*\(opens in a new tab\)<\/span>/.test(text),
+           `a link to the viewer opens a new tab and says so: ${text.replace(/<[^>]+>/g, '').trim()}`);
+      }
+      ok(/\.sr\s*\{[^}]*clip/.test(readFileSync(join(root, 'site/site.css'), 'utf8')), 'site.css hides .sr from the eye, not from a screen reader');
       for (const demo of demos) {
         const params = new URLSearchParams(demo.slice(demo.indexOf('?') + 1));
         for (const f of [params.get('layout'), ...(params.get('results') || '').split(',')].filter(Boolean)) {

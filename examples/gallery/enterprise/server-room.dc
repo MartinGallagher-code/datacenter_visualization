@@ -1,0 +1,113 @@
+# An enterprise server room: sixteen racks on a raised floor.
+#
+# What it is: the server room at a manufacturer's head office, for about
+# 1,500 people. Thirty-six virtualisation hosts on a Fibre Channel SAN, a
+# few physical database servers, the core network and the firewalls, a
+# backup appliance with a tape library, the building's security systems, and
+# the cross-connect from every floor's wiring closet.
+#
+# What it is modelled on: the classic raised-floor room. Two rows of racks
+# face each other across a contained cold aisle of perforated tiles; two
+# downflow CRAC units on the left wall blow cold air under the floor and
+# take the warm air back from the hot aisles along the walls. Power is 2N:
+# two UPS systems, each with its battery cabinets, each feeding one of the
+# two floor PDUs at the end of each row, so every rack has an A and a B
+# feed. A gas suppression system's cylinders stand in a corner. The tiles
+# are 600 mm; the racks 600 x 1200 mm, two tiles deep. Every name in this
+# file is fictional.
+#
+# What to look at in the viewer:
+#   - The plan view (?view=plan): the cold aisle between the rows, the hot
+#     aisles behind them, the CRACs, the UPS and battery line-up, the floor
+#     PDUs at the row ends, the doors.
+#   - With results.tsv loaded, the overlays: inlet temperature at the top of
+#     each rack, the power each rack draws, and each UPS's load. README.md
+#     says what they find.
+#   - Colour by role (?colorby=role): hosts, storage, network, security.
+
+dc HQ name="Head office" site="Head office, basement server room" company="Pellham & Rowe Manufacturing"
+
+  room SR1 name="Server room" layout=tiles tile=600mm tile_start=top-left outline=A1..L16 doors=L8..L9 nogo=C14..I14
+    #~label F5..G12 "Cold aisle, contained"
+    tray LT1 name="Data ladder" perimeter=1 width=450mm
+    tray PT1 name="Power, under the floor" perimeter=2 width=300mm level=underfloor
+
+    # The two CRACs, on the left wall, and the gas cylinders in the corner.
+    node CRAC-1 role=crac grid=C1 footprint=2x3 model=crac-downflow-60kw kw=60
+    node CRAC-2 role=crac grid=H1 footprint=2x3 model=crac-downflow-60kw kw=60
+    node GAS role=fire-suppression name="Gas suppression cylinders" grid=A15 footprint=2x1
+
+    # The 2N power: UPS A with its batteries, UPS B with its batteries.
+    ups UPS-A role=ups grid=C15 footprint=2x1 model=ups-80kva kva=80 feed=a
+    node BAT-A1 role=battery grid=D15 footprint=2x1 feed=a
+    node BAT-A2 role=battery grid=E15 footprint=2x1 feed=a
+    ups UPS-B role=ups grid=G15 footprint=2x1 model=ups-80kva kva=80 feed=b
+    node BAT-B1 role=battery grid=H15 footprint=2x1 feed=b
+    node BAT-B2 role=battery grid=I15 footprint=2x1 feed=b
+
+    # Row 1: faces south into the cold aisle.
+    row R1 name="Row 1" facing=south footprint=600x1200mm
+      rack R101 u=42 grid=E5 label="Core and WAN"
+        node [41..42] id=wan{i} at={id} role=router name="WAN router {i}" +switch
+        node [39..40] id=fw{i} at={id} role=firewall name="Firewall {i}" model=fw-2u-ha +switch
+        node [35..36] id=core{i} at={id} role=core name="Core switch {i}" model=core-32x100g +switch
+        node mgmt at=33 role=mgmt-switch name="Management switch" +switch
+      rack R102 u=42 grid=E6 label="SAN"
+        node fcs-a at=42 role=fc-switch fabric=a name="FC switch, fabric A" model=fc-48x32g +switch
+        node fcs-b at=41 role=fc-switch fabric=b name="FC switch, fabric B" model=fc-48x32g +switch
+        node arr at=1 u=4 role=storage name="Array controllers" model=array-ctl-4u
+        node shelf[1..6] u=2 role=storage-shelf name="Disk shelf {i}, 24 SSD"
+      rack R103 u=42 grid=E7 label="Backup"
+        node bkp at=1 u=4 role=backup name="Backup appliance" model=backup-4u-200tb
+        node tape at=5 u=6 role=tape name="Tape library, 2 drives, 80 slots" model=tape-6u
+      rack [08..12] id=R1{id} u=42 grid=E{id} label="Virtualisation"
+        node [41..42] id=tor{i} at={id} role=tor name="ToR {i}" model=tor-48x25g +switch
+        node [1..11x2] id=vh{seq:2} seq=host at={id} u=2 role=host model=2u-2s-host cores=64 ram_gb=1024
+      node PDU-1A role=pdu name="Floor PDU 1A" grid=D4 footprint=1x2 feed=a
+      node PDU-1B role=pdu name="Floor PDU 1B" grid=D13 footprint=1x2 feed=b
+
+    # Row 2: faces north into the same aisle.
+    row R2 name="Row 2" facing=north footprint=600x1200mm
+      rack [05] id=R2{id} u=42 grid=H{id} label="Virtualisation"
+        node [41..42] id=tor{i} at={id} role=tor name="ToR {i}" model=tor-48x25g +switch
+        node [1..11x2] id=vh{seq:2} seq=host at={id} u=2 role=host model=2u-2s-host cores=64 ram_gb=1024
+      rack R206 u=42 grid=H6 label="Databases"
+        node [41..42] id=tor{i} at={id} role=tor name="ToR {i}" model=tor-48x25g +switch
+        node db[1..4] u=4 role=db name="Database server {i}" model=4u-4s-db ram_gb=4096
+      rack R207 u=42 grid=H7 label="Security systems"
+        node nvr[1..2] u=4 role=security name="Video recorder {i}"
+        node acs u=2 role=security name="Door access controller"
+        node bms u=2 role=security name="Building management server"
+      rack R208 u=42 grid=H8 label="Building cross-connect"
+        node [31..42] id=fp{i} at={id} role=patch-panel name="Fibre panel, floor {i} closet" ports=24x10
+      rack [09..12] id=R2{id} u=42 grid=H{id} label="Spare"
+      node PDU-2A role=pdu name="Floor PDU 2A" grid=H4 footprint=1x2 feed=a
+      node PDU-2B role=pdu name="Floor PDU 2B" grid=H13 footprint=1x2 feed=b
+
+# ---- networks ------------------------------------------------------------
+
+net wan    label="WAN and internet"     color=#e0a33a gbps=10
+net core   label="Core, 100G"           color=#ff7f50 gbps=100
+net data   label="Host network, 25G"    color=#4fa3ff gbps=25
+net fc     label="Fibre Channel SAN, 32G" color=#c58af9 gbps=32
+net mgmt   label="Out-of-band management" color=#8b93a7 style=dashed gbps=1
+net floors label="Floor closets"        color=#7fb77e gbps=10
+net power  label="Power, A and B"       color=#c94f4f style=dashed traffic=no
+
+link wan    role=router role=firewall
+link core   role=firewall role=core gbps=10
+link core   role=core mode=mesh
+link core   role=tor role=core
+link core   role=backup role=core gbps=25
+link data   role=host|role=db role=tor scope=rack
+link fc     role=host|role=db role=fc-switch
+link fc     role=storage|role=tape role=fc-switch
+link mgmt   role=host|role=db|role=storage|role=backup|role=ups role=mgmt-switch
+link floors role=patch-panel role=core
+link power  role=ups,feed=a role=pdu,feed=a
+link power  role=ups,feed=b role=pdu,feed=b
+link power  role=battery,feed=a role=ups,feed=a
+link power  role=battery,feed=b role=ups,feed=b
+# And every rack to the two floor PDUs at the ends of its row, one on each feed.
+link power  kind=rack role=pdu,feed=a scope=row
+link power  kind=rack role=pdu,feed=b scope=row

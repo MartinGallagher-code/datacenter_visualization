@@ -1,0 +1,126 @@
+# An AI training cluster: 1,024 GPUs, liquid-cooled, on a rail-optimised fabric.
+#
+# What it is: one hall built for training large models. 128 GPU servers of
+# eight GPUs each, in four scalable units (SUs) of 32 servers. Each server
+# has eight 400 Gb/s NICs, one per GPU, on the compute fabric that carries
+# the GPUs' traffic to each other, and two more on a separate front-end
+# network for storage, logins and the internet. The two never meet.
+#
+# What it is modelled on: the scalable-unit, rail-optimised design that is
+# widely published for clusters of this kind. In each SU, NIC 1 of every
+# server goes to rail leaf 1, NIC 2 to rail leaf 2, and so on, so GPUs of
+# the same rank in different servers are one switch apart. Each 64-port
+# leaf has 32 ports down and 32 up, two to each of the 16 spines: the
+# fabric is non-blocking. Four 4U servers to a rack is about 55 kW, far
+# past what air can cool, so the GPUs are cooled directly by liquid: two
+# coolant distribution units (CDUs) stand in each row, piped to every GPU
+# rack in it. Racks are 600 x 1200 mm on 600 mm tiles. Every name in this
+# file is fictional.
+#
+# What to look at in the viewer:
+#   - The plan view (?view=plan): four rows of GPU racks, each with its
+#     network rack in the middle and a CDU at each end; the spine, storage
+#     and front-end row along the bottom.
+#   - The fabric: tick only "Compute fabric". Pick a GPU server: its eight
+#     cables go to the eight rail leaves in its own row. Pick two servers in
+#     different rows: the route between them crosses one spine.
+#   - "Liquid cooling" draws each CDU's pipework to the racks it cools.
+#   - With results.tsv: GPU temperature, power per rack, each CDU's supply
+#     temperature, and errors on each server's compute links. README.md
+#     says what they find.
+
+# The datasheets: each switch's and server's ports are checked against the
+# cables the rules below make.
+model gpu-4u-8x u=4 ports=8x400,2x200,1x1 gpus=8 kw=13.8
+model leaf-64x400 u=1 +switch ports=64x400,1x1
+model mgmt-48x1g u=1 +switch ports=48x1,4x10
+
+dc AIX name="Tessaline AI" site="Training campus, building 1" company="Tessaline AI"
+
+  room H1 name="Training hall 1" layout=tiles tile=600mm tile_start=top-left outline=A1..W16 doors=W2..W3,K16 footprint=600x1200mm
+
+    # ---- scalable unit 1: faces south into the cold aisle F-G
+    row E name="SU 1" facing=south +su
+      rack [04..07,09..12] id=E{id} name=AI1-E{id} u=48 grid=E{id} +gpu
+        node mgmt at=48 role=mgmt-switch model=mgmt-48x1g
+        node [05..29x8] id=gpu{seq:3} seq=gpu name=gpu{seq:3} at={id} role=gpu-node model=gpu-4u-8x
+      rack E08 name=AI1-E08 u=48 grid=E08 label="SU 1 network"
+        node mgmt at=48 role=mgmt-switch model=mgmt-48x1g
+        node [10..17] id=rail{i} at={id} role=rail-leaf rail={i} name="Rail {i} leaf" model=leaf-64x400
+        node [20..21] id=fe{i} at={id} role=fe-leaf name="Front-end leaf {i}" model=leaf-64x400
+      node CDU-E1 role=cdu name="CDU 1, SU 1" grid=D03 footprint=1x2 model=cdu-inrow-800kw
+      node CDU-E2 role=cdu name="CDU 2, SU 1" grid=D13 footprint=1x2 model=cdu-inrow-800kw
+
+    # ---- scalable unit 2: faces north into the same cold aisle
+    row H name="SU 2" facing=north +su
+      rack [04..07,09..12] id=H{id} name=AI1-H{id} u=48 grid=H{id} +gpu
+        node mgmt at=48 role=mgmt-switch model=mgmt-48x1g
+        node [05..29x8] id=gpu{seq:3} seq=gpu name=gpu{seq:3} at={id} role=gpu-node model=gpu-4u-8x
+      rack H08 name=AI1-H08 u=48 grid=H08 label="SU 2 network"
+        node mgmt at=48 role=mgmt-switch model=mgmt-48x1g
+        node [10..17] id=rail{i} at={id} role=rail-leaf rail={i} name="Rail {i} leaf" model=leaf-64x400
+        node [20..21] id=fe{i} at={id} role=fe-leaf name="Front-end leaf {i}" model=leaf-64x400
+      node CDU-H1 role=cdu name="CDU 1, SU 2" grid=H03 footprint=1x2 model=cdu-inrow-800kw
+      node CDU-H2 role=cdu name="CDU 2, SU 2" grid=H13 footprint=1x2 model=cdu-inrow-800kw
+
+    # ---- scalable unit 3: faces south into the cold aisle N-O
+    row M name="SU 3" facing=south +su
+      rack [04..07,09..12] id=M{id} name=AI1-M{id} u=48 grid=M{id} +gpu
+        node mgmt at=48 role=mgmt-switch model=mgmt-48x1g
+        node [05..29x8] id=gpu{seq:3} seq=gpu name=gpu{seq:3} at={id} role=gpu-node model=gpu-4u-8x
+      rack M08 name=AI1-M08 u=48 grid=M08 label="SU 3 network"
+        node mgmt at=48 role=mgmt-switch model=mgmt-48x1g
+        node [10..17] id=rail{i} at={id} role=rail-leaf rail={i} name="Rail {i} leaf" model=leaf-64x400
+        node [20..21] id=fe{i} at={id} role=fe-leaf name="Front-end leaf {i}" model=leaf-64x400
+      node CDU-M1 role=cdu name="CDU 1, SU 3" grid=L03 footprint=1x2 model=cdu-inrow-800kw
+      node CDU-M2 role=cdu name="CDU 2, SU 3" grid=L13 footprint=1x2 model=cdu-inrow-800kw
+
+    # ---- scalable unit 4: faces north into the same cold aisle
+    row P name="SU 4" facing=north +su
+      rack [04..07,09..12] id=P{id} name=AI1-P{id} u=48 grid=P{id} +gpu
+        node mgmt at=48 role=mgmt-switch model=mgmt-48x1g
+        node [05..29x8] id=gpu{seq:3} seq=gpu name=gpu{seq:3} at={id} role=gpu-node model=gpu-4u-8x
+      rack P08 name=AI1-P08 u=48 grid=P08 label="SU 4 network"
+        node mgmt at=48 role=mgmt-switch model=mgmt-48x1g
+        node [10..17] id=rail{i} at={id} role=rail-leaf rail={i} name="Rail {i} leaf" model=leaf-64x400
+        node [20..21] id=fe{i} at={id} role=fe-leaf name="Front-end leaf {i}" model=leaf-64x400
+      node CDU-P1 role=cdu name="CDU 1, SU 4" grid=P03 footprint=1x2 model=cdu-inrow-800kw
+      node CDU-P2 role=cdu name="CDU 2, SU 4" grid=P13 footprint=1x2 model=cdu-inrow-800kw
+
+    # ---- the spines, the storage and the way out, facing south
+    row U name="Core" facing=south
+      rack [04..05] id=U{id} name=AI1-U{id} u=48 grid=U{id} label="Compute spines"
+        node mgmt at=48 role=mgmt-switch model=mgmt-48x1g
+        node [10..17] id=spine{seq:2} seq=spine at={id} role=spine name="Spine {seq}" model=leaf-64x400
+      rack [07..10] id=U{id} name=AI1-U{id} u=48 grid=U{id} label="Storage"
+        node mgmt at=48 role=mgmt-switch model=mgmt-48x1g
+        node [02..26x8] id=stor{seq:2} seq=stor at={id} u=2 role=storage name="Storage node {seq}"
+      rack U12 name=AI1-U12 u=48 grid=U12 label="Front-end and border"
+        node mgmt at=48 role=mgmt-switch model=mgmt-48x1g
+        node [40..41] id=fespine{i} at={id} role=fe-spine name="Front-end spine {i}" model=leaf-64x400
+        node [44..45] id=border{i} at={id} u=1 role=border name="Border router {i}" +switch
+        node mgmtagg at=38 role=mgmt-agg name="Management aggregation" +switch
+
+# ---- networks ------------------------------------------------------------
+
+net compute  label="Compute fabric, 400G"  color=#ff7f50 gbps=400
+net frontend label="Front-end, 200G"        color=#4fa3ff gbps=200
+net mgmt     label="Management, 1G"         color=#8b93a7 style=dashed gbps=1
+net coolant  label="Liquid cooling"         color=#22b8cf style=dashed traffic=no
+
+# Rail-optimised: every server's eight NICs to the eight rail leaves of
+# its own SU, so NIC n always lands on rail n.
+link compute  role=gpu-node role=rail-leaf scope=row
+# Each leaf twice to every spine: 32 up for its 32 down.
+link compute  role=rail-leaf role=spine
+link compute  role=rail-leaf role=spine
+# The front end: two 200G ports a server, to the two leaves in its row.
+link frontend role=gpu-node role=fe-leaf scope=row
+link frontend role=fe-leaf role=fe-spine gbps=400
+link frontend role=fe-leaf role=fe-spine gbps=400
+link frontend role=storage role=fe-spine gbps=400
+link frontend role=border role=fe-spine gbps=400
+link mgmt     role=gpu-node|role=rail-leaf|role=fe-leaf|role=spine|role=storage|role=fe-spine role=mgmt-switch scope=rack
+link mgmt     role=mgmt-switch role=mgmt-agg gbps=10
+# Each row's two CDUs to every GPU rack in the row.
+link coolant  role=cdu kind=rack,+gpu scope=row

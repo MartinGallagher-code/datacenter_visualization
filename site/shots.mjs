@@ -44,8 +44,8 @@ export const THEMES = ['dark', 'light'];
 export const SHOTS = [
   {
     name: 'front',
-    url: '?layout=examples/small.dc&results=examples/small-results.tsv',
-    what: 'small.dc with its results: the front view, one overlay on',
+    url: '?layout=examples/gallery/ai-cluster/hall.dc&results=examples/gallery/ai-cluster/results.tsv&tiles=off',
+    what: 'the gallery AI training hall with its results: the front view, tiles off, one overlay on',
     async before(page) {
       // An overlay on, so the picture shows results painted on the racks.
       await page.locator('#overlays input[type=checkbox]').nth(1).check();
@@ -111,8 +111,8 @@ export const SHOTS = [
   {
     name: 'scale',
     url: '?layout=examples/mega.dc',
-    what: 'mega.dc: the scale test, 45 lines of layout',
-    wait: 60_000,
+    what: 'mega.dc: the scale test, 75 lines of layout',
+    wait: 120_000,
     callouts: [
       { n: 1, sel: '#statusinfo', at: 'left', dx: 40, dy: -60, label: 'Elements, drawn, cables' },
     ],

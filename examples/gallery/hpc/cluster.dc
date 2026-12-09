@@ -1,0 +1,106 @@
+# An HPC cluster: a university's research computing machine room.
+#
+# What it is: a cluster of 512 two-socket compute nodes and 8 GPU nodes on
+# an InfiniBand fat tree, with login nodes, management nodes and a parallel
+# file system, in one machine room. Jobs come in through the login nodes,
+# a scheduler on the management nodes places them, and the nodes read and
+# write the file system over the same fabric they exchange messages on.
+#
+# What it is modelled on: the usual research-cluster design. Compute racks
+# of 32 1U nodes, each rack with its own InfiniBand leaf switch at the top;
+# 400 Gb/s leaves and spines of 64 ports; a two-level fat tree, tapered at
+# the leaves (32 nodes down, 24 links up, 4:3), as many university clusters
+# are to save a third of the spines. Air cooling, with a rear-door heat
+# exchanger on each compute rack fed with chilled water from two coolant
+# distribution units, so the racks put little heat into the room. The
+# file system is a metadata pair and eight object servers with their disk
+# enclosures. Every name in this file is fictional.
+#
+# What to look at in the viewer:
+#   - The plan view (?view=plan): two rows of racks facing a cold aisle,
+#     the network and storage racks at the row ends, the CDUs, the doors.
+#   - The fabric: tick only the "InfiniBand" net. Every node goes to the
+#     leaf in its rack, and every leaf to every spine, three times over.
+#     Pick two nodes in different racks: the route between them is node,
+#     leaf, spine, leaf, node.
+#   - With results.tsv: each node's CPU temperature and its health check.
+#     README.md says what they find.
+
+# The switches, from a datasheet each: their ports are checked against the
+# cables the rules below make.
+model ib-64x400 u=1 +switch ports=64x400
+model eth-48x1g u=1 +switch ports=48x1,4x10
+model 1u-2s-node u=1 ports=1x400,1x1
+model 4u-8gpu-node u=4 ports=8x400,1x1 gpus=8
+
+dc RC name="Research computing" site="Science park, building 3, machine room"
+
+  room MR1 name="Machine room" layout=tiles tile=600mm tile_start=top-left outline=A1..L18 doors=L2..L3,F18 footprint=600x1200mm
+    tray CT1 name="Fabric cable tray" perimeter=1 width=600mm
+    node CDU-1 role=cdu name="Coolant distribution unit 1" grid=D16 footprint=1x2 model=cdu-rdhx-400kw
+    node CDU-2 role=cdu name="Coolant distribution unit 2" grid=H16 footprint=1x2 model=cdu-rdhx-400kw
+
+    # Row 1 faces south: eight compute racks, the spines, the GPU nodes.
+    row R1 name="Row 1" facing=south
+      rack [04..11] id=C{seq:2} seq=compute name=hpc-c{seq:2} u=48 grid=E{id} cooling=rear-door +compute
+        node leaf at=48 role=ib-leaf +switch model=ib-64x400
+        node eth at=47 role=eth-switch +switch model=eth-48x1g
+        node [01..32] id=cn{seq:4} seq=node name=cn{seq:4} at={id} role=compute model=1u-2s-node cores=192 ram_gb=768
+      rack S1 name=hpc-spine u=48 grid=E12 label="InfiniBand spines"
+        node [33..40] id=spine{i} at={id} role=ib-spine name="IB spine {i}" +switch model=ib-64x400
+        node eth at=47 role=eth-switch +switch model=eth-48x1g
+      rack [13..14] id=G{i} name=hpc-g{i} u=48 grid=E{id} cooling=rear-door label="GPU nodes"
+        node leaf at=48 role=ib-leaf +switch model=ib-64x400
+        node eth at=47 role=eth-switch +switch model=eth-48x1g
+        node [1..4] id=gn{seq:2} seq=gpu name=gn{seq:2} at={id}0 u=4 role=gpu-node model=4u-8gpu-node gpus=8
+      node PDU-1A role=pdu name="Floor PDU 1A" grid=D3 footprint=1x2 feed=a
+      node PDU-1B role=pdu name="Floor PDU 1B" grid=D15 footprint=1x2 feed=b
+
+    # Row 2 faces north: eight more compute racks, services, storage.
+    row R2 name="Row 2" facing=north
+      rack [04..11] id=C{seq:2} seq=compute name=hpc-c{seq:2} u=48 grid=H{id} cooling=rear-door +compute
+        node leaf at=48 role=ib-leaf +switch model=ib-64x400
+        node eth at=47 role=eth-switch +switch model=eth-48x1g
+        node [01..32] id=cn{seq:4} seq=node name=cn{seq:4} at={id} role=compute model=1u-2s-node cores=192 ram_gb=768
+      rack S2 name=hpc-svc u=48 grid=H12 label="Login and management" +service
+        node leaf at=48 role=ib-leaf +switch model=ib-64x400
+        node eth at=47 role=eth-switch +switch model=eth-48x1g
+        node campus at=46 role=campus-switch +switch name="Campus uplink switch"
+        node mgmtagg at=45 role=eth-agg +switch name="Management aggregation switch"
+        node [1..4] id=login{i} at={id}0 u=2 role=login name="Login node {i}"
+        node [1..2] id=mgmt{i} at={id}5 u=2 role=mgmt name="Management node {i} (scheduler)"
+      rack [13..14] id=F{i} name=hpc-fs{i} u=48 grid=H{id} label="Parallel file system" +storage
+        node leaf at=48 role=ib-leaf +switch model=ib-64x400
+        node eth at=47 role=eth-switch +switch model=eth-48x1g
+        node mds at=42 u=2 role=fs-metadata name=mds-{rack}
+        node [2..32x10] id=oss{seq} seq=oss at={id} u=2 role=fs-server name="Object storage server {seq}"
+        node [4..34x10] id=jbod{seq} seq=jbod at={id} u=4 role=fs-disks name="Disk enclosure {seq}, 84 x 20 TB"
+      node PDU-2A role=pdu name="Floor PDU 2A" grid=H3 footprint=1x2 feed=a
+      node PDU-2B role=pdu name="Floor PDU 2B" grid=H15 footprint=1x2 feed=b
+
+# ---- networks ------------------------------------------------------------
+
+net ib     label="InfiniBand, 400G"      color=#ff7f50 gbps=400
+net eth    label="Ethernet management"  color=#8b93a7 style=dashed gbps=1
+net campus label="Campus network"       color=#4fa3ff gbps=100
+net sas    label="SAS to the disk enclosures" color=#c58af9 gbps=96
+
+# Every node to the leaf in its own rack.
+link ib     role=compute|role=gpu-node|role=login|role=mgmt|role=fs-metadata|role=fs-server role=ib-leaf scope=rack
+# A tapered fat tree: each compute and GPU leaf three times to every spine
+# (24 up), the services leaf four times and each storage leaf twice. That is
+# 62 of each spine's 64 ports.
+link ib     role=ib-leaf,!+service,!+storage role=ib-spine
+link ib     role=ib-leaf,!+service,!+storage role=ib-spine
+link ib     role=ib-leaf,!+service,!+storage role=ib-spine
+link ib     role=ib-leaf,+service role=ib-spine
+link ib     role=ib-leaf,+service role=ib-spine
+link ib     role=ib-leaf,+service role=ib-spine
+link ib     role=ib-leaf,+service role=ib-spine
+link ib     role=ib-leaf,+storage role=ib-spine
+link ib     role=ib-leaf,+storage role=ib-spine
+# The disks hang off their object servers, one enclosure each.
+link sas    role=fs-disks role=fs-server scope=rack mode=pair
+link eth    role=compute|role=gpu-node|role=login|role=mgmt|role=fs-metadata|role=fs-server role=eth-switch scope=rack
+link eth    role=eth-switch role=eth-agg gbps=10
+link campus role=login|role=mgmt role=campus-switch

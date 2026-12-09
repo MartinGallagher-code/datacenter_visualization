@@ -1,0 +1,289 @@
+# A hyperscale cloud hall: one data hall of a cloud provider's building.
+#
+# What it is: data hall 2 of the four in a single-storey building on a
+# cloud provider's campus. Six pods of 52 racks stand in two halves either
+# side of a walkway: 252 compute racks of 20 servers each (5,040 servers),
+# 48 storage racks and 12 pod network racks, with a network row along the
+# bottom wall for the spine planes and the edge routers. At about 11 kW a
+# compute rack, that is some 3 MW of IT load.
+#
+# What it is modelled on: what the largest cloud operators and the Open
+# Compute Project have published about how they build, not any one site.
+# - Identical racks in long rows, each with its own rack switch: the leaf.
+# - Pods: every rack switch has four 100G uplinks, one to each of its pod's
+#   four fabric switches (the spine), and fabric switch n of every pod goes
+#   to spine plane n, and only to it (the super-spine). Four planes of four
+#   spine switches each, with edge routers above them. The spine switches
+#   use 16 of their 64 ports here: the rest are for the building's other
+#   halls.
+# - Hot-aisle containment: the backs of each pod's two rows face each other
+#   across a closed-in aisle, and the rest of the hall is the cold side, fed
+#   by fan walls along both end walls. The hot air goes up into the ceiling
+#   plenum and back to them.
+# - Two power feeds to every rack, A and B, from remote power panels (RPPs)
+#   at the end of its row, each fed from a different UPS.
+# Racks are 600 x 1200 mm on 600 mm tiles. Every name in this file is
+# fictional.
+#
+# What to look at in the viewer:
+#   - The plan view (?view=plan): the six pods, each drawn as a box round
+#     its two rows; the contained hot aisles; the fan walls; the walkway
+#     down the middle with the building's columns in it; the network row.
+#   - The fabric: tick only "Rack to fabric". Pick a rack switch: four
+#     cables, to the four fabric switches in its pod's network racks. Then
+#     only "Fabric to spine": each pod's plane-1 switch goes to the plane-1
+#     rack in the network row, and so on.
+#   - "Power, A and B": two feeds to every rack, from its row's two RPPs.
+#   - With results.tsv: inlet temperature and power per rack, and how hard
+#     each fan wall is working. README.md says what they find.
+
+# The datasheets: each switch's and server's ports are checked against the
+# cables the rules below make.
+model compute-2u u=2 ports=1x25 kw=0.55
+model storage-head-2u u=2 ports=2x25,8x12 kw=0.8
+model jbod-4u-60 u=4 ports=2x12 disks=60 kw=0.6
+model rack-switch u=1 +switch ports=48x25,8x100
+model fabric-switch u=2 +switch ports=64x100,8x400
+model spine-switch u=2 +switch ports=64x400
+model edge-router u=4 +switch ports=36x400
+
+dc B2 name="Building 2" site="Campus North, building 2" company="Larkspan Cloud"
+
+  room DH2 name="Data hall 2" layout=tiles tile=600mm tile_start=top-left outline=A1..CC64 doors=A32..A33,CC32..CC33 columns=I03,Q03,Y03,I32,Q32,Y32,I62,Q62,Y62 footprint=600x1200mm
+    #~label E05..F30 "Hot aisle, contained"
+    #~label M05..N30 "Hot aisle, contained"
+    #~label U05..V30 "Hot aisle, contained"
+    #~label E35..F60 "Hot aisle, contained"
+    #~label M35..N60 "Hot aisle, contained"
+    #~label U35..V60 "Hot aisle, contained"
+    #~label A31..BB34 "Walkway"
+
+    # The fan walls: seven units along each end wall, two tiles deep, each
+    # blowing into the cold side of four tiles of the hall.
+    node [A,E,I,M,Q,U,Y] id=FW-W{seq} seq=fww role=fan-wall name="Fan wall W{seq}" grid={id}01 footprint=2x4
+    node [A,E,I,M,Q,U,Y] id=FW-E{seq} seq=fwe role=fan-wall name="Fan wall E{seq}" grid={id}63 footprint=2x4
+
+    # ---- pod 1, west half: row C faces north, row H south, and the
+    # hot aisle E-F between their backs is closed in.
+    pod P1 name="Pod 1"
+      row C name="Pod 1, row C" facing=north
+        node RPP-C04 role=rpp feed=A name="RPP C04, feed A" grid=C04
+        node RPP-D04 role=rpp feed=B name="RPP D04, feed B" grid=D04
+        rack [05..08] id=C{id} name=DH2-C{id} grid=C{id} u=48 +storage
+          node rsw at=48 role=rsw model=rack-switch
+          node [01..03x2] id=head{i} at={id} role=storage-head model=storage-head-2u
+          node [05..33x4] id=jbod{i} at={id} role=jbod model=jbod-4u-60
+        rack [09..29] id=C{id} name=DH2-C{id} grid=C{id} u=48 +compute
+          node rsw at=48 role=rsw model=rack-switch
+          node [01..39x2] id=srv{i:2} at={id} role=server model=compute-2u
+        rack C30 name=DH2-C30 grid=C30 u=48 +network label="Pod 1 fabric, planes 1 and 2"
+          node fsw1 at=40 role=fsw plane=1 name="Pod 1 fabric switch, plane 1" model=fabric-switch
+          node fsw2 at=44 role=fsw plane=2 name="Pod 1 fabric switch, plane 2" model=fabric-switch
+      row H name="Pod 1, row H" facing=south
+        node RPP-H04 role=rpp feed=A name="RPP H04, feed A" grid=H04
+        node RPP-G04 role=rpp feed=B name="RPP G04, feed B" grid=G04
+        rack [05..08] id=H{id} name=DH2-H{id} grid=H{id} u=48 +storage
+          node rsw at=48 role=rsw model=rack-switch
+          node [01..03x2] id=head{i} at={id} role=storage-head model=storage-head-2u
+          node [05..33x4] id=jbod{i} at={id} role=jbod model=jbod-4u-60
+        rack [09..29] id=H{id} name=DH2-H{id} grid=H{id} u=48 +compute
+          node rsw at=48 role=rsw model=rack-switch
+          node [01..39x2] id=srv{i:2} at={id} role=server model=compute-2u
+        rack H30 name=DH2-H30 grid=H30 u=48 +network label="Pod 1 fabric, planes 3 and 4"
+          node fsw3 at=40 role=fsw plane=3 name="Pod 1 fabric switch, plane 3" model=fabric-switch
+          node fsw4 at=44 role=fsw plane=4 name="Pod 1 fabric switch, plane 4" model=fabric-switch
+
+    # ---- pod 2, west half: row K faces north, row P south, and the
+    # hot aisle M-N between their backs is closed in.
+    pod P2 name="Pod 2"
+      row K name="Pod 2, row K" facing=north
+        node RPP-K04 role=rpp feed=A name="RPP K04, feed A" grid=K04
+        node RPP-L04 role=rpp feed=B name="RPP L04, feed B" grid=L04
+        rack [05..08] id=K{id} name=DH2-K{id} grid=K{id} u=48 +storage
+          node rsw at=48 role=rsw model=rack-switch
+          node [01..03x2] id=head{i} at={id} role=storage-head model=storage-head-2u
+          node [05..33x4] id=jbod{i} at={id} role=jbod model=jbod-4u-60
+        rack [09..29] id=K{id} name=DH2-K{id} grid=K{id} u=48 +compute
+          node rsw at=48 role=rsw model=rack-switch
+          node [01..39x2] id=srv{i:2} at={id} role=server model=compute-2u
+        rack K30 name=DH2-K30 grid=K30 u=48 +network label="Pod 2 fabric, planes 1 and 2"
+          node fsw1 at=40 role=fsw plane=1 name="Pod 2 fabric switch, plane 1" model=fabric-switch
+          node fsw2 at=44 role=fsw plane=2 name="Pod 2 fabric switch, plane 2" model=fabric-switch
+      row P name="Pod 2, row P" facing=south
+        node RPP-P04 role=rpp feed=A name="RPP P04, feed A" grid=P04
+        node RPP-O04 role=rpp feed=B name="RPP O04, feed B" grid=O04
+        rack [05..08] id=P{id} name=DH2-P{id} grid=P{id} u=48 +storage
+          node rsw at=48 role=rsw model=rack-switch
+          node [01..03x2] id=head{i} at={id} role=storage-head model=storage-head-2u
+          node [05..33x4] id=jbod{i} at={id} role=jbod model=jbod-4u-60
+        rack [09..29] id=P{id} name=DH2-P{id} grid=P{id} u=48 +compute
+          node rsw at=48 role=rsw model=rack-switch
+          node [01..39x2] id=srv{i:2} at={id} role=server model=compute-2u
+        rack P30 name=DH2-P30 grid=P30 u=48 +network label="Pod 2 fabric, planes 3 and 4"
+          node fsw3 at=40 role=fsw plane=3 name="Pod 2 fabric switch, plane 3" model=fabric-switch
+          node fsw4 at=44 role=fsw plane=4 name="Pod 2 fabric switch, plane 4" model=fabric-switch
+
+    # ---- pod 3, west half: row S faces north, row X south, and the
+    # hot aisle U-V between their backs is closed in.
+    pod P3 name="Pod 3"
+      row S name="Pod 3, row S" facing=north
+        node RPP-S04 role=rpp feed=A name="RPP S04, feed A" grid=S04
+        node RPP-T04 role=rpp feed=B name="RPP T04, feed B" grid=T04
+        rack [05..08] id=S{id} name=DH2-S{id} grid=S{id} u=48 +storage
+          node rsw at=48 role=rsw model=rack-switch
+          node [01..03x2] id=head{i} at={id} role=storage-head model=storage-head-2u
+          node [05..33x4] id=jbod{i} at={id} role=jbod model=jbod-4u-60
+        rack [09..29] id=S{id} name=DH2-S{id} grid=S{id} u=48 +compute
+          node rsw at=48 role=rsw model=rack-switch
+          node [01..39x2] id=srv{i:2} at={id} role=server model=compute-2u
+        rack S30 name=DH2-S30 grid=S30 u=48 +network label="Pod 3 fabric, planes 1 and 2"
+          node fsw1 at=40 role=fsw plane=1 name="Pod 3 fabric switch, plane 1" model=fabric-switch
+          node fsw2 at=44 role=fsw plane=2 name="Pod 3 fabric switch, plane 2" model=fabric-switch
+      row X name="Pod 3, row X" facing=south
+        node RPP-X04 role=rpp feed=A name="RPP X04, feed A" grid=X04
+        node RPP-W04 role=rpp feed=B name="RPP W04, feed B" grid=W04
+        rack [05..08] id=X{id} name=DH2-X{id} grid=X{id} u=48 +storage
+          node rsw at=48 role=rsw model=rack-switch
+          node [01..03x2] id=head{i} at={id} role=storage-head model=storage-head-2u
+          node [05..33x4] id=jbod{i} at={id} role=jbod model=jbod-4u-60
+        rack [09..29] id=X{id} name=DH2-X{id} grid=X{id} u=48 +compute
+          node rsw at=48 role=rsw model=rack-switch
+          node [01..39x2] id=srv{i:2} at={id} role=server model=compute-2u
+        rack X30 name=DH2-X30 grid=X30 u=48 +network label="Pod 3 fabric, planes 3 and 4"
+          node fsw3 at=40 role=fsw plane=3 name="Pod 3 fabric switch, plane 3" model=fabric-switch
+          node fsw4 at=44 role=fsw plane=4 name="Pod 3 fabric switch, plane 4" model=fabric-switch
+
+    # ---- pod 4, east half: row C faces north, row H south, and the
+    # hot aisle E-F between their backs is closed in.
+    pod P4 name="Pod 4"
+      row C name="Pod 4, row C" facing=north
+        node RPP-C61 role=rpp feed=A name="RPP C61, feed A" grid=C61
+        node RPP-D61 role=rpp feed=B name="RPP D61, feed B" grid=D61
+        rack [57..60] id=C{id} name=DH2-C{id} grid=C{id} u=48 +storage
+          node rsw at=48 role=rsw model=rack-switch
+          node [01..03x2] id=head{i} at={id} role=storage-head model=storage-head-2u
+          node [05..33x4] id=jbod{i} at={id} role=jbod model=jbod-4u-60
+        rack [36..56] id=C{id} name=DH2-C{id} grid=C{id} u=48 +compute
+          node rsw at=48 role=rsw model=rack-switch
+          node [01..39x2] id=srv{i:2} at={id} role=server model=compute-2u
+        rack C35 name=DH2-C35 grid=C35 u=48 +network label="Pod 4 fabric, planes 1 and 2"
+          node fsw1 at=40 role=fsw plane=1 name="Pod 4 fabric switch, plane 1" model=fabric-switch
+          node fsw2 at=44 role=fsw plane=2 name="Pod 4 fabric switch, plane 2" model=fabric-switch
+      row H name="Pod 4, row H" facing=south
+        node RPP-H61 role=rpp feed=A name="RPP H61, feed A" grid=H61
+        node RPP-G61 role=rpp feed=B name="RPP G61, feed B" grid=G61
+        rack [57..60] id=H{id} name=DH2-H{id} grid=H{id} u=48 +storage
+          node rsw at=48 role=rsw model=rack-switch
+          node [01..03x2] id=head{i} at={id} role=storage-head model=storage-head-2u
+          node [05..33x4] id=jbod{i} at={id} role=jbod model=jbod-4u-60
+        rack [36..56] id=H{id} name=DH2-H{id} grid=H{id} u=48 +compute
+          node rsw at=48 role=rsw model=rack-switch
+          node [01..39x2] id=srv{i:2} at={id} role=server model=compute-2u
+        rack H35 name=DH2-H35 grid=H35 u=48 +network label="Pod 4 fabric, planes 3 and 4"
+          node fsw3 at=40 role=fsw plane=3 name="Pod 4 fabric switch, plane 3" model=fabric-switch
+          node fsw4 at=44 role=fsw plane=4 name="Pod 4 fabric switch, plane 4" model=fabric-switch
+
+    # ---- pod 5, east half: row K faces north, row P south, and the
+    # hot aisle M-N between their backs is closed in.
+    pod P5 name="Pod 5"
+      row K name="Pod 5, row K" facing=north
+        node RPP-K61 role=rpp feed=A name="RPP K61, feed A" grid=K61
+        node RPP-L61 role=rpp feed=B name="RPP L61, feed B" grid=L61
+        rack [57..60] id=K{id} name=DH2-K{id} grid=K{id} u=48 +storage
+          node rsw at=48 role=rsw model=rack-switch
+          node [01..03x2] id=head{i} at={id} role=storage-head model=storage-head-2u
+          node [05..33x4] id=jbod{i} at={id} role=jbod model=jbod-4u-60
+        rack [36..56] id=K{id} name=DH2-K{id} grid=K{id} u=48 +compute
+          node rsw at=48 role=rsw model=rack-switch
+          node [01..39x2] id=srv{i:2} at={id} role=server model=compute-2u
+        rack K35 name=DH2-K35 grid=K35 u=48 +network label="Pod 5 fabric, planes 1 and 2"
+          node fsw1 at=40 role=fsw plane=1 name="Pod 5 fabric switch, plane 1" model=fabric-switch
+          node fsw2 at=44 role=fsw plane=2 name="Pod 5 fabric switch, plane 2" model=fabric-switch
+      row P name="Pod 5, row P" facing=south
+        node RPP-P61 role=rpp feed=A name="RPP P61, feed A" grid=P61
+        node RPP-O61 role=rpp feed=B name="RPP O61, feed B" grid=O61
+        rack [57..60] id=P{id} name=DH2-P{id} grid=P{id} u=48 +storage
+          node rsw at=48 role=rsw model=rack-switch
+          node [01..03x2] id=head{i} at={id} role=storage-head model=storage-head-2u
+          node [05..33x4] id=jbod{i} at={id} role=jbod model=jbod-4u-60
+        rack [36..56] id=P{id} name=DH2-P{id} grid=P{id} u=48 +compute
+          node rsw at=48 role=rsw model=rack-switch
+          node [01..39x2] id=srv{i:2} at={id} role=server model=compute-2u
+        rack P35 name=DH2-P35 grid=P35 u=48 +network label="Pod 5 fabric, planes 3 and 4"
+          node fsw3 at=40 role=fsw plane=3 name="Pod 5 fabric switch, plane 3" model=fabric-switch
+          node fsw4 at=44 role=fsw plane=4 name="Pod 5 fabric switch, plane 4" model=fabric-switch
+
+    # ---- pod 6, east half: row S faces north, row X south, and the
+    # hot aisle U-V between their backs is closed in.
+    pod P6 name="Pod 6"
+      row S name="Pod 6, row S" facing=north
+        node RPP-S61 role=rpp feed=A name="RPP S61, feed A" grid=S61
+        node RPP-T61 role=rpp feed=B name="RPP T61, feed B" grid=T61
+        rack [57..60] id=S{id} name=DH2-S{id} grid=S{id} u=48 +storage
+          node rsw at=48 role=rsw model=rack-switch
+          node [01..03x2] id=head{i} at={id} role=storage-head model=storage-head-2u
+          node [05..33x4] id=jbod{i} at={id} role=jbod model=jbod-4u-60
+        rack [36..56] id=S{id} name=DH2-S{id} grid=S{id} u=48 +compute
+          node rsw at=48 role=rsw model=rack-switch
+          node [01..39x2] id=srv{i:2} at={id} role=server model=compute-2u
+        rack S35 name=DH2-S35 grid=S35 u=48 +network label="Pod 6 fabric, planes 1 and 2"
+          node fsw1 at=40 role=fsw plane=1 name="Pod 6 fabric switch, plane 1" model=fabric-switch
+          node fsw2 at=44 role=fsw plane=2 name="Pod 6 fabric switch, plane 2" model=fabric-switch
+      row X name="Pod 6, row X" facing=south
+        node RPP-X61 role=rpp feed=A name="RPP X61, feed A" grid=X61
+        node RPP-W61 role=rpp feed=B name="RPP W61, feed B" grid=W61
+        rack [57..60] id=X{id} name=DH2-X{id} grid=X{id} u=48 +storage
+          node rsw at=48 role=rsw model=rack-switch
+          node [01..03x2] id=head{i} at={id} role=storage-head model=storage-head-2u
+          node [05..33x4] id=jbod{i} at={id} role=jbod model=jbod-4u-60
+        rack [36..56] id=X{id} name=DH2-X{id} grid=X{id} u=48 +compute
+          node rsw at=48 role=rsw model=rack-switch
+          node [01..39x2] id=srv{i:2} at={id} role=server model=compute-2u
+        rack X35 name=DH2-X35 grid=X35 u=48 +network label="Pod 6 fabric, planes 3 and 4"
+          node fsw3 at=40 role=fsw plane=3 name="Pod 6 fabric switch, plane 3" model=fabric-switch
+          node fsw4 at=44 role=fsw plane=4 name="Pod 6 fabric switch, plane 4" model=fabric-switch
+
+    # ---- the network row, facing north: the four spine planes on the west
+    # side of the walkway, the edge routers on the east.
+    row AA name="Network row" facing=north
+      node RPP-AA25 role=rpp feed=A name="RPP AA25, feed A" grid=AA25
+      node RPP-BB25 role=rpp feed=B name="RPP BB25, feed B" grid=BB25
+      rack AA27 name=DH2-AA27 grid=AA27 u=48 +network label="Spine plane 1"
+        node [41..47x2] id=ssw{i} at={id} role=ssw plane=1 name="Plane 1 spine {i}" model=spine-switch
+      rack AA28 name=DH2-AA28 grid=AA28 u=48 +network label="Spine plane 2"
+        node [41..47x2] id=ssw{i} at={id} role=ssw plane=2 name="Plane 2 spine {i}" model=spine-switch
+      rack AA29 name=DH2-AA29 grid=AA29 u=48 +network label="Spine plane 3"
+        node [41..47x2] id=ssw{i} at={id} role=ssw plane=3 name="Plane 3 spine {i}" model=spine-switch
+      rack AA30 name=DH2-AA30 grid=AA30 u=48 +network label="Spine plane 4"
+        node [41..47x2] id=ssw{i} at={id} role=ssw plane=4 name="Plane 4 spine {i}" model=spine-switch
+      rack [35..36] id=AA{id} name=DH2-AA{id} grid=AA{id} u=48 +network label="Edge"
+        node [36..44x8] id=er{seq} seq=edge at={id} role=edge name="Edge router {seq}" model=edge-router
+
+# ---- networks ------------------------------------------------------------
+
+net server label="Servers to rack switch, 25G"  color=#4fa3ff gbps=25
+net sas    label="Storage shelves, SAS"         color=#c58af9 gbps=12
+net fabric label="Rack to fabric, 100G"         color=#ff9f43 gbps=100
+net spine  label="Fabric to spine, 400G"        color=#ff6b6b gbps=400
+net edge   label="Spine to edge, 400G"          color=#e0a33a gbps=400
+net power  label="Power, A and B"               color=#c94f4f style=dashed traffic=no
+
+link server role=server|role=storage-head role=rsw scope=rack
+# Each shelf to both heads in its rack, so a head can fail without losing it.
+link sas    role=jbod role=storage-head scope=rack
+# The leaf: every rack switch to all four fabric switches in its pod.
+link fabric role=rsw role=fsw scope=pod
+# The spine: each fabric switch to every spine of its own plane, twice.
+link spine  role=fsw,plane=1 role=ssw,plane=1
+link spine  role=fsw,plane=1 role=ssw,plane=1
+link spine  role=fsw,plane=2 role=ssw,plane=2
+link spine  role=fsw,plane=2 role=ssw,plane=2
+link spine  role=fsw,plane=3 role=ssw,plane=3
+link spine  role=fsw,plane=3 role=ssw,plane=3
+link spine  role=fsw,plane=4 role=ssw,plane=4
+link spine  role=fsw,plane=4 role=ssw,plane=4
+# The super-spine: every spine switch to every edge router.
+link edge   role=ssw role=edge
+# Two feeds to every rack, from the two RPPs of its row.
+link power  kind=rack role=rpp,feed=A scope=row
+link power  kind=rack role=rpp,feed=B scope=row
