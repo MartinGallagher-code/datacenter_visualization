@@ -5879,6 +5879,130 @@ await test('colour by: ?colorby= that no device has, and the plan view', async (
   eq((await colourKey())[0][0], 'server', 'the biggest group, server, first in the key');
 }, { url: '?layout=examples/small.dc&colorby=nosuch' });
 
+// ------------------------------------------------------------------ the project site
+// The Pages site (DV-042), built as the Pages workflow builds it, with a
+// blank picture standing in for each one site/shots.mjs takes there, and
+// served as Pages serves it: from a folder named for the repository, with
+// 404.html for anything else. The landing page and every demo link it has
+// must load with no request failing and nothing logged as an error, and the
+// viewer each demo opens must come up with its layout drawn.
+if (!process.env.BROWSER_ONLY || 'the project site'.includes(process.env.BROWSER_ONLY)) {
+  current = 'the project site';
+  const t = performance.now();
+  const { buildSite } = await import(join(root, 'site/build.mjs'));
+  const dir = mkdtempSync(join(tmpdir(), 'dcviz-site-'));
+  const FOLDER = '/datacenter_visualization/';
+  const types = { ...MIME, '.png': 'image/png', '.svg': 'image/svg+xml', '.pdf': 'application/pdf', '.dxf': 'image/vnd.dxf' };
+  const site = createServer((req, res) => {
+    const path = decodeURIComponent(new URL(req.url, 'http://localhost').pathname);
+    let file = path.startsWith(FOLDER) ? join(dir, normalize(path.slice(FOLDER.length - 1))) : null;
+    if (file && existsSync(file) && !extname(file)) file = join(file, 'index.html');
+    if (!file || !file.startsWith(dir) || !existsSync(file)) {
+      res.writeHead(404, { 'content-type': 'text/html' });
+      res.end(readFileSync(join(dir, '404.html')));
+      return;
+    }
+    res.writeHead(200, { 'content-type': types[extname(file)] || 'text/plain' });
+    res.end(readFileSync(file));
+  });
+  const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  try {
+    buildSite({ out: dir, stub: true });
+    await new Promise((done) => site.listen(0, '127.0.0.1', done));
+    const origin = `http://127.0.0.1:${site.address().port}`;
+    const home = `${origin}${FOLDER}`;
+    const p = await context.newPage();
+    const said = [];
+    const elsewhere = [];
+    p.on('console', (msg) => { if (msg.type() === 'error') said.push(`console: ${msg.text()}`); });
+    p.on('pageerror', (err) => said.push(`thrown: ${err.message}`));
+    p.on('requestfailed', (req) => said.push(`failed: ${req.url()}`));
+    p.on('response', (r) => { if (r.status() >= 400) said.push(`${r.status()}: ${r.url()}`); });
+    p.on('request', (req) => { if (!req.url().startsWith(origin) && !req.url().startsWith('data:')) elsewhere.push(req.url()); });
+
+    await p.goto(home, { waitUntil: 'networkidle' });
+    // Every lazy picture: scrolled past, so each is asked for.
+    await p.evaluate(async () => {
+      for (let y = 0; y < document.body.scrollHeight; y += 500) { window.scrollTo(0, y); await new Promise((r) => setTimeout(r, 20)); }
+      window.scrollTo(0, 0);
+    });
+    await p.waitForLoadState('networkidle');
+    eq(said, [], 'the landing page loads, every picture and file on it, with nothing failed or logged');
+    eq(elsewhere, [], 'and asks nothing of any other site');
+    ok((await p.title()).startsWith('Datacenter Layout Viewer'), 'its title says what it is');
+    eq(await p.evaluate(() => document.querySelector('.stamp b').textContent), VERSION, `it shows version ${VERSION}`);
+
+    // The first screen says what it is and both ways to run it.
+    const firstScreen = await p.evaluate(() => [...document.querySelectorAll('h1, pre.cmd')].map((el) => {
+      const r = el.getBoundingClientRect();
+      return [el.textContent.trim().split('\n')[0], r.bottom <= innerHeight];
+    }));
+    eq(firstScreen.map(([, seen]) => seen), [true, true, true], `the name and both ways to run it are on the first screen  (${JSON.stringify(firstScreen)})`);
+
+    // From the keyboard: the first Tab is the way past the header.
+    await p.keyboard.press('Tab');
+    eq(await p.evaluate(() => document.activeElement.className), 'skip', 'the first Tab lands on the skip link');
+    await p.keyboard.press('Enter');
+    await p.waitForTimeout(100);
+    ok(await p.evaluate(() => location.hash === '#demos'), 'and Enter goes to the examples');
+
+    // The sequence: playable, and its buttons step it.
+    const before = await p.evaluate(() => [...document.querySelectorAll('.flipbook .frame')].findIndex((f) => f.classList.contains('on')));
+    await p.click('.flipbook .prev');
+    const after = await p.evaluate(() => [...document.querySelectorAll('.flipbook .frame')].findIndex((f) => f.classList.contains('on')));
+    ok(before >= 0 && after === (before + 8) % 9, `‹ shows the frame before  (${before} -> ${after})`);
+    await p.click('.flipbook .script li:nth-child(3) button');
+    ok(await p.evaluate(() => document.querySelectorAll('.flipbook .frame')[2].classList.contains('on')
+      && document.querySelector('.flipbook .script li:nth-child(3)').classList.contains('on')), 'a line of the script shows the frame it makes');
+
+    // Light and dark, and a phone's width.
+    const paper = () => p.evaluate(() => getComputedStyle(document.documentElement).backgroundColor);
+    await p.emulateMedia({ colorScheme: 'light' });
+    const light = await paper();
+    await p.emulateMedia({ colorScheme: 'dark' });
+    const dark = await paper();
+    ok(light !== dark, `the page follows prefers-color-scheme  (light ${light}, dark ${dark})`);
+    await p.setViewportSize({ width: 375, height: 800 });
+    await p.waitForTimeout(100);
+    const wide = await p.evaluate(() => [document.documentElement.scrollWidth, document.documentElement.clientWidth]);
+    ok(wide[0] <= wide[1], `at a phone's width nothing runs off the side  (${wide.join(' > ')})`);
+    await p.setViewportSize({ width: 1440, height: 900 });
+
+    // A path the site does not have gets its 404 page.
+    const missing = await p.goto(`${home}no/such/page`);
+    eq(missing.status(), 404, 'a missing page answers 404');
+    ok(/Not on this sheet/.test(await p.textContent('h1')), 'with the site\'s own 404 page');
+
+    // Every demo: the viewer on the site, with that example drawn.
+    await p.goto(home, { waitUntil: 'networkidle' });
+    const demos = await p.evaluate(() => [...document.querySelectorAll('a[href^="viewer/?"]')].map((a) => a.href));
+    ok(demos.length >= 6, `the page links to its examples  (${demos.length})`);
+    for (const url of [...new Set(demos)]) {
+      said.length = 0;
+      const name = url.slice(url.indexOf('?'));
+      await p.goto(url, { waitUntil: 'networkidle', timeout: 60_000 });
+      await p.waitForFunction(() => window.__dcLayoutViewer === 'ready', null, { timeout: 60_000 });
+      await p.waitForFunction(() => /^[1-9][\d,]* elements/.test(document.querySelector('#statusinfo').textContent), null, { timeout: 60_000 })
+        .catch(() => {});
+      const status = await p.evaluate(() => document.querySelector('#statusinfo').textContent);
+      ok(/^[1-9][\d,]* elements/.test(status), `${name}: the viewer draws the example  (${status.slice(0, 40)})`);
+      eq(said, [], `${name}: with nothing failed or logged`);
+      eq(await p.evaluate(() => document.querySelector('#version').textContent.replace(/^v/, '')), VERSION, `${name}: the viewer's About says ${VERSION}`);
+      if (url.includes('view=plan')) ok(await p.evaluate(() => document.querySelector('#btn-plan').getAttribute('aria-pressed') === 'true'), `${name}: in the plan view`);
+    }
+  } catch (err) {
+    failures++;
+    count++;
+    console.error(`  FAIL  the project site: threw -- ${String(err).split('\n')[0]}`);
+  } finally {
+    await context.close();
+    site.close();
+    rmSync(dir, { recursive: true, force: true });
+    clock.tests.push([performance.now() - t, 'the project site']);
+    current = '';
+  }
+}
+
 // ------------------------------------------------------------------ done
 
 await finish();

@@ -39,9 +39,12 @@ permissions:
   contents: read
 
 jobs:
+  # Every job states a timeout-minutes, as tests.yml's do: a hang ends in
+  # minutes, not GitHub's default six hours (tests/run.mjs checks).
   build:
     name: build and verify
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     permissions:
       contents: write          # to create the tag when run from the button
     outputs:
@@ -144,6 +147,7 @@ jobs:
     name: github release
     needs: build
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       contents: write
     steps:
@@ -183,6 +187,7 @@ jobs:
     name: publish to pypi
     needs: [build, github-release]
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     environment:
       name: pypi
       url: https://pypi.org/p/datacenter-layout-viewer

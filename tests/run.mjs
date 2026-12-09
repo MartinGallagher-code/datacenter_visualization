@@ -12820,18 +12820,35 @@ if (python.error) {
 // ---------------------------------------------------- a hang costs minutes
 // A page that never loads sends the browser suite through every test into a
 // timeout, and a CI job with no timeout-minutes of its own gets GitHub's
-// default of six hours. Each job in tests.yml states a ceiling, so a hang
-// ends in minutes and the red mark says which job hung.
+// default of six hours. Each job in every workflow states a ceiling, so a
+// hang ends in minutes and the red mark says which job hung. Every workflow,
+// not only tests.yml: release.yml went without one until the Pages workflow
+// came, and this read only tests.yml (DV-042).
 {
-  const workflow = readFileSync(join(root, '.github/workflows/tests.yml'), 'utf8');
-  const jobs = workflow.slice(workflow.search(/^jobs:$/m)).split(/^ {2}(?=[\w-]+:$)/m).slice(1);
-  const names = jobs.map((job) => job.slice(0, job.indexOf(':')));
-  ok(['version', 'modules', 'browser', 'package'].every((name) => names.includes(name)),
-     `tests.yml's jobs are all found  (${names.join(', ')})`);
-  for (const [i, job] of jobs.entries()) {
-    const minutes = Number((job.match(/^ {4}timeout-minutes: (\d+)$/m) || [])[1]);
-    ok(minutes > 0, `the ${names[i]} job in tests.yml has a timeout-minutes  (${minutes || 'none'})`);
+  const jobsOf = (workflow) => {
+    const jobs = workflow.slice(workflow.search(/^jobs:$/m)).split(/^ {2}(?=[\w-]+:$)/m).slice(1);
+    return jobs.map((job) => [job.slice(0, job.indexOf(':')), job]);
+  };
+  const workflows = readdirSync(join(root, '.github/workflows')).filter((f) => /\.ya?ml$/.test(f)).sort();
+  ok(['pages.yml', 'release.yml', 'tests.yml'].every((f) => workflows.includes(f)),
+     `every workflow is read  (${workflows.join(', ')})`);
+  const expected = { 'tests.yml': ['version', 'modules', 'browser', 'package'], 'release.yml': ['build', 'github-release', 'pypi'], 'pages.yml': ['build', 'deploy'] };
+  for (const file of workflows) {
+    const jobs = jobsOf(readFileSync(join(root, '.github/workflows', file), 'utf8'));
+    const names = jobs.map(([name]) => name);
+    if (expected[file]) {
+      ok(expected[file].every((name) => names.includes(name)), `${file}'s jobs are all found  (${names.join(', ')})`);
+    }
+    ok(jobs.length > 0, `${file} has jobs to check`);
+    for (const [name, job] of jobs) {
+      const minutes = Number((job.match(/^ {4}timeout-minutes: (\d+)$/m) || [])[1]);
+      ok(minutes > 0, `the ${name} job in ${file} has a timeout-minutes  (${minutes || 'none'})`);
+    }
   }
+  // The check itself: a job without one is caught, and one with it is not.
+  const sample = 'jobs:\n  a:\n    runs-on: x\n    timeout-minutes: 5\n  b:\n    runs-on: x\n    steps:\n      - run: y\n        timeout-minutes: 3\n';
+  eq(jobsOf(sample).map(([name, job]) => [name, /^ {4}timeout-minutes: (\d+)$/m.test(job)]), [['a', true], ['b', false]],
+     'a step\'s timeout-minutes is not taken for its job\'s');
 }
 
 // ------------------------------------------------------------------ version
@@ -13589,6 +13606,116 @@ if (python.error) {
   const before = toSVG(floorPlan(hall, { date: '2026-12-04', file: 'tiles.dc' }));
   for (let line = 1; line <= hallText.split('\n').length; line++) elementsOnLines(hall, line);
   eq(toSVG(floorPlan(hall, { date: '2026-12-04', file: 'tiles.dc' })), before, 'Export plan: the same drawing after every line has been looked up');
+}
+
+// ------------------------------------------------------------------ the project site
+// site/ is the Pages site (DV-042): a page written by hand, filled in from
+// the repository at build time, with the viewer copied in beside it. The
+// pictures need a browser and are taken in the Pages workflow; everything
+// else about the page is checked here, by building it with a blank picture
+// in place of each, the way the workflow builds it with real ones.
+{
+  const { buildSite, checkLinks, revisions, slug, REVISIONS, VIEWER_FILES } = await import('../site/build.mjs');
+  const { SHOTS, THEMES, TYPING, shotFile } = await import('../site/shots.mjs');
+  const source = readFileSync(join(root, 'site/index.html'), 'utf8');
+  const out = mkdtempSync(join(tmpdir(), 'dcviz-site-'));
+  try {
+    let built = null;
+    try {
+      built = buildSite({ out, stub: true });
+    } catch (err) {
+      ok(false, `the site builds  (${err.message})`);
+    }
+    if (built) {
+      const page = readFileSync(join(out, 'index.html'), 'utf8');
+      ok(true, 'the site builds, every field filled and every link in it found');
+
+      // The version is read, never typed.
+      ok(!/\b\d+\.\d+\.\d+\b/.test(source), 'site/index.html types no version: it is filled in from js/version.js');
+      ok(page.includes(`<b>${VERSION}</b>`) && page.includes(`<dd>${VERSION}</dd>`), `the built page shows ${VERSION}, in the stamp and the title block`);
+      eq(built.version, VERSION, 'and the build says it built that version');
+
+      // The demo links: the three the ticket names, each naming files that exist.
+      const demos = [...page.matchAll(/href="(viewer\/\?[^"]+)"/g)].map((m) => m[1].replace(/&amp;/g, '&'));
+      for (const want of ['layout=examples/small.dc&results=examples/small-results.tsv', 'layout=examples/tiles.dc&view=plan&colorby=role', 'layout=examples/mega.dc']) {
+        ok(demos.some((d) => d.endsWith(`?${want}`)), `the page opens the viewer with ?${want}`);
+      }
+      for (const demo of demos) {
+        const params = new URLSearchParams(demo.slice(demo.indexOf('?') + 1));
+        for (const f of [params.get('layout'), ...(params.get('results') || '').split(',')].filter(Boolean)) {
+          ok(existsSync(join(root, f)), `${demo}: ${f} is in the repository`);
+        }
+        const view = params.get('view');
+        ok(view === null || view === 'plan', `${demo}: a view the viewer knows`);
+      }
+      eq(new Set(VIEWER_FILES.map((f) => existsSync(join(out, 'viewer', f)))).has(false), false, 'the viewer is copied in whole, under viewer/');
+      ok(existsSync(join(out, '.nojekyll')), 'and .nojekyll says the site is not for Jekyll');
+
+      // Every picture: named in the page, with words for those who cannot see it.
+      for (const shot of SHOTS) {
+        for (const theme of THEMES) ok(page.includes(`shots/${shotFile(shot.name, theme)}`), `the page shows ${shotFile(shot.name, theme)}`);
+      }
+      const imgs = [...page.matchAll(/<img\b[^>]*>/g)].map((m) => m[0]);
+      ok(imgs.length >= SHOTS.length + TYPING.length + 1, `the pictures are all there  (${imgs.length} <img>)`);
+      ok(imgs.every((img) => /\salt="[^"]{12,}"/.test(img)), 'every picture has alt text that says something');
+      ok(imgs.every((img) => /\swidth="\d+" height="\d+"/.test(img)), 'and a size, so the page does not jump as they load');
+
+      // The balloons and the parts list agree, and point at controls the viewer still has.
+      const front = SHOTS.find((s) => s.name === 'front');
+      eq([...page.matchAll(/data-part="(\d+)"/g)].map((m) => Number(m[1])), front.callouts.map((c) => c.n), 'View 1\'s parts list numbers its balloons, in order');
+      const viewer = readFileSync(join(root, 'index.html'), 'utf8');
+      for (const shot of SHOTS) {
+        for (const c of shot.callouts || []) {
+          const id = (/^#([\w-]+)$/.exec(c.sel) || [])[1];
+          ok(!id || viewer.includes(`id="${id}"`), `${shot.name}: balloon ${c.n} points at ${c.sel}, which index.html has`);
+        }
+      }
+      const typed = parseLayout(TYPING.join('\n'));
+      ok(typed.all.length > 0 && !typed.warnings.length, `the typing sequence's layout parses cleanly  (${typed.all.length} elements, ${typed.warnings.length} warnings)`);
+
+      // Links out: README and CHANGELOG anchors are real headings.
+      const headingsOf = (file) => new Set([...readFileSync(join(root, file), 'utf8').matchAll(/^#{1,6} (.+)$/gm)].map((m) => slug(m[1])));
+      const readme = headingsOf('README.md');
+      const changelog = headingsOf('CHANGELOG.md');
+      const repo = 'https://github.com/MartinGallagher-code/datacenter_visualization';
+      for (const m of page.matchAll(new RegExp(`href="${repo.replace(/[.]/g, '\\.')}(#[^"]+|/blob/main/CHANGELOG\\.md#[^"]+)"`, 'g'))) {
+        const [path, anchor] = m[1].split('#');
+        const set = path ? changelog : readme;
+        ok(set.has(anchor), `${path ? 'CHANGELOG.md' : 'README.md'}#${anchor} is a heading there`);
+      }
+      eq(slug('2.4.0 — 2026-12-09'), '240--2026-12-09', 'a changelog heading\'s anchor, as GitHub makes it');
+      eq(slug('The layout file (`.dc`)'), 'the-layout-file-dc', 'and a README heading\'s');
+      const revs = revisions();
+      eq(revs.length, REVISIONS, `the revision block lists the newest ${REVISIONS} versions`);
+      eq(revs[0].version, VERSION, 'starting with this one');
+      ok(revs.every((r) => r.said.length > 10 && !/[`*[\]<>]/.test(r.said)), 'each with a line of plain words');
+      eq(revisions(1, '## 9.9.9 — 2026-01-01\n\nXX-001: **a site** at <https://example.org/x/>, with [a link](y.md) and `code`. More.\n')[0],
+        { version: '9.9.9', date: '2026-01-01', ticket: 'XX-001', said: 'A site at https://example.org/x/, with a link and code.', anchor: '999--2026-01-01' },
+        'its markdown taken out: bold, links, an autolink and code');
+
+      // Nothing from anywhere else: no fonts, CDNs, trackers or scripts.
+      const css = readFileSync(join(root, 'site/site.css'), 'utf8');
+      ok(!/@import|@font-face|url\(\s*['"]?(?:https?:)?\/\//i.test(css), 'site.css fetches nothing: no @import, no web fonts, no remote url()');
+      ok(![...page.matchAll(/<(?:script|link|img|source|iframe)\b[^>]*\s(?:src|href|srcset)="(?:https?:)?\/\//gi)].length,
+         'the page loads no script, stylesheet or picture from another site');
+      ok(!/google|analytics|gtag|plausible|matomo|cloudflare|jsdelivr|unpkg/i.test(page + css + readFileSync(join(root, 'site/site.js'), 'utf8')),
+         'and names no tracker or CDN');
+
+      // The check that finds a broken link finds one.
+      writeFileSync(join(out, 'broken.html'), '<a href="nowhere.html">x</a><img src="shots/none.png" alt="x"><a href="viewer/?layout=examples/none.dc">y</a><a href="#nope">z</a>');
+      eq(checkLinks(out, 'broken.html').length, 4, 'a link, a picture, a demo file and an anchor that are not there are each reported');
+    }
+  } finally {
+    rmSync(out, { recursive: true, force: true });
+  }
+
+  // The site ships nowhere but Pages: not in the wheel, not in the sdist.
+  const pyproject = readFileSync(join(root, 'pyproject.toml'), 'utf8');
+  ok(!/^"site"|"\/site"/m.test(pyproject), 'pyproject.toml puts nothing of site/ in the wheel or the sdist');
+  for (const f of readdirSync(join(root, 'site'))) {
+    const head = readFileSync(join(root, 'site', f), 'utf8').slice(0, 300);
+    ok(/SPDX-License-Identifier: GPL-3\.0-or-later/.test(head), `site/${f} carries its licence`);
+  }
 }
 
 console.log(failures ? `${failures}/${count} tests FAILED` : `all ${count} tests passed`);

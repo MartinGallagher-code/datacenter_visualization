@@ -1,0 +1,90 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Martin J. Gallagher
+# Datacenter Layout Viewer — the project site
+#
+# https://martingallagher-code.github.io/datacenter_visualization/
+#
+# The site is static HTML, written by hand in site/, with no Jekyll and no
+# site generator. This workflow takes the site's pictures from the viewer as
+# it is in the commit (site/shots.mjs), assembles the page, the pictures and
+# a copy of the viewer into _site/ (site/build.mjs), and publishes that. Nothing
+# it makes is committed: the pictures are retaken each time, so they never
+# show an older viewer than the one on the site.
+#
+# On a pull request the site is built, pictures and all, but not published:
+# a change to the viewer that breaks a step of the pictures fails here before
+# it reaches main. The built site is kept as the run's github-pages artifact,
+# to download and look at. On a push to main, or Run workflow, it is
+# published.
+#
+# GitHub Pages has to be switched on once, by the owner: Settings -> Pages ->
+# Build and deployment -> Source: GitHub Actions. Until it is, the deploy job
+# fails and nothing else does.
+
+name: pages
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pages-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  build:
+    name: build the site
+    # Playwright 1.56.1 (pinned, as in tests.yml) does not support
+    # ubuntu-latest, which became 26.04 in November 2026.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '22'
+      # The same browser as the browser tests, on the runner and never in the
+      # repository: only the headless shell, no --with-deps (DV-037).
+      - name: Install Playwright and Chromium
+        run: |
+          npm install -g playwright@1.56.1
+          playwright install --only-shell chromium
+      # About a minute when the viewer is healthy. It fails, and nothing is
+      # published, if the viewer throws or logs an error while it is
+      # photographed, or a control a balloon points at is gone.
+      - name: Take the pictures
+        run: node site/shots.mjs "$RUNNER_TEMP/shots"
+        timeout-minutes: 8
+      - name: Assemble the site
+        run: node site/build.mjs _site --shots "$RUNNER_TEMP/shots"
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: _site
+          # .nojekyll: a site deployed by Actions is not run through Jekyll
+          # anyway, and this says so to anyone who moves it to a branch.
+          include-hidden-files: true
+
+  deploy:
+    name: publish
+    if: github.event_name != 'pull_request'
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    # One publish at a time, and never one cancelled halfway.
+    concurrency:
+      group: pages-publish
+      cancel-in-progress: false
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v5
