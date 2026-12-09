@@ -1,0 +1,82 @@
+# A single rack: a small office's whole IT, in one 42U cabinet.
+#
+# What it is: the one rack a 30-person office (or a well-equipped homelab)
+# keeps in a cupboard -- the internet line, a firewall, the switch every
+# desk is patched to, two virtualisation hosts, a NAS and the UPS under
+# them. Every one of the 42 U is accounted for: what is not equipment is a
+# blanking panel or a cable manager, as it should be in a rack that is
+# cooled front to back.
+#
+# What it is modelled on: the usual small-business layout. Heavy things at
+# the bottom (the UPS and its battery pack), servers above them, and the
+# network at the top, where the cables from the desks come in. The patch
+# panels sit either side of the switch with a 1U cable manager between,
+# so each desk's lead is a short jumper. Two vertical PDUs (0U, on the
+# rack's sides) are fed from the UPS; they take no U, so they are written
+# on the rack's line rather than as devices. Every name in this file is
+# fictional.
+#
+# What to look at in the viewer:
+#   - The rack from the front: open it (double-click) and every U from 1 to
+#     42 is something, with its name. Colour by role (?colorby=role) to see
+#     the network, compute, storage and power layers.
+#   - The networks: wan (the ISP's line to the firewall), lan (the switch's
+#     four 10G ports to the firewall, the two hosts and the NAS, and a 1G
+#     port to the backup server), storage (the 10G links between the hosts
+#     and the NAS), oob (each server's and the UPS's management port),
+#     patch (the panels to the switch) and power (every device's feed from
+#     the UPS). Patching and power carry no traffic.
+#   - Click a server: the inspector gives its model, its NICs and what its
+#     cables carry.
+
+dc OFFICE name="Small office" site="Head office, ground floor comms cupboard"
+
+  room COMMS name="Comms cupboard"
+    rack R1 name="Office rack" u=42 model=42u-600x1000 pdu="2 x 16A vertical, 0U" feed="one 32A commando, via the UPS"
+
+      # Power: the battery pack and the UPS at the bottom, where the weight is.
+      node ebm at=1 u=2 role=ups-battery name="UPS battery pack" model=ebm-2u
+      node ups at=3 u=2 role=ups name="UPS 3 kVA" model=ups-3kva-2u kva=3 runtime_min=22
+      node [5] id=blank-u{id} at={id} role=blank name="Blank 1U"
+
+      # Storage and compute.
+      node nas at=6 u=2 role=nas name="NAS, 8 x 12 TB" model=nas-8bay-2u disks=8
+      node [8] id=blank-u{id} at={id} role=blank name="Blank 1U"
+      node vm1 at=9 u=2 role=server name="Virtualisation host 1" model=2u-1s-server cores=32 ram_gb=256
+      node vm2 at=11 u=2 role=server name="Virtualisation host 2" model=2u-1s-server cores=32 ram_gb=256
+      node [13] id=blank-u{id} at={id} role=blank name="Blank 1U"
+      node bk at=14 u=1 role=server name="Backup server" model=1u-1s-server
+      node [15..17] id=blank-u{id} at={id} role=blank name="Blank 1U"
+      node kvm at=18 u=1 role=console name="Console drawer (KVM)" model=kvm-1u
+
+      # Room to grow: blanks keep the cold air in front.
+      node [19..33] id=blank-u{id} at={id} role=blank name="Blank 1U"
+
+      # The network, at the top where the desk cabling arrives.
+      node shelf at=34 u=1 role=shelf name="Shelf: ISP fibre terminal"
+      node pp-a at=35 u=1 role=patch-panel name="Patch panel A, desks 1-24" ports=24x1
+      node cm1 at=36 u=1 role=cable-manager name="Cable manager"
+      node sw1 at=37 u=1 role=switch name="Access switch, 48 x 1G PoE + 4 x 10G" model=48p-poe-switch +switch
+      node cm2 at=38 u=1 role=cable-manager name="Cable manager"
+      node pp-b at=39 u=1 role=patch-panel name="Patch panel B, desks 25-48" ports=24x1
+      node [40] id=blank-u{id} at={id} role=blank name="Blank 1U"
+      node fw at=41 u=1 role=firewall name="Firewall" model=1u-firewall +switch
+      node ont at=42 u=1 role=router name="ISP router" model=isp-router +switch
+
+# ---- networks ------------------------------------------------------------
+
+net wan     label="Internet line"            color=#e0a33a gbps=1
+net lan     label="Office LAN"               color=#4fa3ff gbps=1
+net storage label="Storage, 10G"             color=#ff7f50 gbps=10
+net oob     label="Server management (BMC)" color=#8b93a7 style=dashed gbps=1
+net patch   label="Desk patching"            color=#7fb77e gbps=1 traffic=no
+net power   label="Power, from the UPS"      color=#c94f4f style=dashed traffic=no
+
+link wan     role=router role=firewall
+link lan     role=firewall role=switch gbps=10
+link lan     id=vm1|id=vm2|role=nas role=switch gbps=10
+link lan     id=bk role=switch
+link storage role=server role=nas
+link oob     role=server|role=ups role=switch
+link patch   role=patch-panel role=switch
+link power   role=ups role=server|role=nas|role=switch|role=firewall|role=router

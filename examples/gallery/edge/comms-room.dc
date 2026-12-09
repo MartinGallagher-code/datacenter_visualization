@@ -1,0 +1,92 @@
+# An edge site: a regional office's comms room, three racks.
+#
+# What it is: the room a 150-person office keeps its network and its few
+# servers in. Two internet lines (fibre, and a cellular backup), a pair of
+# firewalls, a core switch pair, the access switches every desk, phone,
+# camera and wireless access point is patched to, three virtualisation
+# hosts on a small storage array, and a backup appliance. A floor-standing
+# UPS carries it all through a short outage.
+#
+# What it is modelled on: the common small-site pattern. One rack for the
+# carriers and the core, one for the servers, one for desk patching, side by
+# side facing the door with room to work in front and to reach the back. A
+# 600 mm tile grid, as a raised floor or a painted slab would have, with the
+# racks 600 x 1000 mm (two tiles deep). Cooling is two wall-mounted split
+# units; they stand on no tile, so the floor only names where they are.
+# Every name in this file is fictional.
+#
+# What to look at in the viewer:
+#   - The plan view (?view=plan, or P): the room drawn to scale, the door,
+#     the UPS on the floor beside the racks, and the clear space kept in
+#     front of them.
+#   - From the front: each rack's devices in their slots, the patch panels
+#     interleaved with the access switches in R3.
+#   - The networks: wan, core (firewalls and core switches), access (the
+#     access switches' uplinks), server (hosts to their switches), storage
+#     (iSCSI to the array), oob (management ports) and power.
+#   - Colour by role (?colorby=role): network, compute, storage and power.
+
+dc BR1 name="Regional office" site="Regional office, 2nd floor comms room"
+
+  room CR1 name="Comms room" layout=tiles tile=600mm tile_start=top-left outline=A1..F8 doors=F7 nogo=D3..F5
+    #~label E3..E5 "Working space"
+    #~label A1..A2 "Split A/C 1"
+    #~label A7..A8 "Split A/C 2"
+
+    row R name="Racks" facing=south footprint=600x1000mm
+
+      rack R1 name=R1 asset=BR1-CR1-R1 u=42 grid=C3 label="Carriers and core"
+        node pp-f at=42 role=patch-panel name="Fibre panel, to the floor closets" ports=24x10
+        node isp1 at=41 role=router name="ISP 1 router, fibre" +switch
+        node isp2 at=40 role=router name="ISP 2 router, cellular" +switch
+        node [39] id=cm-u{id} at={id} role=cable-manager name="Cable manager"
+        node fw1 at=38 role=firewall name="Firewall A" model=edge-firewall +switch
+        node fw2 at=37 role=firewall name="Firewall B (HA)" model=edge-firewall +switch
+        node [36] id=cm-u{id} at={id} role=cable-manager name="Cable manager"
+        node core1 at=35 role=core name="Core switch 1" model=core-48x25g +switch
+        node core2 at=34 role=core name="Core switch 2" model=core-48x25g +switch
+        node [21..33] id=blank-u{id} at={id} role=blank name="Blank 1U"
+        node pdu-a at=1 u=1 role=pdu name="Rack PDU A (horizontal)"
+        node [2..20] id=blank-u{id} at={id} role=blank name="Blank 1U"
+
+      rack R2 name=R2 asset=BR1-CR1-R2 u=42 grid=C4 label="Servers"
+        node tor1 at=42 role=tor name="Server switch 1" model=tor-24x25g +switch
+        node tor2 at=41 role=tor name="Server switch 2" model=tor-24x25g +switch
+        node [40] id=cm-u{id} at={id} role=cable-manager name="Cable manager"
+        node [33..39] id=blank-u{id} at={id} role=blank name="Blank 1U"
+        node kvm at=32 role=console name="Console drawer (KVM)"
+        node [26..30x2] id=host{i} at={id} u=2 role=server name="Virtualisation host {i}" model=2u-2s-server cores=64 ram_gb=768
+        node [24..25] id=blank-u{id} at={id} role=blank name="Blank 1U"
+        node array at=20 u=4 role=storage name="Storage array, 2 controllers, 24 SSD" model=array-2u24-x2
+        node backup at=16 u=4 role=backup name="Backup appliance" model=backup-4u
+        node [3..15] id=blank-u{id} at={id} role=blank name="Blank 1U"
+        node pdu-a at=1 u=2 role=pdu name="Rack PDU (horizontal)"
+
+      rack R3 name=R3 asset=BR1-CR1-R3 u=42 grid=C5 label="Desk patching"
+        node [27..42x3] id=pp{i} at={id} role=patch-panel name="Patch panel {i}, 48 outlets" ports=48x1
+        node [26..41x3] id=acc{i} at={id} role=access name="Access switch {i}, 48 x 1G PoE+" model=access-48poe +switch
+        node [25..40x3] id=cm-u{id} at={id} role=cable-manager name="Cable manager"
+        node [2..24] id=blank-u{id} at={id} role=blank name="Blank 1U"
+        node pdu-a at=1 u=1 role=pdu name="Rack PDU (horizontal)"
+
+    ups UPS1 role=ups label="10 kVA" model=ups-10kva-tower grid=B7 footprint=1x2 kva=10 runtime_min=18
+
+# ---- networks ------------------------------------------------------------
+
+net wan     label="Internet lines"        color=#e0a33a gbps=1
+net core    label="Core, 25G"             color=#ff7f50 gbps=25
+net access  label="Access uplinks, 10G"   color=#4fa3ff gbps=10
+net server  label="Server network, 25G"   color=#22b8cf gbps=25
+net storage label="iSCSI storage, 25G"    color=#c58af9 gbps=25
+net oob     label="Management (BMC, UPS card)" color=#8b93a7 style=dashed gbps=1
+net power   label="Power, from the UPS"   color=#c94f4f style=dashed traffic=no
+
+link wan     role=router role=firewall
+link core    role=firewall role=core
+link core    role=core mode=mesh
+link core    role=tor role=core
+link access  role=access role=core
+link server  role=server role=tor
+link storage role=storage|role=backup role=tor
+link oob     role=server|role=storage|role=backup|role=ups role=core gbps=1
+link power   role=ups role=pdu
