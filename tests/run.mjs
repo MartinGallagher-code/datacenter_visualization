@@ -3360,12 +3360,17 @@ const segsOf = (cache, net) => {
           layout(m.root, undefined, { plan });
           if (JSON.stringify(r.box) !== want) wrong.push(`${said}: drawn at ${JSON.stringify(r.box)} ${plan ? 'from above' : 'from the front'}, not ${want}`);
         }
+        // And on paper: everything Export plan (and dcplan) draws for it --
+        // its outline, its front bar, its name -- is what it draws for its twin.
+        const paper = (mm) => JSON.stringify(floorPlan(mm, { date: '2026-12-09' }).sheets.map((sh) => sh.items.filter((i) => i.key === 'D/H/r')));
+        const onPaper = paper(m);
+        if (onPaper !== paper(twin) || onPaper === '[[]]') wrong.push(`${said}: on paper ${onPaper}`);
         if (frontLeftOf(at.row, at.col, t.span.rows, t.span.cols, f, readAnchor(a), flipX, flipY).row !== t.tile.row
             || frontLeftOf(at.row, at.col, t.span.rows, t.span.cols, f, readAnchor(a), flipX, flipY).col !== t.tile.col) wrong.push(`${said}: frontLeftOf`);
       }
     }
   }
-  eq(wrong, [], 'every corner, facing and tile_start=: the rack covers its front-left twin\'s tiles, stands on its tile and is drawn where it is, from the front and from above');
+  eq(wrong, [], 'every corner, facing and tile_start=: the rack covers its front-left twin\'s tiles, stands on its tile and is drawn where it is, from the front, from above and on paper');
   eq(frontLeftOf(5, 5, 2, 3, null, readAnchor('back-right'), false, false), { row: 5, col: 5 }, 'frontLeftOf with no facing is the tile itself');
   eq(frontLeftOf(5, 5, 2, 3, 'south', null, false, false), { row: 5, col: 5 }, 'and with no anchor');
 
