@@ -25,7 +25,7 @@ it and a nine-line layout written from nothing, frame by frame. It is built
 from `site/` and published by `.github/workflows/pages.yml` on every push to
 `main`, with its pictures retaken each time.
 
-Current version **3.0.1** — see [CHANGELOG.md](CHANGELOG.md). One number
+Current version **3.1.0** — see [CHANGELOG.md](CHANGELOG.md). One number
 covers the viewer, the file formats and the tools; the formats are the
 compatibility promise, so a file that loads today loads on every later 3.x
 ([how a release is cut](docs/releasing.md)). 2.0.0 changed one thing from
@@ -593,13 +593,17 @@ convert a file.
   its racks stand on, and opens again where it was; a rack the filter hides
   leaves its tile empty. Cables, overlays and search work as anywhere else,
   and a cable joins a rack where it stands.
-- **One rack per tile.** A second rack on a tile already taken is reported,
-  naming both racks and the tile: the first listed keeps it. A rack with a
-  [`footprint=`](#how-big-tile-and-footprint) takes every tile it covers,
-  and a [device standing on the floor](#equipment-on-the-floor-a-device-at-its-tile) takes its tiles the same way.
+- **Racks may share a tile where they fit, but never overlap.** A rack
+  with no [`footprint=`](#how-big-tile-and-footprint) fills its tile, so a
+  second rack on it is reported, naming both racks and the tile: the first
+  listed keeps it. Two smaller than a tile may stand on one side by side,
+  and a row of 800 mm racks closes up end to end on 600 mm tiles (see
+  [Racks that share a tile](#racks-that-share-a-tile-and-flushmagnetic)).
+  A [device standing on the floor](#equipment-on-the-floor-a-device-at-its-tile)
+  takes its place the same way.
 - **What cannot stand on a tile is drawn beside the grid**, to its right,
-  and reported: a rack with no `grid=` or one that cannot be read, the
-  second rack on a tile, and anything else in the room that holds no rack
+  and reported: a rack with no `grid=` or one that cannot be read, a rack
+  that fits nowhere in its tiles beside what stands there, and anything else in the room that holds no rack
   on a tile (a row whose racks have no values is drawn there whole, as a
   row, and a device that gives no tile is drawn there without a word).
 - Each problem is one warning on its line: a `grid=` that is not letters and
@@ -861,21 +865,34 @@ put the real sizes in:
   its right). R154, 1070 mm deep, has its back on the top edge of Q154 and
   leaves 130 mm of R154 in front of it, whatever corner `tile_start=` names.
   [`flush=`](#where-in-its-tiles-a-rack-stands-flush) puts it against the
-  other side, or its front on the near edge, instead.
+  other side, or its front on the near edge, instead, and a rack listed
+  before it on a tile it shares stops it short of the edge.
   One that does not face is drawn from the corner of its tile nearest A1.
   The grid reaches as far as the farthest footprint, a closed row covers
   its racks' footprints, and a rack drawn beside the grid (it has no tile)
   is drawn at its footprint there too.
-- **One rack per tile counts every tile a footprint covers.** A rack whose
-  footprint reaches a tile that a rack listed before it already stands on or
-  covers is reported once, naming both racks and the first such tile, and is
-  drawn beside the grid; the first listed keeps all its tiles.
-- **The front view does not change.** A rack still stands on its own tile
-  (its front-left tile, where it faces), as wide as every rack, and the
-  other tiles its footprint covers stay empty
-  there; the grid from the front is as big as the racks' own tiles, as
-  before. The one thing a footprint changes from the front is that a rack
-  whose footprint overlaps another's is drawn beside the grid, in both views.
+- **What may not happen is two racks overlapping.** A footprint in whole
+  tiles fills them, so nothing else fits there; one in real units, or part
+  of a tile, leaves floor another rack may stand on (see
+  [Racks that share a tile](#racks-that-share-a-tile-and-flushmagnetic)). A
+  rack that fits nowhere in its tiles beside what was listed before it is
+  reported once, naming it, its tiles and what stands there, and is drawn
+  beside the grid; the first listed keeps its place.
+- **From the front a rack is as wide as it really stands along its line**
+  (3.1.0). It stands in the line of its own tile (its front-left tile,
+  where it faces), at its real place along it: a rack one tile across is
+  drawn exactly as it always was, a rack 800 mm across on 600 mm tiles a
+  third wider, one two tiles across two tiles wide, and two 300 mm racks
+  sharing a tile each half as wide, side by side. Its devices are laid out
+  to that width. Along the line means across the page: for a rack facing
+  north or south that is its width, and for one facing east or west its
+  depth. The grid from the front reaches every tile a footprint covers
+  along its line, and no further down the page than the racks' own tiles.
+  Two racks that share a tile one behind the other, front and back, stand
+  at the same place along the line, so from the front one is drawn over the
+  other; from above and on paper they stand apart. Before 3.1.0 every rack
+  was drawn one rack wide on its own tile, and the other tiles of its
+  footprint were left empty from the front.
 - A rack with no `footprint=`, its own or from above, covers one tile. Each
   problem is one warning on its line, and the value is ignored (the room
   has no scale bar; the rack covers one tile): a `tile=` that is not a
@@ -975,10 +992,11 @@ into. `facing=` says it, on a rack or once on its row:
   from above, in the gap where their empty lines are drawn: an empty row of
   tiles is a band as tall as a line of racks between the rows' frames either
   side, and an empty column a band one rack wide, as tall as the lines of
-  racks along it. From the front a rack stands only on its own tile, so the
-  band reaches as far along as the racks either side stand, not as far as
-  their footprints; which aisle is hot and which cold is still the floor's,
-  footprints and all.
+  racks along it. From the front a rack stands in the line of its own tile,
+  as wide as it really is along it, so the band across the page reaches as
+  far along as the racks either side reach, and the band down the page as
+  far as the lines their own tiles are in; which aisle is hot and which cold
+  is still the floor's, footprints and all.
 - **The inspector shows a rack's front**: `front  south: its bottom edge
   from above · from row R`, naming the line it takes it from when that is
   not its own.
@@ -1012,7 +1030,11 @@ edge, so the floor it leaves is in front of it and on its right.
   its tiles, seen from its face**: `left` or `right`, `front` or `back`, or
   one of each with `-` or `,` between them, either way round:
   `flush=front-right`. Without it a rack stands on its back and its left
-  side, as above. Left and right are the rack's own, looking at its face,
+  side, as above. It stands as far towards that side and that end as it
+  fits: against the edge of its tiles, or against a rack listed before it
+  that shares one of them, whichever it meets first (see
+  [Racks that share a tile](#racks-that-share-a-tile-and-flushmagnetic)).
+  Its end is settled before its side. Left and right are the rack's own, looking at its face,
   as its front-left tile is: facing south, `flush=right` stands it against
   the east edge of its tiles and leaves the floor to its west; facing north,
   against the west edge; facing east, the top edge; facing west, the bottom
@@ -1029,9 +1051,9 @@ edge, so the floor it leaves is in front of it and on its right.
   may any value; a rack whose own line gives `flush=` takes none of its
   model's.
 - **Only where a rack stands in its tiles moves.** The tiles it covers, its
-  front-left tile, one rack per tile, the hot and cold aisles and the front
-  view are all as they were, and a rack that fills its tiles exactly does not
-  move at all. A file with no `flush=`, or with `flush=left`, `back` or
+  front-left tile and the hot and cold aisles are all as they were, and a
+  rack that fills its tiles exactly does not move at all. From the front it
+  moves along its line as it does from above. A file with no `flush=`, or with `flush=left`, `back` or
   `back-left`, draws exactly as before. [On paper](#on-paper-the-floor-plan-as-a-drawing-dxf-pdf-and-svg)
   a rack stands where the plan view draws it.
 - **It needs `facing=`.** Left and front mean nothing with no face to see
@@ -1040,15 +1062,85 @@ edge, so the floor it leaves is in front of it and on its right.
   once, on the line that wrote the `flush=`, naming the first rack that takes
   it there.
 - **The inspector shows it**, for a rack with a footprint: `flush  its front
-  and its right side on the edges of its tiles · flush=front from room Hall HC
-  · flush=right from row R`, naming each line a half comes from when it is
-  not the rack's own (its own is among its attributes).
+  and its right side · flush=front from room Hall HC · flush=right from row
+  R`, naming each line a half comes from when it is not the rack's own (its
+  own is among its attributes), and on the next line what each stands
+  against: `stands  its front against the edge of its tiles · its right side
+  against rack AI_HC_42_R156_74`.
 - A value that is not one of those words, or that names two sides or two
   ends, is reported on its line and ignored, as if it were not written: the
-  rack takes the next line's above it. On a line inside a rack, or on a
+  rack takes the next line's above it. `magnetic` is for the sides only:
+  written beside `left` or `right`, or twice, as if it were meant for the
+  front or back, it is reported and that one is passed over
+  (`flush=left-magnetic` stands the rack on its left side). On a line inside a rack, or on a
   device on the floor, it is reported and ignored; outside a tile room it
   draws nothing. A `#~detail` line may not set it, and `dccompact` keeps it
   on its line.
+
+#### Racks that share a tile, and `flush=magnetic`
+
+Racks on a real floor do not always line up with its tiles. Two racks may
+stand on one tile where they fit, and a row of racks a little wider than a
+tile closes up end to end, whatever the tile lines (3.1.0):
+
+```
+  room H layout=tiles tile=600mm
+    row R facing=south footprint=800x1070mm flush=left
+      rack r1 grid=R10    # 0 to 800 mm from the west edge of tile 10
+      rack r2 grid=R11    # shares tile 11 with r1, stops against it: 800 to 1600
+      rack r3 grid=R12    # stops against r2: 1600 to 2400
+      rack r4 grid=R14    # its tile's edge and r3's side are one line: 2400 to 3200
+```
+
+- **Each rack's `grid=` is the tile its front-left corner falls in**, and it
+  stands as far towards the side and end its
+  [`flush=`](#where-in-its-tiles-a-rack-stands-flush) names as it fits within
+  its tiles: against their edge, or against a rack listed before it,
+  whichever it meets first. r2's tiles are 11 and 12, and r1 already stands
+  on the first 200 mm of 11, so r2 stops against r1. Where the rack and the
+  edge of its tiles are one line, as for r4, it is the rack it stands
+  against. Its end (its back, unless `flush=` says `front`) is settled
+  before its side, so a row keeps its backs on one line.
+- **The order racks are listed in decides who yields**, as it decides who
+  keeps a tile: the first listed keeps its place, and a rack placed after it
+  moves round it. List a row from the side it is flush with. Listed the
+  other way (r4, r3, r2, r1 above), r3 stands at the edge of tile 12, so r2
+  has no room in tiles 11 and 12 and is reported and drawn beside the grid.
+- **Two racks smaller than a tile share it side by side**: two
+  `footprint=300x600mm` racks on one 600 mm tile each take half of it. A
+  third is reported, naming the two already there.
+- **[Devices on the floor](#equipment-on-the-floor-a-device-at-its-tile)
+  share tiles the same way**: a CRAH a tile and a half across leaves room
+  for a 300 mm rack beside it on its second tile.
+- **`flush=magnetic` moves a rack along its sides towards the racks beside
+  it**, instead of to its left or right:
+  - a rack beside it on one side only: it stands against that rack;
+  - racks on both sides: it is centred between them;
+  - none: it is centred in its tiles.
+
+  Beside means a rack whose tiles touch or share its own along the line its
+  sides face, in the same line of tiles. That is decided by the tiles alone,
+  so the order the racks are listed in does not change which way a magnetic
+  rack moves: two magnetic racks in neighbouring tiles each move towards the
+  other and meet, whichever is listed first. Each goes only as far as its
+  own tiles let it, so one whose neighbour is further off stands against
+  the edge of its tiles, towards it.
+- **It is for the sides only.** The end is `front` or `back` as ever (`back`
+  unless it says), so `flush=magnetic,front` is a value, and each half
+  inherits on its own: a row's `flush=magnetic` keeps the end its room says.
+- **A magnetic rack is placed after every other rack in its room**, since
+  where it goes depends on the racks beside it; magnetic racks that share a
+  tile settle together. One that fits nowhere is reported, as any rack is.
+- **The inspector says where it went**: `stands  its back against the edge
+  of its tiles · its sides magnetic: centred between rack r1 on its left and
+  rack r3 on its right`, or which rack it moved towards and whether it
+  reached it.
+- **A file whose racks never share a tile draws exactly as before** from
+  above, [on paper](#on-paper-the-floor-plan-as-a-drawing-dxf-pdf-and-svg) and
+  in the hot and cold aisles: a tile any rack covers is not empty, however
+  little of it the rack stands on. Before 3.1.0 any rack on a tile another
+  rack covered was reported and drawn beside the grid, however small the
+  two were.
 
 #### Which corner its tile is: `anchor=`
 
@@ -1082,7 +1174,7 @@ Q154 to R155, exactly as `rack a grid=R154` does with no `anchor=`.
   would run off the floor from the corner named is reported, naming the
   corner, and the rack covers the one tile its line gives.
   [`shift=`](#moving-what-is-on-the-floor-shift) moves the rack as a whole,
-  and one rack per tile counts every tile it covers, as ever.
+  and what may share its tiles is worked out from every tile it covers, as ever.
 - **On a row, a room, the dc or any line above a rack, it is every rack's
   beneath it** that does not give its own: the nearest line wins, and a
   rack's own line wins over them all, as for `facing=`. A
@@ -1137,7 +1229,7 @@ cold aisle in row C.
 - **Shifts add up**: a rack moves by its own `shift=` and that of every line
   above it, up to its room's. `shift=` is not inherited as other attributes
   are, so a row's does not appear among its racks' own.
-- **Everything that uses the tile follows**: one rack per tile and the tiles a
+- **Everything that uses the tile follows**: which racks share a tile and the tiles a
   footprint covers, the floor's columns, doors and no-go tiles, the plan view,
   the front view, hot and cold aisles, and the drawing
   [Export plan](#on-paper-the-floor-plan-as-a-drawing-dxf-pdf-and-svg) and
@@ -1243,12 +1335,14 @@ nothing under it:
   `footprint=` gives it to every device of that model.
 - **From above it is a block covering its footprint**, as a rack is: its
   name, and the readings of what is loaded onto it, painted across it.
-- **From the front it is a cabinet standing on its tile**, as wide as a
-  rack and as tall as its `u=` (42 U when it gives none), on the floor of
-  its line of racks.
-- **It takes its tiles as a rack does.** A rack or device on a tile already
-  taken is reported, naming both and the tile, and drawn beside the grid:
-  one rack or device per tile. It is reported on a column, a door or a tile
+- **From the front it is a cabinet standing on its tile**, as wide as its
+  footprint along its line (a rack's width when it covers one tile) and as
+  tall as its `u=` (42 U when it gives none), on the floor of its line of
+  racks.
+- **It takes its place as a rack does.** It may share a tile with a rack or
+  another device where they fit, standing at the corner of its tiles
+  nearest tile A1 as far as it fits; one that fits nowhere is reported,
+  naming what stands there, and drawn beside the grid. It is reported on a column, a door or a tile
   kept clear, or outside the outline, as a rack is.
 - **A device that gives no tile is drawn beside the grid**, as it always
   was, and nothing is said about it. A device in a rack still has no tile

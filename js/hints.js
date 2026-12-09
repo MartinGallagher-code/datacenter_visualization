@@ -15,7 +15,7 @@
 // layout= takes, the corners tile_start= takes, the sides facing= names, the
 // sides and ends flush= names and the levels a tray's level= takes: the
 // parser's own lists, so the two cannot drift.
-import { ANCHORS, DETAIL_REFUSED, FACINGS, FLUSH_DEPTHS, FLUSH_SIDES, LAYOUTS, TILE_STARTS, TRAY_LEVELS } from './parse.js';
+import { ANCHORS, DETAIL_REFUSED, FACINGS, FLUSH_DEPTHS, FLUSH_MAGNETIC, FLUSH_SIDES, LAYOUTS, TILE_STARTS, TRAY_LEVELS } from './parse.js';
 
 const KINDS = [
   ['dc', 'the root'],
@@ -66,7 +66,7 @@ const ELEMENT_KEYS = [
   ['footprint=', 'the floor a rack (or a device outside any rack) covers in a layout=tiles room, wide then deep seen from its face: footprint=1x2 tiles, 2.25x1 (part of a tile), or footprint=600x1200mm; on a row or room, every rack’s in it that gives none'],
   ['facing=', 'which way a rack’s front is from above: north, south, east or west (up, down, right, left on the page); on a row, every rack in it'],
   ['anchor=', 'which corner of a facing rack its grid= tile is, seen from its face: front-left (the default, NetBox’s), front-right, back-left or back-right; on a row, room or dc, every rack beneath'],
-  ['flush=', 'which side and end of a facing rack smaller than its tiles stand on their edges, seen from its face: left (the default) or right, back (the default) or front, or one of each, as flush=front-right; on a row, room or dc, every rack beneath, each half its own'],
+  ['flush=', 'which side and end of a facing rack smaller than its tiles it stands towards, seen from its face, as far as it fits -- against the edge of its tiles or the rack before it: left (the default) or right, back (the default) or front, or one of each, as flush=front-right; magnetic for its sides moves it towards the racks beside it; on a row, room or dc, every rack beneath, each half its own'],
   ['shift=', 'moves every rack and device beneath it in a layout=tiles room by whole tiles: shift=north, shift=west:2, shift=north,west -- for an inventory whose tiles are a whole tile or more off'],
   ['extent=', 'how big a layout=tiles room is, as two corner tiles: extent=A1..Z40 -- drawn that big, walls round it, whatever stands in it'],
   ['outline=', 'the shape of a layout=tiles room’s floor, as the rectangles of tiles it is: outline=A1..Z20,A21..M40'],
@@ -140,7 +140,9 @@ const FOOTPRINTS = ['1x2', '2x2', '600x1200mm', '800x1200mm', '24x48in'];
 // One tile each way, then the forms with a count and with two directions.
 const SHIFTS = [...FACINGS, 'north:2', 'north,west'];
 // A side, an end, or one of each (DV-038).
-const FLUSHES = [...FLUSH_SIDES, ...FLUSH_DEPTHS, ...FLUSH_DEPTHS.flatMap((d) => FLUSH_SIDES.map((s) => `${d}-${s}`))];
+// The sides may be magnetic (DV-041), the ends never.
+const FLUSH_SIDE_WORDS = [...FLUSH_SIDES, FLUSH_MAGNETIC];
+const FLUSHES = [...FLUSH_SIDE_WORDS, ...FLUSH_DEPTHS, ...FLUSH_DEPTHS.flatMap((d) => FLUSH_SIDE_WORDS.map((s) => `${d}-${s}`))];
 const PERIMETERS = ['1', '2', '3'];
 const TRAY_WIDTHS = ['300mm', '450mm', '600mm', '12in'];   // the usual cable-tray widths
 const SPEEDS = ['1', '10', '25', '40', '100', '200', '400', '800'];   // common port speeds, Gb/s
@@ -467,7 +469,7 @@ const REFERENCE = [
     ['room DH1 spread=yes', 'each row as wide as the room, its racks spaced evenly from edge to edge; inherited by all beneath'],
     ['spread=no', 'not this one or anything beneath it (spread=yes further down turns it on again)', true],
   ]],
-  ['Floor tiles', 'A room with layout=tiles stands each rack, and each device outside a rack, at its floor tile; empty tiles and empty rows of tiles are gaps. None of these inherit but facing=, flush= and anchor=, a row’s footprint= is its racks’, shift= adds up from the room down, and layout=tiles, tile_start= and tile= on a line above rooms reach every room beneath it.', [
+  ['Floor tiles', 'A room with layout=tiles stands each rack, and each device outside a rack, at its floor tile; empty tiles and empty rows of tiles are gaps. Racks may share a tile where they fit, but never overlap: the first listed keeps its place. None of these inherit but facing=, flush= and anchor=, a row’s footprint= is its racks’, shift= adds up from the room down, and layout=tiles, tile_start= and tile= on a line above rooms reach every room beneath it.', [
     ['room HC42 layout=tiles', 'racks by floor tile: the room is as big as its outermost racks'],
     ['dc B42 layout=tiles tile_start=bottom-right tile=600mm', 'every room in the site a tile room, A1 bottom right, 600 mm tiles: on the dc line, or any line above rooms; a room’s own wins'],
     ['room OFFICE layout=rows', 'not this room: drawn as its file lists it, though a line above it says layout=tiles'],
@@ -488,6 +490,8 @@ const REFERENCE = [
     ['anchor=front-right', 'or front-left (the default), back-left, back-right; on a row, room or dc, every rack beneath; a rack’s own wins', true],
     ['row R facing=south footprint=800x1000mm flush=right', 'each rack in row R against the right edge of its tiles, seen from its face, the floor it leaves on its left; its back still on the far edge'],
     ['flush=front-right', 'or left, right, front, back, or one of each: its front on the near edge instead of its back; each half inherits on its own, from the rack’s line up', true],
+    ['row R facing=south footprint=800x1070mm flush=left', 'on 600 mm tiles, racks at grid=R10, R11, R12 and R14 close up end to end: each stops against the rack before it, sharing its tile, or the edge of its own tiles, whichever it meets first'],
+    ['flush=magnetic', 'its sides only: against the rack beside it, centred between two, centred in its tiles with none -- decided by the racks’ tiles, not the order they are listed in; flush=magnetic,front for its front on the near edge', true],
     ['row T facing=north', 'facing row R across an empty row of tiles: that row is a cold aisle (backs both to it: a hot one)'],
     ['row S facing=north shift=west', 'every rack in row S drawn one tile west of the tile its line gives: for an inventory a tile off'],
     ['shift=north:2,west', 'two tiles north and one west, on the page as drawn; a rack’s own shift= adds to its row’s and its room’s', true],

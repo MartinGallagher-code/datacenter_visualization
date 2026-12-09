@@ -12,6 +12,62 @@ command-line tools**. A file that loads today loads on every later 1.x. The
 JavaScript modules are internal: they are read, forked and patched freely, but
 their shapes are not a promise.
 
+## 3.1.0 — 2026-12-09
+
+DV-041: racks may share a tile where they fit, and `flush=magnetic` moves a
+rack towards the racks beside it. `flush=` stands a rack against the racks
+placed before it as well as the edges of its tiles, and from the front a
+rack is drawn at its real width and place along its line. Nothing that read
+before reads differently; what changes is drawn, and only
+where racks share a tile or are wider than one: **one example changes**,
+CRAH1 and CRAH2 in `examples/tiles.dc`, which are two tiles wide and are
+now drawn two tiles wide from the front. Every other example lays out
+exactly as on 3.0.1, from the front, from above and in Export plan.
+
+- **Racks may share a tile** where their outlines fit, touching allowed;
+  what may not happen is two outlines overlapping. Two 300 mm racks stand
+  side by side on one 600 mm tile, and a row of 800 mm racks on 600 mm
+  tiles closes up end to end. The rack listed first keeps its place; one
+  that fits nowhere in its tiles is reported once, naming every rack
+  already there, and drawn beside the grid, as a rack on a taken tile
+  always was. Before, any rack on a tile another rack covered was reported
+  and drawn beside the grid, however small the two were.
+- **`flush=` stands a rack as far to the side and end it names as it
+  fits**: against the edge of its tiles, or against a rack placed before it,
+  whichever it meets first. Its end is settled before its side, so a row
+  keeps its backs on one line. Where the rack and the edge of its tiles are
+  one line, it is the rack it stands against, and the inspector names it.
+- **`flush=magnetic`**, for a rack's sides only: with a rack beside it on
+  one side it stands against it, with racks on both sides it is centred
+  between them, with none it is centred in its tiles. Which racks are
+  beside it is found by their tiles, so the order of the file does not
+  change which way it moves, and two magnetic racks on neighbouring tiles
+  meet whichever is listed first. A magnetic rack is placed after every
+  other rack in its room. It inherits as the rest of `flush=` does, each
+  half on its own. Written where a front or back goes (`flush=left-magnetic`,
+  or twice) it is reported, and the rest of the value is used.
+- **Devices on the floor share tiles as racks do**: a CRAH half a tile
+  wide and a 300 mm rack stand side by side on one tile.
+- **From the front, a rack or a device on the floor is as wide as it really
+  stands along its line, at its real place on it** (the owner's decision):
+  the 800 mm row end to end, each a third wider than a tile; two half-tile
+  racks side by side, each half as wide; a footprint two tiles across two
+  tiles wide. A rack one tile across is drawn exactly as before. Two racks
+  that share a tile one behind the other are at the same place along their
+  line, so from the front one is drawn over the other.
+- **The inspector has a new row, `stands`**, saying what a rack stands
+  against: `its back against the edge of its tiles · its left side against
+  rack r3`, or, for a magnetic one, which racks beside it it moved towards
+  and where that left it.
+- **One place, three views.** Where a rack stands in its tiles is worked
+  out once, as its room is read (`js/stand.js`), and the plan view, the
+  front view, Export plan and `dcplan` all draw it there.
+- Not changed: which tiles a rack covers, `anchor=`, `shift=`, the hot and
+  cold aisles, and every warning that is not about two racks on one tile.
+  The warning for a rack that fits nowhere now reads `racks and devices may
+  share a tile, but not overlap, and it fits nowhere in its tiles` where it
+  read `one rack per tile` (or `one rack or device per tile`).
+
 ## 3.0.1 — 2026-12-09
 
 DV-042: **a project site** that runs the viewer itself on six of the

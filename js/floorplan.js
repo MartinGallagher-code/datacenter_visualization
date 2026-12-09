@@ -28,7 +28,7 @@
 // about the paper -- text, line weights, gaps -- are given in paper mm and
 // multiplied by the scale where they are placed.
 
-import { TILE_MM, flushOf, tileRowLetters } from './parse.js';
+import { TILE_MM, tileRowLetters } from './parse.js';
 import { tileAisles, wallsOf } from './layout.js';
 import { bandOf, longestRun, outlineOf, trayPath } from './trays.js';
 import { VERSION } from './version.js';
@@ -541,18 +541,15 @@ function drawRoom(d, ox, oy, n, add) {
   }
 
   // The racks, each its footprint at its real size on the tiles it covers,
-  // against the edges of them flushOf says: its back and its left side, seen
-  // from its face, for a rack that says which way it faces (DV-033), or the
-  // end and side its flush= names (DV-038); the corner nearest tile A1
-  // otherwise -- as the plan view draws it.
+  // where the parser stood it in them (el.spot, stand.js, DV-041): against
+  // the edges flush= names or the racks before it, or between the racks
+  // beside it -- as the plan view draws it.
   const footprint = (el) => {
     const { r0, c0, r1, c1 } = el.cover;
-    const w = (el.span ? el.span.w : 1) * T;
-    const h = (el.span ? el.span.d : 1) * T;
+    const s = el.spot || { x: 0, y: 0, w: el.span ? el.span.w : 1, h: el.span ? el.span.d : 1 };
     const x = X(pageCol(t.flipX ? c1 : c0));
     const y = Y(pageRow(t.flipY ? r1 : r0));
-    const f = el.kind === 'rack' ? flushOf(el.facing, t.flipX, t.flipY, el.flush) : flushOf(null, t.flipX, t.flipY);
-    return { x: f.right ? x + (c1 - c0 + 1) * T - w : x, y: f.bottom ? y + (r1 - r0 + 1) * T - h : y, w, h };
+    return { x: x + s.x * T, y: y + s.y * T, w: s.w * T, h: s.h * T };
   };
   const named = (el, b, layer, second = '') => {
     const s = el.name || el.id;

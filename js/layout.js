@@ -3,7 +3,7 @@
 
 // Geometry. Turns the element tree into absolute world-space boxes.
 
-import { NUMBERS, flushOf, intAttr, tileRowLetters } from './parse.js';
+import { NUMBERS, intAttr, tileRowLetters } from './parse.js';
 import { bandOf, longestRun, outlineOf, trayPath } from './trays.js';
 //
 // Layout is recomputed whenever collapse state or the visibility predicate
@@ -60,6 +60,10 @@ function visibleChildren(el, isVisible) {
 }
 
 function measure(el, isVisible) {
+  // How wide a rack on a tile is drawn from the front (DV-041), for this
+  // rack only: what tileLayout set just before measuring it, or RACK_W.
+  const wide = frontWide;
+  frontWide = 0;
   if (el.footprint) el.footprint = false;
   // In a tile room seen from above, a rack is the square it stands on, and
   // so is a device standing on a tile of its own (DV-024).
@@ -101,8 +105,9 @@ function measure(el, isVisible) {
       h = labelOf('rack') + (el.uHeight || 42) * U_PX + padOf('rack') * 2;
     }
     // w= is its width the same way, on the same scale: a device is exactly
-    // that wide; a collapsed container keeps its compact size.
-    const w = !el.children.length && widthOf(el) ? widthOf(el) * U_PX : c.w;
+    // that wide; a collapsed container keeps its compact size. A rack on its
+    // tile, seen from the front, is as wide as it stands along its line.
+    const w = !el.children.length && widthOf(el) ? widthOf(el) * U_PX : (el.kind === 'rack' && wide) || c.w;
     el.box = { x: 0, y: 0, w, h };
     return;
   }
@@ -119,7 +124,7 @@ function measure(el, isVisible) {
   if (el.kind === 'rack') {
     // Children sit in fixed U slots; the rack's height is its declared capacity.
     const inner = (el.uHeight || 42) * U_PX;
-    const w = RACK_W;
+    const w = wide || RACK_W;
     for (const child of kids) {
       const at = child.uAt || 1;
       const size = child.uSize || 1;
@@ -483,6 +488,7 @@ const PLAN_LEAD = LABEL.row + PAD.row;    // above the first line: its rows' ban
 export const PLAN_PITCH = RACK_W + PLAN_GAP;   // one tile from above, either way
 
 let planView = false;   // this layout draws tile rooms from above
+let frontWide = 0;      // the width the next rack measured is drawn at, from the front (DV-041); 0 for RACK_W
 let planDepth = 0;      // > 0 while measuring inside such a room
 
 // Tiling turned off in the viewer (DV-039) lays every tile room out in rows,
@@ -719,12 +725,14 @@ function tileLayout(room, kids, isVisible, plan) {
   };
   let tallest = 0;
   // From above a rack covers every tile of its footprint (DV-022); from the
-  // front it stands on its own tile, as it always did. So does a device on
-  // the floor (DV-024), which from the front is a cabinet as tall as its u=.
+  // front it stands in the line of its own tile, as wide as it really is
+  // along it (DV-041): every tile its footprint covers along the line. So
+  // does a device on the floor (DV-024), which from the front is a cabinet
+  // as tall as its u=.
   const stand = (el) => {
-    const { row, col } = el.tile;
+    const { row } = el.tile;
     if (plan) reach(el.cover.r0, el.cover.c0, el.cover.r1, el.cover.c1);
-    else reach(row, col, row, col);
+    else reach(row, el.cover.c0, row, el.cover.c1);
   };
   for (const rack of t.racks) {
     stand(rack);
@@ -768,20 +776,28 @@ function tileLayout(room, kids, isVisible, plan) {
     x: gridX + (t.flipX ? colMax - col : col - colMin) * colPitch,
     y: gridY + (t.flipY ? rowMax - row : row - rowMin) * rowPitch,
   });
-  // The top-left corner of a rack `w` x `h` seen from above, on the tiles its
-  // footprint covers (parse.js coverFrom): against the edges of them that
-  // flushOf says -- its back and its left side, seen from its face, for a
-  // rack that says which way it faces (DV-033), or the end and side its
-  // flush= names (DV-038); the corner nearest tile A1 otherwise. A footprint
-  // smaller than its tiles leaves the rest as floor.
-  const planAt = (el, w, h) => {
+  // The top-left corner of a rack seen from above, on the tiles its
+  // footprint covers (parse.js coverFrom): where the parser stood it in them
+  // (el.spot, stand.js, DV-041) -- against the edges flush= names, or the
+  // racks before it, or between the racks beside it. A footprint smaller
+  // than its tiles leaves the rest as floor.
+  const spotOf = (el) => el.spot || { x: 0, y: 0, w: 1, h: 1 };
+  const planAt = (el) => {
     const { r0, c0, r1, c1 } = el.cover;
     const cell = cellOf({ row: t.flipY ? r1 : r0, col: t.flipX ? c1 : c0 });
-    const f = el.kind === 'rack' ? flushOf(el.facing, t.flipX, t.flipY, el.flush) : flushOf(null, t.flipX, t.flipY);
-    return {
-      x: f.right ? cell.x + (c1 - c0 + 1) * colPitch - colGap - w : cell.x,
-      y: f.bottom ? cell.y + (r1 - r0 + 1) * rowPitch - rowGap - h : cell.y,
-    };
+    const s = spotOf(el);
+    return { x: cell.x + s.x * colPitch, y: cell.y + s.y * rowPitch };
+  };
+  // Where a rack or a device on the floor stands from the front (DV-041):
+  // in the line of its own tile, at its real place along it and as wide as
+  // it really is -- a rack one tile across exactly as it always was, on its
+  // tile, RACK_W wide; two that share a tile side by side, each as wide as
+  // it is; an 800 mm row on 600 mm tiles end to end.
+  const frontOf = (el) => {
+    const { c0, c1 } = el.cover;
+    const cell = cellOf({ row: el.tile.row, col: t.flipX ? c1 : c0 });
+    const s = spotOf(el);
+    return { x: cell.x + s.x * colPitch, y: cell.y, w: Math.max(4, s.w * colPitch - colGap) };
   };
 
   const at = new Map();   // element -> its top-left corner, in the room's coordinates
@@ -805,18 +821,21 @@ function tileLayout(room, kids, isVisible, plan) {
   // grid, or null when nothing.
   const visit = (el) => {
     if (el.kind === 'rack' || el.tile) {
+      const front = !plan && el.tile ? frontOf(el) : null;
+      if (front) frontWide = front.w;
       measure(el, isVisible);
+      frontWide = 0;
       if (!el.tile) {
         beside.push(el);
         return null;
       }
-      // A device on the floor seen from the front: a cabinet on its tile,
-      // unless it holds what has to be laid out in it.
-      if (!plan && el.kind !== 'rack' && !el.shown.length) el.box = { x: 0, y: 0, w: RACK_W, h: deviceHeight(el) };
+      // A device on the floor seen from the front: a cabinet on its tile, as
+      // wide as its footprint along the line, unless it holds what has to be
+      // laid out in it.
+      if (front && el.kind !== 'rack' && !el.shown.length) el.box = { x: 0, y: 0, w: front.w, h: deviceHeight(el) };
       // Standing on the floor of its line, as racks in a row do; from above,
       // covering its tile, or every tile of its footprint.
-      const cell = cellOf(el.tile);
-      const spot = plan ? planAt(el, el.box.w, el.box.h) : { x: cell.x, y: cell.y + lineTop + lineH - el.box.h };
+      const spot = plan ? planAt(el) : { x: front.x, y: front.y + lineTop + lineH - el.box.h };
       at.set(el, spot);
       racks.push(el);
       return { x0: spot.x, y0: spot.y, x1: spot.x + el.box.w, y1: spot.y + el.box.h };
@@ -834,13 +853,13 @@ function tileLayout(room, kids, isVisible, plan) {
       for (const rack of tileRacksIn(el)) {
         if (plan) {
           const { w, h } = planSize(rack);
-          const p = planAt(rack, w, h);
+          const p = planAt(rack);
           ext = union(ext, { x0: p.x, y0: p.y, x1: p.x + w, y1: p.y + h });
           continue;
         }
-        const cell = cellOf(rack.tile);
-        const top = cell.y + lineTop;
-        ext = union(ext, { x0: cell.x, y0: top, x1: cell.x + RACK_W, y1: top + lineH });
+        const f = frontOf(rack);
+        const top = f.y + lineTop;
+        ext = union(ext, { x0: f.x, y0: top, x1: f.x + f.w, y1: top + lineH });
       }
       if (!ext) {
         measure(el, isVisible);
@@ -939,10 +958,13 @@ function tileLayout(room, kids, isVisible, plan) {
     // From the front (DV-026), each empty line of tiles is a gap as tall as a
     // line of racks, and each empty column one a rack wide: the band fills the
     // gap from the frames of the lines either side (or the columns), and runs
-    // as far along as the racks either side reach on their own tiles, since
-    // from the front no footprint covers more. The name is in the empty lines
+    // as far along as the racks either side reach: along a line, every tile
+    // their footprints cover, since from the front each is as wide as it
+    // really is (DV-041); down a column, the lines of their own tiles, which
+    // is all they stand in from the front. The name is in the empty lines
     // themselves. Counted from the front's own grid, which no footprint
-    // reaches past but an extent= or a device on the floor may (DV-024).
+    // reaches past across the page but an extent= or a device on the floor
+    // may (DV-024).
     // A line's place on the page, from the top of its row band to the
     // bottom of its padding; a column's, from a rack's left edge to its right.
     const lineAt = (i) => gridY + i * rowPitch;
@@ -951,7 +973,7 @@ function tileLayout(room, kids, isVisible, plan) {
     for (const a of tileAisles(t, { rowMin, rowMax, colMin, colMax })) {
       const across = a.along === 'x';
       const { from, to } = a;
-      const { start, end } = a.own;
+      const { start, end } = across ? a : a.own;
       let box;
       let name;
       if (across) {
