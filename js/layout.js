@@ -33,10 +33,13 @@ export const labelOf = (kind) => pick(LABEL, kind);
  * @param root       root element
  * @param isVisible  (el) => boolean; invisible elements are removed from the flow
  * @param plan       true: every layout=tiles room is drawn from above (DV-021)
+ * @param tiles      false: every layout=tiles room is laid out in rows, as if
+ *                   no line said layout=tiles (DV-039); plan then changes nothing
  * @returns          {w, h} of the root box
  */
-export function layout(root, isVisible = () => true, { plan = false } = {}) {
+export function layout(root, isVisible = () => true, { plan = false, tiles = true } = {}) {
   spreadSeen = false;
+  tilesOn = tiles !== false;
   planView = !!plan;
   planDepth = 0;
   measure(root, isVisible);
@@ -68,12 +71,16 @@ function measure(el, isVisible) {
   el.shown = kids;
   if (el.flow) el.flow = null;
   if (el.tileView) el.tileView = null;
+  // A cable tray's band round its room's walls (DV-032) is laid out only with
+  // its room's tiles, which never measure it: measured, it is a box in its
+  // room like any other, and outlined as one.
+  if (el.band) el.band = null;
   // Only a line that writes spread= can start it: it inherits from there.
   if (!spreadSeen && el.attrs.spread !== undefined && spreads(el)) spreadSeen = true;
 
   // A tile room with nothing in it yet whose line says how big its floor is
   // (DV-024) is that floor, drawn empty, not a stub.
-  if (el.tiles && (kids.length || (!el.children.length && el.tiles.floor && el.tiles.floor.shape))) {
+  if (tileRoom(el) && (kids.length || (!el.children.length && el.tiles.floor && el.tiles.floor.shape))) {
     measureTiles(el, kids, isVisible);
     return;
   }
@@ -228,7 +235,7 @@ export const spreads = (el) => {
  * it) its size, w= included, a closed container its compact size, and a
  * layout=tiles room its tiles.
  */
-const canWiden = (el) => el.kind !== 'rack' && !el.tiles && !el.collapsed
+const canWiden = (el) => el.kind !== 'rack' && !tileRoom(el) && !el.collapsed
   && Array.isArray(el.shown) && el.shown.length > 0;
 
 /**
@@ -242,7 +249,7 @@ const canWiden = (el) => el.kind !== 'rack' && !el.tiles && !el.collapsed
  * slot, and a tile room by tile, so neither is entered.
  */
 function spreadDown(el) {
-  if (el.kind === 'rack' || el.tiles) return;
+  if (el.kind === 'rack' || tileRoom(el)) return;
   const flow = el.flow;
   if (flow) {
     if (flow.grid) spreadCells(el, flow);
@@ -478,6 +485,15 @@ export const PLAN_PITCH = RACK_W + PLAN_GAP;   // one tile from above, either wa
 let planView = false;   // this layout draws tile rooms from above
 let planDepth = 0;      // > 0 while measuring inside such a room
 
+// Tiling turned off in the viewer (DV-039) lays every tile room out in rows,
+// as the same file with layout=tiles taken out would be. The file, and what
+// the parser made of it, are not changed, so a tile room is still one -- for
+// the inspector, Export plan and the next layout with tiling on -- and only
+// this decides whether it is laid out on its tiles. Every test of el.tiles
+// here goes through it.
+let tilesOn = true;
+const tileRoom = (el) => tilesOn && !!el.tiles;
+
 /**
  * A rack's size from above (DV-022): the square of its tile, or with a
  * footprint= as much of the floor as that says -- whole tiles touching, as
@@ -661,7 +677,7 @@ export function tileAisles(tiles, grid = null) {
 function tileRacksIn(el, out = []) {
   for (const child of el.children) {
     if (child.tile) out.push(child);
-    else if (child.kind !== 'rack' && !child.tiles) tileRacksIn(child, out);
+    else if (child.kind !== 'rack' && !tileRoom(child)) tileRacksIn(child, out);
   }
   return out;
 }
@@ -806,7 +822,7 @@ function tileLayout(room, kids, isVisible, plan) {
       return { x0: spot.x, y0: spot.y, x1: spot.x + el.box.w, y1: spot.y + el.box.h };
     }
     // A tile room of its own, or anything with nothing in it, has no tile.
-    if (el.tiles || !el.children.length) {
+    if (tileRoom(el) || !el.children.length) {
       measure(el, isVisible);
       beside.push(el);
       return null;

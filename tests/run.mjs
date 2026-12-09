@@ -2032,6 +2032,149 @@ const segsOf = (cache, net) => {
   }
 }
 
+// ----------------------------------------------------- tiling turned off (DV-039)
+// layout(root, isVisible, { tiles: false }) lays every layout=tiles room out
+// in rows, as the same text with layout=tiles taken out would be: every shown
+// element's box where that file puts it, no tile marks (tileView) and no
+// cable tray's band. The file and what the parser made of it are not changed,
+// so tiles: true -- the default -- draws the tiles again exactly as before,
+// and the plan view, which draws only tile rooms, has nothing to draw.
+{
+  const strip = (text) => text.replace(/[ \t]+layout=tiles\b/gi, '');
+  // Every shown element, in drawing order: its box, and whether it carries
+  // tile marks or a tray's band. What is hidden or closed away is not drawn.
+  const drawn = (m) => {
+    const out = [];
+    const walk = (el) => {
+      out.push([el.key, el.box && [el.box.x, el.box.y, el.box.w, el.box.h], !!el.tileView, !!el.band]);
+      for (const child of el.shown || []) walk(child);
+    };
+    walk(m.root);
+    return JSON.stringify(out);
+  };
+  const hall = readFileSync(join(root, 'examples/tiles.dc'), 'utf8');
+  const lines = (...l) => l.join('\n');
+  const cases = [
+    ['examples/tiles.dc', hall],
+    ['examples/labels.dc', readFileSync(join(root, 'examples/labels.dc'), 'utf8')],
+    ['tiles.dc with racks filtered out', hall, (el) => !/R15[46]/.test(el.id)],
+    ['tiles.dc with a row closed', hall, undefined, (m) => { m.all.find((el) => el.kind === 'row').collapsed = true; }],
+    ['layout=tiles on the dc line, inherited by both rooms', lines(
+      'dc D layout=tiles',
+      '  room A',
+      '    row R',
+      '      rack a1 u=42 tile_row=A tile_col=1',
+      '      rack a3 u=42 tile_row=A tile_col=3',
+      '    rack lone u=42',
+      '  room B',
+      '    rack b1 u=42 tile_row=B tile_col=2',
+      '    crah c1 u=40 tile_row=C tile_col=1',
+      '    tray T perimeter=1 width=300mm')],
+    ['a tile room in a tile room, with spread= and cell=', lines(
+      'dc D',
+      '  room A layout=tiles extent=A1:D6',
+      '    row R spread=yes',
+      '      rack a1 u=42 tile_row=A tile_col=1',
+      '      rack a3 u=42 tile_row=A tile_col=3 cell=2',
+      '    room inner layout=tiles',
+      '      rack z u=42 tile_row=A tile_col=1',
+      '  room plain spread=yes',
+      '    row S',
+      '      rack s1 u=42')],
+    ['spread=yes from the dc line, into a tile room', lines(
+      'dc D spread=yes',
+      '  room A layout=tiles',
+      '    row R',
+      '      rack a1 u=42 tile_row=A tile_col=1',
+      '    row Q',
+      '      rack q1 u=42 tile_row=C tile_col=4',
+      '      rack q2 u=42')],
+    ['spread=yes widening a tile room alone on its line, once it is in rows', lines(
+      'dc D spread=yes cols=1',
+      '  room A layout=tiles',
+      '    rack a1 u=42 tile_row=A tile_col=1',
+      '  room W',
+      '    row R',
+      '      rack w1 u=42',
+      '      rack w2 u=42',
+      '      rack w3 u=42',
+      '      rack w4 u=42',
+      '      rack w5 u=42')],
+    ['a tile room with nothing on its floor yet', lines('dc D', '  room A layout=tiles extent=A1:C3', '  room B', '    rack b u=42')],
+  ];
+  for (const [name, text, isVisible, prep] of cases) {
+    const read = (t) => {
+      const m = parseLayout(t);
+      if (prep) prep(m);
+      return m;
+    };
+    const m = read(text);
+    const rows = read(strip(text));
+    const warnings = JSON.stringify(m.warnings);
+    const rooms = m.all.filter((el) => el.tiles).map((el) => el.key);
+    ok(rooms.length > 0 && !rows.all.some((el) => el.tiles), `${name}: a tile room, and none once layout=tiles is taken out`);
+    layout(m.root, isVisible);
+    const tiled = drawn(m);
+    layout(m.root, isVisible, { tiles: true });
+    eq(drawn(m), tiled, `${name}: tiles: true is the default -- nothing moves`);
+    // From above and then from the front first, so what a tiled layout leaves
+    // on an element (a tray's band, a rack's footprint) is there to be cleared.
+    layout(m.root, isVisible, { plan: true });
+    layout(m.root, isVisible, { tiles: false });
+    layout(rows.root, isVisible);
+    eq(drawn(m), drawn(rows), `${name}: tiles: false lays it out as the file with layout=tiles taken out`);
+    ok(drawn(m) !== tiled, `${name}: which is not how it is drawn on its tiles`);
+    ok(!m.all.some((el) => el.tileView || el.band || el.footprint), `${name}: no tile marks, tray band or rack drawn from above is left`);
+    layout(m.root, isVisible, { plan: true, tiles: false });
+    eq(drawn(m), drawn(rows), `${name}: and with plan: true too -- with tiling off there is nothing to draw from above`);
+    layout(m.root, isVisible);
+    eq(drawn(m), tiled, `${name}: turned on again, every element is back where it was on its tiles`);
+    eq([JSON.stringify(m.warnings), m.all.filter((el) => el.tiles).map((el) => el.key)], [warnings, rooms],
+       `${name}: and the file never changed: the same warnings, the same tile rooms`);
+  }
+
+  // A room that is not a tile room is laid out the same either way: its size,
+  // and where everything in it is inside it.
+  const mixed = parseLayout(lines(
+    'dc D',
+    '  room T layout=tiles',
+    '    rack t1 u=42 tile_row=A tile_col=1',
+    '    rack t9 u=42 tile_row=D tile_col=9',
+    '  room P cols=2',
+    '    row R',
+    '      rack p1 u=42',
+    '      rack p2 u=24',
+    '    row S',
+    '      rack p3 u=42'));
+  const inside = (m) => {
+    const p = m.byKey.get('D/P').box;
+    return JSON.stringify(m.all.filter((el) => el.key.startsWith('D/P')).map((el) => [el.key, el.box.x - p.x, el.box.y - p.y, el.box.w, el.box.h]));
+  };
+  layout(mixed.root);
+  const plain = inside(mixed);
+  const tileW = mixed.byKey.get('D/T').box.w;
+  layout(mixed.root, undefined, { tiles: false });
+  eq(inside(mixed), plain, 'a room that is not a tile room lays out the same with tiling off');
+  ok(mixed.byKey.get('D/T').box.w < tileW, `while the tile room beside it closes up its empty tiles  (${mixed.byKey.get('D/T').box.w} < ${tileW})`);
+
+  // examples/tiles.dc, as the viewer's own test shows it: R154 and R156 have
+  // an empty tile, R155, between them, and none in rows; its cable trays are
+  // drawn from above as bands, and in rows as a box each, in the room.
+  const ex = parseLayout(hall);
+  const [r154, r156] = ['AI_HC_42_R154_73', 'AI_HC_42_R156_74'].map((id) => ex.all.find((el) => el.id === id));
+  layout(ex.root);
+  const pitch = r156.box.x - r154.box.x;
+  ok(pitch > 2 * r154.box.w, `on its tiles, R156 is two tiles along from R154  (${pitch})`);
+  layout(ex.root, undefined, { plan: true });
+  const trays = ex.all.filter((el) => el.tray);
+  ok(trays.length > 0 && trays.every((el) => el.band), `from above, its ${trays.length} cable trays are bands round the walls`);
+  layout(ex.root, undefined, { tiles: false });
+  const [p150, p151] = ['AI_HC_42_P150_56', 'AI_HC_42_P151_57'].map((id) => ex.all.find((el) => el.id === id).box);
+  ok(r156.box.x - r154.box.x === p151.x - p150.x && r154.box.y === r156.box.y,
+     `in rows, R156 stands right beside R154, a rack's step along as P151 is from P150  (${r156.box.x - r154.box.x}, ${p151.x - p150.x})`);
+  ok(trays.every((el) => !el.band && el.box && drawnAs(el) === el), 'and each tray is a box of its own, drawn and outlined as one');
+}
+
 // ------------------------------------------ tile size and footprints (DV-022)
 // tile= on a layout=tiles room line is how big its floor tiles really are,
 // and footprint= on a rack how much of the floor it covers: in tiles, or in

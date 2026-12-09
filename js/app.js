@@ -102,6 +102,7 @@ const state = {
   activeOverlays: [],
   showValues: true,
   plan: false,              // layout=tiles rooms drawn from above (DV-021)
+  tiles: true,              // false: layout=tiles rooms drawn in rows instead (DV-039)
   hideUnmatched: false,
   dimUnmatched: false,
   filterActive: false,
@@ -551,6 +552,12 @@ let litQuiet = false;
 // to draw in a layout without one, so its button is not there at all
 // (DV-028): not greyed out, as DV-021 first had it, but hidden, so Tab and a
 // screen reader pass it by too. It comes back the moment a tile room does.
+//
+// The tiles switch beside it (DV-039) turns tiling off: every tile room is
+// then drawn in rows, as the same file with layout=tiles taken out would be,
+// without the file changing. It is there by the same rule. With tiling off
+// the plan view has nothing to draw, so its button goes too, and P does
+// nothing, until tiling is back on.
 
 let tileRoomCache = { model: null, any: false };
 
@@ -566,14 +573,20 @@ function syncPlanButton() {
   const button = $('btn-plan');
   if (!button) return;
   const tiles = hasTileRoom();
-  button.hidden = !tiles;
+  const wrap = $('opt-tiles-wrap');
+  if (wrap) {
+    wrap.hidden = !tiles;
+    $('opt-tiles').checked = state.tiles;
+  }
+  button.hidden = !tiles || !state.tiles;
   button.textContent = state.plan ? 'Front view' : 'Plan view';
   button.setAttribute('aria-pressed', String(state.plan));
   button.title = state.plan
     ? 'Draw the tile rooms from the front again, each rack with its devices in their slots (P)'
     : 'Draw the layout=tiles rooms from above, as a floor plan: each rack the square of its tile (P)';
   // Export plan (DV-025) draws the same rooms, so it is off by the same rule:
-  // still shown, greyed out and saying why, where Plan view is hidden.
+  // still shown, greyed out and saying why, where there is no tile room. It
+  // draws from the file, not the screen, so tiling turned off leaves it be.
   const exporter = $('btn-export');
   if (exporter) {
     exporter.disabled = !tiles;
@@ -584,10 +597,11 @@ function syncPlanButton() {
 }
 
 /**
- * What should stay put on the screen when the view turns: the selection,
- * where it is in view, else what is under the middle of the canvas -- a
- * device's rack, since a device is not drawn from above. Remembered as a
- * point on the screen and where that point falls in the element's block.
+ * What should stay put on the screen when the view turns, or tiling is turned
+ * on or off (DV-039): the selection, where it is in view, else what is under
+ * the middle of the canvas -- a device's rack, since a device is not drawn
+ * from above. Remembered as a point on the screen and where that point falls
+ * in the element's block.
  */
 function planAnchor() {
   const w = canvas.clientWidth;
@@ -1181,7 +1195,7 @@ function refresh({ panels = true, keepCamera = true } = {}) {
     ? `${hits.toLocaleString()} / ${state.model.all.length.toLocaleString()}`
     : `${state.model.all.length.toLocaleString()} elements`;
 
-  if (state.model.root) layout(state.model.root, state.isVisible, { plan: state.plan });
+  if (state.model.root) layout(state.model.root, state.isVisible, { plan: state.plan, tiles: state.tiles });
   state.version++;
   if (!keepCamera) renderer.fit();
   syncPlanButton();
@@ -1260,7 +1274,7 @@ const actions = {
   // otherwise whatever is under the middle of the canvas, at the same zoom.
   setPlan(on, { focus = null } = {}) {
     on = !!on;
-    if (on && !hasTileRoom()) return;
+    if (on && (!hasTileRoom() || !state.tiles)) return;
     if (on === state.plan && !focus) return;
     const anchor = focus ? null : planAnchor();
     state.plan = on;
@@ -1268,6 +1282,22 @@ const actions = {
     refresh();
     if (focus) renderer.fit(focus);
     else if (anchor) keepAnchor(anchor);
+    invalidate();
+  },
+
+  // The tiles switch (DV-039): every layout=tiles room drawn on its tiles, or
+  // in rows, as the file would be with layout=tiles taken out. Only the
+  // drawing changes: the file, its warnings and the panels stay as they are.
+  // Turned off from the plan view, it returns to the front view, which is the
+  // only one rows have. The same place stays on the screen, as with setPlan.
+  setTiles(on) {
+    on = !!on;
+    if (on === state.tiles) return;
+    const anchor = planAnchor();
+    state.tiles = on;
+    if (!on) state.plan = false;
+    refresh();
+    if (anchor) keepAnchor(anchor);
     invalidate();
   },
 
@@ -2611,15 +2641,33 @@ async function boot() {
   // that is neither view is reported once the load has said what it has to.
   const view = params.get('view');
   const which = view === null ? 'front' : view.trim().toLowerCase();
-  if (which === 'plan') state.plan = true;
+  // ?tiles=off opens with tiling off (DV-039): every layout=tiles room drawn
+  // in rows. It wins over ?view=plan, which then has nothing to draw.
+  const tilesParam = params.get('tiles');
+  const tilesSaid = tilesParam === null ? 'on' : tilesParam.trim().toLowerCase();
+  if (tilesSaid === 'off') state.tiles = false;
+  if (which === 'plan' && state.tiles) state.plan = true;
   // ?colorby=role opens with the devices coloured by role (DV-031): kind,
   // name, tag, or any attribute. One no device has is reported, the same way.
   const colourBy = (params.get('colorby') ?? params.get('colourby') ?? '').trim();
   if (colourBy) state.colourBy = colourBy;
   const reportView = () => {
     reportColourBy();
+    reportTiles();
+    if (which === 'plan' && tilesSaid === 'off') {
+      note('warn', `?view=${view}: the plan view draws the layout=tiles rooms from above, and ?tiles=${tilesParam} draws `
+        + 'them in rows -- the front view is drawn');
+      showWarnings();
+      return;
+    }
     if (which === 'plan' || which === 'front') return;
     note('warn', `?view=${view}: not a view -- write ?view=plan, or ?view=front (the default); the front view is drawn`);
+    showWarnings();
+  };
+  const reportTiles = () => {
+    if (tilesSaid === 'on' || tilesSaid === 'off') return;
+    note('warn', `?tiles=${tilesParam}: not a setting -- write ?tiles=off, or ?tiles=on (the default); `
+      + 'the layout=tiles rooms are drawn on their tiles');
     showWarnings();
   };
   const reportColourBy = () => {
@@ -4155,6 +4203,7 @@ $('opt-hide').addEventListener('change', (e) => { state.hideUnmatched = e.target
 $('opt-values').addEventListener('change', (e) => { state.showValues = e.target.checked; invalidate(); });
 $('btn-fit').addEventListener('click', () => { renderer.fit(); invalidate(); });
 $('btn-plan').addEventListener('click', () => actions.setPlan(!state.plan));
+$('opt-tiles').addEventListener('change', (e) => actions.setTiles(e.target.checked));
 $('btn-load').addEventListener('click', () => pickFiles());
 $('notices-btn').addEventListener('click', () => actions.toggleNotices());
 // Restart empties the viewer as surely as a reload, so it asks first while

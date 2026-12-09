@@ -151,8 +151,9 @@ input[type="checkbox"] { accent-color: var(--accent); }
 }
 
 .topactions { display: flex; align-items: center; gap: 10px; margin-left: auto; }
-/* Plan view (DV-028): not there at all in a layout with no layout=tiles room. */
-#btn-plan[hidden] { display: none; }
+/* Plan view (DV-028) and the tiles switch (DV-039): not there at all in a
+   layout with no layout=tiles room -- and Plan view not while tiling is off. */
+#btn-plan[hidden], #opt-tiles-wrap[hidden] { display: none; }
 /* Export plan (DV-025): a menu that looks like the buttons beside it. */
 #btn-export { cursor: pointer; }
 #btn-export:hover:not(:disabled) { border-color: var(--line-strong); background: var(--hover-2); }
