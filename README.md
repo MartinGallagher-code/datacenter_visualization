@@ -19,12 +19,16 @@ hostnames on request.
 
 No build step, no dependencies, no server-side anything. Static files only.
 
-Current version **2.4.0** — see [CHANGELOG.md](CHANGELOG.md). One number
+Current version **3.0.0** — see [CHANGELOG.md](CHANGELOG.md). One number
 covers the viewer, the file formats and the tools; the formats are the
-compatibility promise, so a file that loads today loads on every later 2.x
-([how a release is cut](docs/releasing.md)). 2.0.0 is the one change from
+compatibility promise, so a file that loads today loads on every later 3.x
+([how a release is cut](docs/releasing.md)). 2.0.0 changed one thing from
 1.x: a rack that says which way it faces now stands its footprint at its
-front-left tile (see its entry in the changelog).
+front-left tile. 3.0.0 changed two from 2.x: a floor tile is written only
+as `grid=` (`tile_row=` and `tile_col=` are no longer read), and
+`footprint=` is a rack's width and depth seen from its face, so an east- or
+west-facing rack's turns ([Before 3.0.0](#how-big-tile-and-footprint); see
+its entry in the changelog).
 
 ## Run it
 
@@ -305,7 +309,7 @@ made either. A condition that cannot be read is reported and ignored, and
   — `id`, `name`, `u`, `at`, `cols`, `dir`, `gap`, `align`, `seq`, `if`,
   [`cell`](#an-element-at-a-numbered-cell-cell), and the
   [floor tile](#racks-at-their-floor-tiles-layouttiles) keys `layout`,
-  `tile_start`, `tile_row`, `tile_col` and `grid` — do not inherit.
+  `tile_start`, `grid` and `front_grid` — do not inherit.
   (`layout=tiles` on a line above the rooms still
   [reaches every room beneath it](#once-for-the-whole-site-layouttiles-above-the-rooms),
   with `tile_start=` and `tile=` beside it: they make those rooms tile rooms,
@@ -500,42 +504,57 @@ in a row.
 
 A room is normally drawn the way its file lists it: rows stacked, racks side
 by side in each. A room whose line says `layout=tiles` is drawn as its floor
-is instead: each rack stands at its floor tile, from two values on the
-rack's own line — `tile_row=`, the letters down the side of the hall, and
-`tile_col=`, the tile number along the top. Where the rack is listed in the
-file makes no difference, and nothing is read out of its name: a NetBox
-export writes the two values, and the viewer reads only those. (NetBox's
-tile is a rack's front left, seen from its face. For a rack bigger than one
-tile that says which way it faces, that is the tile the viewer
-[counts its footprint from](#how-big-tile-and-footprint) too, so NetBox's
-tiles go in as given.)
+is instead: each rack stands at its floor tile, from `grid=` on the rack's
+own line — the letters of its row of tiles, down the side of the hall, and
+then its tile number along the top: `grid=R154`. Where the rack is listed
+in the file makes no difference, and nothing is read out of its name: the
+viewer reads only `grid=`. (NetBox's tile is a rack's front left, seen from
+its face. For a rack bigger than one tile that says which way it faces,
+that is the tile the viewer [counts its footprint from](#how-big-tile-and-footprint)
+too, so NetBox's tiles go in as given; [`anchor=`](#which-corner-its-tile-is-anchor)
+names another corner where an inventory gives one.)
 
 ```
 dc B42 name="Building 42"
   room HC42 name="Hall HC" layout=tiles
     row R
-      rack AI_HC_42_R154_73 u=48 serial=SN0154 status=active tile_row=R tile_col=154
+      rack AI_HC_42_R154_73 u=48 serial=SN0154 status=active grid=R154
         node tor at=48 role=tor +switch
-      rack AI_HC_42_R156_74 u=48 serial=SN0156 status=active tile_row=R tile_col=156
+      rack AI_HC_42_R156_74 u=48 serial=SN0156 status=active grid=R156
     row T
-      rack AI_HC_42_T150_75 u=48 serial=SN0150 status=active tile_row=T tile_col=150
+      rack AI_HC_42_T150_75 u=48 serial=SN0150 status=active grid=T150
 ```
 
 Rack R156 stands two tiles along from R154, with tile R155 an empty gap
 between them, and row T two lines down, with row S an empty line between.
 `examples/tiles.dc` is a small hall drawn this way, cabled.
 
-**The tile can also be one value, `grid=`:** `grid=R154` is read exactly as
-`tile_row=R tile_col=154`. The viewer splits it: the letters at the front are
-the row of tiles, the number after them the tile along the row. `grid=r154`,
-`grid=AA12`, `grid=R-154` and `grid=R_154` all read (a `-` or `_` between the
-two is allowed). If a line has `grid=` and `tile_row=` or `tile_col=` as
-well, the two written out win: where they name a different tile than
-`grid=`, it is reported, and the rack stands where they say.
+**How `grid=` is read:** the letters at the front are the row of tiles, the
+number after them the tile along the row. `grid=r154`, `grid=AA12`,
+`grid=R-154` and `grid=R_154` all read (a `-` or `_` between the two is
+allowed). **`front_grid=` is another name for it**, the same setting, read
+exactly as `grid=` is, wherever `grid=` is: `front_grid=R154` stands a rack
+where `grid=R154` does, `anchor=` and `shift=` included. A line with both
+that name different tiles is reported once, and `grid=` is used; naming the
+same tile (`grid=R154 front_grid=r-154`), nothing is said. A warning about
+the tile names the key the line wrote.
 
 ```
-      rack AI_HC_42_R154_73 u=48 grid=R154
+      rack AI_HC_42_R154_73 u=48 front_grid=R154
 ```
+
+**`tile_row=` and `tile_col=` are no longer read** (since 3.0.0): the row and
+the number written apart, as `tile_row=R tile_col=154`, are written
+`grid=R154`. In a tile room a line that still gives either is reported once,
+and they place nothing: where the line gives both and no `grid=`, the
+warning names the `grid=` to write (`tile_row=R and tile_col=154 are no
+longer read (3.0.0): write grid=R154 in their place -- ignored, so it is
+drawn beside the grid`), and the rack is drawn beside the grid until it is
+written; where the line has a `grid=` too, it stands at its `grid=`. A row,
+a cable tray, a line inside a rack and a `#~detail` line that give them are
+reported once too. In a room drawn as rows nothing is said, as there tile
+values are notes. [Before 3.0.0](#how-big-tile-and-footprint) says how to
+convert a file.
 
 - **The view is from the front, as everywhere else** (until you turn to
   [the plan view](#from-above-the-plan-view)): one row of tiles is a
@@ -548,9 +567,9 @@ well, the two written out win: where they name a different tile than
 - **Rows of tiles are letters, repeated past Z:** A to Z, then AA, BB … ZZ,
   then AAA … — rows 1 to 26, 27 to 52, 53 to 78. Case does not matter. No
   letter is skipped in the count: a letter no rack names, I and O included,
-  is an empty row. `tile_col=` is a whole number from 1.
+  is an empty row. The tile number is a whole number from 1.
 - **The room is as big as its outermost racks** — its lowest and highest
-  `tile_row` and `tile_col` — unless its line says how big it is
+  rows of tiles and tile numbers — unless its line says how big it is
   ([`extent=` or `outline=`](#the-floor-itself-extent-outline-columns-doors-and-nogo)), and shows its row letters down its
   side and its tile numbers along its top.
 - **`tile_start=` names the corner where tile A1 is**: `top-left` (the
@@ -573,16 +592,17 @@ well, the two written out win: where they name a different tile than
   [`footprint=`](#how-big-tile-and-footprint) takes every tile it covers,
   and a [device standing on the floor](#equipment-on-the-floor-a-device-at-its-tile) takes its tiles the same way.
 - **What cannot stand on a tile is drawn beside the grid**, to its right,
-  and reported: a rack with no tile values or one that cannot be read, the
+  and reported: a rack with no `grid=` or one that cannot be read, the
   second rack on a tile, and anything else in the room that holds no rack
   on a tile (a row whose racks have no values is drawn there whole, as a
   row, and a device that gives no tile is drawn there without a word).
-- Each problem is one warning on its line: a value that is not a row of
-  tiles or a tile number, or is out of range (more than ten letters, a
-  number over 10000), a `grid=` that is not letters and then a number, or
-  that disagrees with `tile_row=` or `tile_col=` on its line, `tile_row=`,
-  `tile_col=` or `grid=` on a line that is neither a rack nor a device
-  outside any rack, `tile_start=` that is not a corner or is on a line that
+- Each problem is one warning on its line: a `grid=` that is not letters and
+  then a number, whose letters are not a row of tiles (one letter, or one
+  letter repeated) or whose number is out of range (more than ten letters, a
+  number over 10000, or 0), `grid=` and `front_grid=` naming different
+  tiles, `grid=` or `front_grid=` on a line that is neither a rack nor a
+  device outside any rack, `tile_row=` or `tile_col=` (above),
+  `tile_start=` that is not a corner or is on a line that
   is not a tile room and does not say `layout=tiles`, and `layout=` with any
   value but `tiles` or `rows`, or on a line that is neither a `room` nor
   [above one](#once-for-the-whole-site-layouttiles-above-the-rooms). What [`tile=` and `footprint=`](#how-big-tile-and-footprint),
@@ -590,7 +610,7 @@ well, the two written out win: where they name a different tile than
 - **A tile beats a [named cell](#an-element-at-a-numbered-cell-cell):** in a
   tile room, `cell=` places nothing and is not reported.
 - **A tile stays on its rack's own line.** A [`#~detail`](#the-details-part)
-  line may not set `tile_row=`, `tile_col=`, `grid=`, `footprint=`, `layout=`,
+  line may not set `grid=`, `front_grid=`, `footprint=`, `anchor=`, `layout=`,
   `tile_start=`, `tile=`, `facing=`, `extent=`, `outline=`, `columns=`,
   `doors=` or `nogo=`: they say where, how big and which way, as `u=` and
   `at=` do. `dccompact` keeps them on their lines, and says a tile is why
@@ -765,6 +785,8 @@ put the real sizes in:
     row R facing=south footprint=600x1070mm
       rack AI_HC_42_R154_73 u=48 grid=R154
       rack AI_HC_42_R156_74 u=48 grid=R156
+    row W facing=east
+      rack AI_HC_42_W160_80 u=48 grid=W160 footprint=2.25x1
 ```
 
 - **`tile=` on the room line is how big a floor tile is** (or beside
@@ -775,14 +797,25 @@ put the real sizes in:
   as the grid is wide, cut into segments, with the tile's size written
   beside it. A room without `tile=` has no scale bar, and a real size in it
   is counted against a 600 mm tile, the standard raised-floor tile.
-- **`footprint=` on a rack is how much floor it covers, across and then
-  deep**: across is along the tile numbers, deep along the row letters. In
-  tiles, `footprint=1x2` is one tile across and two deep. In real units,
-  `footprint=600x1200mm`, `60x120cm`, `0.6x1.2m`, `24x48in` or `2x4ft` (a
-  unit written on one side only counts for both) is rounded up to whole
-  tiles, letting off the last 5% of a tile: a 24-inch rack (609.6 mm)
-  stands on one 600 mm tile, and an 800 mm rack covers two. `x`, `×` and `*`
-  all read.
+- **`footprint=` on a rack is how much floor it covers, wide and then
+  deep, seen from its face**: its width across its front, then its depth
+  from its front to its back. For a rack facing north or south the width
+  runs along the tile numbers and the depth along the row letters; for one
+  facing east or west the other way round, so `footprint=1x2` is one tile
+  wide and two deep whichever way a rack faces. A rack that does not say
+  which way it faces, and a [device on the
+  floor](#equipment-on-the-floor-a-device-at-its-tile), read it along the
+  numbers and then along the letters. In tiles, `footprint=1x2` is one tile
+  wide and two deep, and **a count of tiles may be part of a tile**:
+  `footprint=2.25x1` covers three tiles and is drawn 2.25 tiles wide. In
+  real units, `footprint=600x1200mm`, `60x120cm`, `0.6x1.2m`, `24x48in` or
+  `2x4ft` (a unit written on one side only counts for both) is rounded up
+  to whole tiles. Both let off the last 5% of a tile: a 24-inch rack
+  (609.6 mm) stands on one 600 mm tile, an 800 mm rack covers two, and
+  `footprint=2.04x1` covers two. `x`, `×` and `*` all read. In the example
+  W160 faces east: 2.25 tiles wide along the letters, so it covers U160 to
+  W160, one tile deep, and is drawn from its left side on the bottom edge of
+  W160 to a quarter of the way into U160.
 - **On a row, a room or any line above a rack, `footprint=` is every rack's
   beneath it that does not give its own**, so a row of racks all the same
   size says it once. The nearest line that says wins, as for
@@ -802,7 +835,9 @@ put the real sizes in:
     footprint's bottom left on the plan; north, its top right; east, its
     bottom right; west, its top left. That holds under every `tile_start=`
     corner, since north is always the top of the page. In the example, R154
-    faces south and covers Q154 and R154.
+    faces south and covers Q154 and R154. Where an inventory gives another
+    corner of the rack, [`anchor=`](#which-corner-its-tile-is-anchor) says
+    which.
   - **Without it**, the tile is the footprint's corner nearest tile A1, and
     the footprint runs on from it along the numbers and the letters — right
     and down the page from the top-left corner, and whichever way
@@ -829,8 +864,9 @@ put the real sizes in:
   footprint reaches a tile that a rack listed before it already stands on or
   covers is reported once, naming both racks and the first such tile, and is
   drawn beside the grid; the first listed keeps all its tiles.
-- **The front view does not change.** A rack still stands on its own tile,
-  as wide as every rack, and the other tiles its footprint covers stay empty
+- **The front view does not change.** A rack still stands on its own tile
+  (its front-left tile, where it faces), as wide as every rack, and the
+  other tiles its footprint covers stay empty
   there; the grid from the front is as big as the racks' own tiles, as
   before. The one thing a footprint changes from the front is that a rack
   whose footprint overlaps another's is drawn beside the grid, in both views.
@@ -838,8 +874,9 @@ put the real sizes in:
   problem is one warning on its line, and the value is ignored (the room
   has no scale bar; the rack covers one tile): a `tile=` that is not a
   length with its unit or is outside 100 mm to 3 m; a `footprint=` that is
-  neither two whole numbers of tiles nor two lengths, or is outside 1 to 50
-  tiles a side or under 100 mm (on a row's or a room's line, reported there,
+  neither two numbers of tiles nor two lengths, covers more than 50 tiles a
+  side, or is under 100 mm a side (a count of tiles in the room's `tile=`,
+  so `0.1x1` on 600 mm tiles is 60 mm) (on a row's or a room's line, reported there,
   once, and every rack that takes it covers one tile); a footprint that
   would run off the floor from its tile, before row A or tile 1 or past the
   last tile; `footprint=` on a line inside a rack (the rack stands on the
@@ -859,6 +896,26 @@ put the real sizes in:
   footprint bigger than a tile, now covers different tiles; a file that
   moved NetBox's tiles to those corners with `shift=` should drop the
   `shift=`.
+- **Before 3.0.0** two things read differently:
+  - **`tile_row=` and `tile_col=` were read**, as the row and the number
+    of a rack's tile written apart, and won over `grid=` where both were
+    given. They are no longer read, and each line that gives them is
+    reported, naming the `grid=` to write. One `sed` line converts the form
+    a NetBox export and the examples used:
+    `sed -E 's/tile_row=([A-Za-z]+) tile_col=([^ ]+)/grid=\1\2/g'`. It
+    matches only `tile_row=` directly followed by `tile_col=`; any other
+    order is left for the warning to point at. Every rack then stands on the
+    tile it stood on before.
+  - **`footprint=` was across and then deep on the page**, along the tile
+    numbers and then the row letters, whichever way a rack faced. It is now
+    wide and then deep seen from the rack's face, so **a rack facing east or
+    west whose footprint is not square turns**: `footprint=1x2` on one
+    facing east was one tile along the numbers and two along the letters
+    — one tile deep and two wide — and is now one tile wide and two deep.
+    To keep such a rack where it was, swap the two numbers
+    (`footprint=2x1`). Racks facing north or south, racks that do not face
+    and devices on the floor read as before. A part of a tile was refused
+    (`is not a whole number of tiles`) and is now read.
 
 #### Which way racks face: `facing=`, and hot and cold aisles
 
@@ -884,6 +941,12 @@ into. `facing=` says it, on a rack or once on its row:
 - **On a row (or the room, or anything above a rack) it is every rack's
   beneath it** that does not say otherwise: it inherits, as an ordinary
   attribute does, and a rack's own `facing=` wins. Case does not matter.
+- **It turns what is seen from the rack's face:** its
+  [`footprint=`](#how-big-tile-and-footprint) is its width and then its
+  depth across and along its face, so an east- or west-facing rack's width
+  runs along the row letters; and its front-left tile, and the corner
+  [`anchor=`](#which-corner-its-tile-is-anchor) names, are its own corners,
+  wherever they fall on the page.
 - **From above, each rack's front is a bar along that edge of its square**
   (or of its [footprint](#how-big-tile-and-footprint)), light on the dark
   theme and dark on the light one, over its readings as well as its plain
@@ -980,6 +1043,59 @@ edge, so the floor it leaves is in front of it and on its right.
   device on the floor, it is reported and ignored; outside a tile room it
   draws nothing. A `#~detail` line may not set it, and `dccompact` keeps it
   on its line.
+
+#### Which corner its tile is: `anchor=`
+
+The tile a facing rack's `grid=` names is its front-left tile, seen looking
+at its face — NetBox's tile. An inventory that records another corner of
+each rack goes in as written with `anchor=`, which says which corner of the
+rack's footprint the tile is:
+
+```
+  room H layout=tiles tile=600mm
+    row R facing=south footprint=2x2 anchor=back-right
+      rack a grid=Q155
+```
+
+Rack `a` faces south: its back is in row Q, and its right side, seen from
+its face, is to the east. So Q155 is its back-right tile, and it covers
+Q154 to R155, exactly as `rack a grid=R154` does with no `anchor=`.
+
+- **`anchor=` is `front-left`, `front-right`, `back-left` or
+  `back-right`**, seen looking at the rack's face, so `facing=` turns it:
+  facing south, the back is up the page and the right is to the east;
+  facing north, down the page and to the west; facing east, to the west and
+  to the north; facing west, to the east and to the south. `front/left` and
+  `front,left` read too, either word first, in any case. `front-left` is
+  the default, so a file without `anchor=` draws exactly as before.
+- **The rack covers exactly the tiles it would written with its front-left
+  tile** and no `anchor=`, under every `tile_start=` corner, and that
+  front-left tile is the one it stands on: from the front, in its aisles,
+  from above and [on paper](#on-paper-the-floor-plan-as-a-drawing-dxf-pdf-and-svg)
+  it is the same rack whichever corner its line names. A footprint that
+  would run off the floor from the corner named is reported, naming the
+  corner, and the rack covers the one tile its line gives.
+  [`shift=`](#moving-what-is-on-the-floor-shift) moves the rack as a whole,
+  and one rack per tile counts every tile it covers, as ever.
+- **On a row, a room, the dc or any line above a rack, it is every rack's
+  beneath it** that does not give its own: the nearest line wins, and a
+  rack's own line wins over them all, as for `facing=`. A
+  [`model`](#device-models-a-datasheet-written-once) line may give it.
+- **It needs `facing=`.** Front, back, left and right mean nothing with no
+  face to see them from, so for a rack that does not say which way it faces
+  the tile is the corner of its footprint nearest tile A1, whatever
+  `anchor=` says. That is reported once, on the line that wrote the
+  `anchor=`, naming the first rack that takes it there.
+- **The inspector shows it**, for a rack with a footprint: `covers  Q154 to
+  R155 · its front-left tile R154 · its back-right tile Q155 from its grid= ·
+  anchor=back-right from row R`, naming the line `anchor=` comes from when
+  it is not the rack's own (its own is among its attributes).
+- A value that is not one of the four corners is reported on its line and
+  ignored, as if it were not written: the rack takes the next line's above
+  it. On a line inside a rack, or on a device on the floor (a device has no
+  face, and its tile is the corner nearest A1), it is reported and ignored;
+  on a cable tray too. Outside a tile room it draws nothing. A `#~detail`
+  line may not set it, and `dccompact` keeps it on its line.
 
 #### Moving what is on the floor: `shift=`
 
@@ -1115,7 +1231,7 @@ nothing under it:
       node RPP-R role=rpp grid=R160
 ```
 
-- **`grid=`, or `tile_row=` and `tile_col=`, stand it on its tile**, and
+- **`grid=` (or `front_grid=`) stands it on its tile**, and
   [`footprint=`](#how-big-tile-and-footprint) says how much floor it
   covers, as on a rack, `model` lines included: a `model` that gives
   `footprint=` gives it to every device of that model.
@@ -1131,8 +1247,10 @@ nothing under it:
 - **A device that gives no tile is drawn beside the grid**, as it always
   was, and nothing is said about it. A device in a rack still has no tile
   of its own — its rack stands on the floor for it — so `grid=`,
-  `tile_row=`, `tile_col=` or `footprint=` on one is reported and ignored,
-  as on a row.
+  `front_grid=`, `footprint=`, `flush=` or `anchor=` on one is reported and
+  ignored, as on a row. A device on the floor has no face, so `flush=` and
+  `anchor=` on its own line are reported too, and its tile is the corner of
+  its footprint nearest tile A1, as ever.
 - **A line with lines under it holds what stands on the floor**, and never
   stands on it itself — a `row`, a `room`, or a `cage` of racks — so a tile
   on its line is reported and ignored: it goes on the line of each rack or
@@ -1186,8 +1304,8 @@ along:
 - **What is wrong with one is reported** and the rest drawn: a
   `perimeter=` that is not a whole number from 1 is read as 1; a `width=`
   that is not a length, or is outside 25 mm to 3 m, as 300 mm; a `level=`
-  that is neither as overhead; and `grid=`, `tile_row=`, `tile_col=`,
-  `footprint=` or `shift=` on a tray are ignored. A tray deeper in than the
+  that is neither as overhead; and `grid=`, `front_grid=`, `footprint=`,
+  `anchor=` or `shift=` on a tray are ignored. A tray deeper in than the
   floor has lines of tiles, or in a room with nothing to go round, is not
   drawn. `perimeter=` on a rack, on a row, on a line with lines under it,
   or on a line in a row or a rack is reported and ignored; outside a
@@ -1213,9 +1331,9 @@ dc B7 name="Building 7"
     #~label C1..C10 "Cold aisle {room}-C"
     #~label A12..F12 "Cable route"
     row B facing=south label="Production"
-      rack B[1..10] u=42 tile_row=B tile_col={i}
+      rack B[1..10] u=42 grid=B{i}
     row D facing=north
-      rack D[1..9] u=42 tile_row=D tile_col={i}
+      rack D[1..9] u=42 grid=D{i}
       #~label D10 Spare
 
 #~detail B7/H1/B/B3 label="Do not power off"
@@ -1540,8 +1658,10 @@ part itself, [from a file that has them on its lines](#dccompact--the-same-floor
 - **A details line says what an element is, never where.** `id=`, `u=`,
   `w=`, `at=`, `size=`, `cols=`, `dir=`, `gap=`, `align=`, `seq=`, `if=`,
   `cables=`, `model=`, [`cell=`](#an-element-at-a-numbered-cell-cell) and the [floor tile](#racks-at-their-floor-tiles-layouttiles)
-  keys `layout=`, `tile_start=`, `tile_row=` and `tile_col=` belong on the
-  element's own line; one given in a details line is reported and left out. A cable's details cannot give its
+  keys `layout=`, `tile_start=`, `grid=`, `front_grid=`, `footprint=`,
+  `facing=`, `flush=`, `anchor=` and `shift=` belong on the element's own
+  line; one given in a details line is reported and left out (`tile_row=`
+  and `tile_col=`, which are no longer read, are reported too). A cable's details cannot give its
   rule's options either (`gbps=`, `count=`, `scope=`, …).
 - **Mistakes are reported on their own line**, never guessed at: a path no
   element has (naming the one meant when it differs only in case), a path

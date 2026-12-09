@@ -1436,7 +1436,7 @@ await test('a floor plan wired from a neighbour table', async () => {
 }, { url: '?layout=examples/fabric-links/wired.dc&results=examples/fabric/counters.tsv' });
 
 // A hall drawn by its floor tiles (DV-016): each rack stands at the tile its
-// tile_row= and tile_col= name. Where the page puts each rack is worked out
+// grid= names. Where the page puts each rack is worked out
 // here with the viewer's own modules and the page's own fit, then clicked:
 // the page must pick that rack there, an empty tile must hold none, and a
 // closed row or room must give every rack back to its tile when opened.
@@ -1474,7 +1474,7 @@ await test('racks stand at their floor tiles', async () => {
 
   const r154 = await selectedAt(rackSpot('AI_HC_42_R154_73'));
   eq(named(r154), 'AI_HC_42_R154_73', 'clicked where its tile is, the page picks the rack on R154');
-  ok(/tile_row\s+R\b/.test(r154) && /tile_col\s+154\b/.test(r154), `and the inspector shows its tile values  (${r154.slice(0, 160).replace(/\n/g, ' | ')})`);
+  ok(/grid\s+R154\b/.test(r154) && !/tile_(row|col)/.test(r154), `and the inspector shows its grid= value  (${r154.slice(0, 160).replace(/\n/g, ' | ')})`);
   eq(named(await selectedAt(rackSpot('AI_HC_42_P150_56'))), 'AI_HC_42_P150_56', 'and the rack on P150 at its tile');
   // R155 holds no rack: one tile across from R154 is the row, not a rack.
   const pitch = boxOf('AI_HC_42_P151_57').x - boxOf('AI_HC_42_P150_56').x;
@@ -4180,22 +4180,22 @@ await test('spread=yes draws a short row as wide as the room', async () => {
   eq(await selectedAt(middle(a6)), 'a6', 'the long row is where it was');
 });
 
-// grid= (DV-020): the tile example with each rack's two tile values written
-// as one, grid=R154, draws every rack at its tile. Where the page puts each
-// rack is worked out with the viewer's own modules and the page's own fit,
-// then clicked: the page must pick the rack there.
-await test('a hall written with grid= stands its racks at their tiles', async () => {
+// front_grid= (DV-040): the tile example with each rack's grid= written as
+// front_grid=, its other name, draws every rack at its tile, as grid= does.
+// Where the page puts each rack is worked out with the viewer's own modules
+// and the page's own fit, then clicked: the page must pick the rack there.
+await test('a hall written with front_grid= stands its racks at their tiles', async () => {
   const { layout } = await import(join(root, 'js/layout.js'));
   const original = readFileSync(join(root, 'examples/tiles.dc'), 'utf8');
-  const text = original.replace(/tile_row=(\w+) tile_col=(\d+)/g, 'grid=$1$2');
-  ok(/grid=R154\b/.test(text) && !/^\s*rack\b.*tile_(row|col)=/m.test(text), 'every rack in the example is written with grid=');
+  const text = original.replace(/\bgrid=/g, 'front_grid=');
+  ok(/front_grid=R154\b/.test(text) && !/^\s*rack\b.*(^|[^_])grid=/m.test(text), 'every rack in the example is written with front_grid=');
   await openLayout(text);
   ok(await page.evaluate(() => document.querySelector('#notices').hidden), 'it loads with no warning');
   const model = parseLayout(text);
   layout(model.root);
   const split = parseLayout(original);
   layout(split.root);
-  eq(model.all.map((el) => el.box), split.all.map((el) => el.box), 'worked out with the modules, it draws exactly as tile_row= and tile_col= do');
+  eq(model.all.map((el) => el.box), split.all.map((el) => el.box), 'worked out with the modules, it draws exactly as grid= does');
   await key('0');
   await settle(300);
   const view = await page.evaluate(() => {
@@ -4215,8 +4215,8 @@ await test('a hall written with grid= stands its racks at their tiles', async ()
     return page.evaluate(() => document.querySelector('#inspector').innerText);
   };
   const r154 = await selectedAt(rackSpot('AI_HC_42_R154_73'));
-  eq((/^(\S+)/.exec(r154.trim()) || [])[1], 'AI_HC_42_R154_73', 'clicked where tile R154 is, the page picks the rack with grid=R154');
-  ok(/grid\s+R154\b/.test(r154), `and the inspector shows its grid value  (${r154.slice(0, 160).replace(/\n/g, ' | ')})`);
+  eq((/^(\S+)/.exec(r154.trim()) || [])[1], 'AI_HC_42_R154_73', 'clicked where tile R154 is, the page picks the rack with front_grid=R154');
+  ok(/front_grid\s+R154\b/.test(r154), `and the inspector shows its front_grid value  (${r154.slice(0, 160).replace(/\n/g, ' | ')})`);
   eq((/^(\S+)/.exec((await selectedAt(rackSpot('AI_HC_42_P150_56'))).trim()) || [])[1], 'AI_HC_42_P150_56', 'and the rack on P150 at its tile');
 });
 
@@ -5064,6 +5064,62 @@ await test('flush=: a rack against the right edge and the front of its tiles', a
   const text = await page.evaluate(() => document.querySelector('#inspector').innerText);
   ok(/^n1/.test(text.trim()) && /flush\s+its front and its right side on the edges of its tiles · flush=front from room Hall · flush=right from row N/.test(text),
      `the inspector shows where n1 stands in its tiles, and the room and the row each half comes from  (${text.slice(0, 500).replace(/\n/g, ' | ')})`);
+}, { url: '?layout=examples/tiles.dc&view=plan' });
+
+// Which corner its tile is, anchor= (DV-040): row N names its racks by their
+// back-right tiles, seen from their faces. Facing south, n1's grid=A2 is its
+// back-right tile, so it covers A1 to B2 and stands on B1, as grid=B1 with no
+// anchor= would; n2's own anchor=front-left wins. Row W faces east, so its
+// footprint=1x2 is one tile wide, along the letters, and two deep, along the
+// numbers: w1 covers E1 and E2, from its front-left tile E2.
+const ANCHOR_HALL = [
+  'dc D',
+  '  room H name="Hall" layout=tiles tile=600mm extent=A1..F6',
+  '    row N facing=south footprint=2x2 anchor=back-right',
+  '      rack n1 u=42 grid=A2',
+  '      rack n2 u=42 grid=B5 anchor=front-left',
+  '    row W facing=east footprint=1x2',
+  '      rack w1 u=42 front_grid=E2',
+].join('\n');
+
+await test('anchor=: racks named by their back-right tile, and an east-facing footprint, from above', async () => {
+  await openLayout(ANCHOR_HALL);
+  eq(await page.evaluate(() => document.querySelector('#editor-warnings').textContent), '', 'anchor= on a row and a rack, and front_grid=, load with no warning');
+  eq((await planButton()).text, 'Front view', 'still from above');
+  await key('0');
+  await settle(300);
+  const { RACK_W } = await import(join(root, 'js/layout.js'));
+  const g = await geometryOf(ANCHOR_HALL, true);
+  const twin = await geometryOf(ANCHOR_HALL.replace('anchor=back-right', '').replace('grid=A2', 'grid=B1'), true);
+  eq(g.boxOf('D/H/N/n1'), twin.boxOf('D/H/N/n1'), 'worked out with the modules, n1 is drawn exactly where grid=B1 with no anchor= draws it');
+  const room = g.boxOf('D/H');
+  const { grid } = g.model.byKey.get('D/H').tileView;
+  const tileAt = (i, j) => g.toScreen(room.x + grid.x + j * grid.colPitch + RACK_W / 2, room.y + grid.y + i * grid.rowPitch + RACK_W / 2);
+  const inspected = async (p) => {
+    await page.mouse.click(p.x, p.y);
+    await settle(250);
+    return page.evaluate(() => document.querySelector('#inspector').innerText);
+  };
+  const named = (text) => (/^(\S+)/.exec(text.trim()) || [])[1];
+  eq(await Promise.all([[0, 0], [0, 1], [1, 0], [1, 1]].map(async ([i, j]) => named(await inspected(tileAt(i, j))))).then((x) => x), ['n1', 'n1', 'n1', 'n1'],
+     'clicked on A1, A2, B1 and B2, the page picks n1 on each');
+  ok(named(await inspected(tileAt(0, 2))) !== 'n1', 'and not on A3, past its right side');
+
+  // The inspector: the tiles it covers, the tile it stands on, the corner its
+  // grid= names, and the row anchor= comes from.
+  const n1 = await inspected(g.centre('D/H/N/n1'));
+  ok(/^n1/.test(n1.trim()) && /covers\s+A1 to B2 · its front-left tile B1 · its back-right tile A2 from its grid= · anchor=back-right from row N · footprint=2x2 from row N/.test(n1),
+     `the inspector shows the tiles n1 covers, its front-left tile, the corner its grid= names, and the row anchor= comes from  (${n1.slice(0, 500).replace(/\n/g, ' | ')})`);
+  const n2 = await inspected(g.centre('D/H/N/n2'));
+  ok(/^n2/.test(n2.trim()) && /covers\s+A5 to B6 · its front-left tile B5 · footprint=2x2 from row N/.test(n2) && !/back-right tile/.test(n2),
+     `n2's own anchor=front-left wins: its grid= is its front-left tile  (${n2.slice(0, 500).replace(/\n/g, ' | ')})`);
+
+  // Row W: one tile wide along the letters, two deep along the numbers.
+  eq([named(await inspected(tileAt(4, 0))), named(await inspected(tileAt(4, 1)))], ['w1', 'w1'], 'facing east, w1 is picked on E1 and on E2');
+  ok(named(await inspected(tileAt(5, 0))) !== 'w1', 'and not on F1: footprint=1x2 is one tile wide, along the letters');
+  const w1 = await inspected(g.centre('D/H/W/w1'));
+  ok(/covers\s+E1 to E2 · its front-left tile E2 · footprint=1x2 from row W/.test(w1) && /front_grid\s+E2\b/.test(w1),
+     `the inspector shows the tiles w1 covers from its front_grid=  (${w1.slice(0, 500).replace(/\n/g, ' | ')})`);
 }, { url: '?layout=examples/tiles.dc&view=plan' });
 
 // The floor itself (DV-024): a hall whose line gives its outline -- an L, its

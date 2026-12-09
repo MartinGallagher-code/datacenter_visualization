@@ -30,6 +30,7 @@ import {
   readShift, shiftOf, shiftText,
   FLOOR_KEYS, readTileArea, tileOutside, LAYOUTS,
   coverFrom, flushOf, footprintFrom, FLUSH_DEPTHS, FLUSH_SIDES, flushFrom, readFlush,
+  ANCHORS, anchorFrom, anchorText, frontLeftOf, readAnchor,
   readTrayDepth, TRAY_LEVELS, TRAY_WIDTH_MM,
 } from '../js/parse.js';
 import { bandOf, erode, lineText, longestRun, outlineOf, runText, trayPath, trayRun } from '../js/trays.js';
@@ -1384,8 +1385,8 @@ const segsOf = (cache, net) => {
 }
 
 // ------------------------------------------------------- floor tiles (DV-016)
-// A room with layout=tiles stands each rack at its floor tile: tile_row= (the
-// letters) down the page, tile_col= (the numbers) across, from the corner
+// A room with layout=tiles stands each rack at its floor tile: grid=, its
+// row letters down the page and then its tile number across, from the corner
 // tile_start= names. Empty tiles and empty rows of tiles are gaps, and the
 // room is as big as its outermost racks.
 {
@@ -1409,9 +1410,9 @@ const segsOf = (cache, net) => {
   // A1, A3 and C2, listed out of order: each at its tile, with A2 and the
   // whole of row B left as gaps.
   const m = tileRoom([
-    'rack c2 u=42 tile_row=C tile_col=2',
-    'rack a3 u=42 tile_row=A tile_col=3',
-    'rack a1 u=42 tile_row=A tile_col=1',
+    'rack c2 u=42 grid=C2',
+    'rack a3 u=42 grid=A3',
+    'rack a1 u=42 grid=A1',
   ]);
   eq(m.warnings, [], 'a tile room parses clean');
   layout(m.root);
@@ -1424,7 +1425,7 @@ const segsOf = (cache, net) => {
   ok(a3.x - (a1.x + a1.w) >= RACK_W, 'with room for a rack between them: A2 is a gap');
   eq(c2.x - a1.x, grid.colPitch, 'C2 is one tile across from A1');
   // The pitch of a line, from a room that does have a rack in row B.
-  const withB = tileRoom(['rack a1 u=42 tile_row=A tile_col=1', 'rack b1 u=42 tile_row=B tile_col=1']);
+  const withB = tileRoom(['rack a1 u=42 grid=A1', 'rack b1 u=42 grid=B1']);
   layout(withB.root);
   const pitch = boxOf(withB, 'D/H/b1').y - boxOf(withB, 'D/H/a1').y;
   ok(pitch > a1.h, 'one line of racks below the next: further apart than a rack is tall');
@@ -1435,19 +1436,19 @@ const segsOf = (cache, net) => {
   eq([a1.w, a1.h], [RACK_W, 13 + 42 * U_PX + 2 * 5], 'and drawn the size a rack always is');
 
   // A letter no rack names is an empty row too, I and O included.
-  const skipped = tileRoom(['rack h u=42 tile_row=H tile_col=1', 'rack j u=42 tile_row=J tile_col=1']);
+  const skipped = tileRoom(['rack h u=42 grid=H1', 'rack j u=42 grid=J1']);
   layout(skipped.root);
   eq(boxOf(skipped, 'D/H/j').y - boxOf(skipped, 'D/H/h').y, 2 * pitch, 'a letter skipped (I) is an empty row, not left out');
-  const doubled = tileRoom(['rack z u=42 tile_row=Z tile_col=1', 'rack bb u=42 tile_row=BB tile_col=1']);
+  const doubled = tileRoom(['rack z u=42 grid=Z1', 'rack bb u=42 grid=BB1']);
   layout(doubled.root);
   eq(boxOf(doubled, 'D/H/bb').y - boxOf(doubled, 'D/H/z').y, 2 * pitch, 'after Z comes AA, then BB: BB is two lines below Z');
 
   // The room is as big as its racks, whatever their numbers: tiles 150 to
   // 152 make the same room as tiles 1 to 3.
   const far = tileRoom([
-    'rack c2 u=42 tile_row=R tile_col=151',
-    'rack a3 u=42 tile_row=P tile_col=152',
-    'rack a1 u=42 tile_row=P tile_col=150',
+    'rack c2 u=42 grid=R151',
+    'rack a3 u=42 grid=P152',
+    'rack a1 u=42 grid=P150',
   ]);
   layout(far.root);
   eq(['D/H', 'D/H/a1', 'D/H/a3', 'D/H/c2'].map((k) => boxOf(far, k)), ['D/H', 'D/H/a1', 'D/H/a3', 'D/H/c2'].map((k) => boxOf(m, k)),
@@ -1455,7 +1456,7 @@ const segsOf = (cache, net) => {
 
   // tile_start= names the corner where tile A1 is.
   const corner = (start) => {
-    const c = tileRoom(['rack a1 u=42 tile_row=A tile_col=1', 'rack b2 u=42 tile_row=B tile_col=2'],
+    const c = tileRoom(['rack a1 u=42 grid=A1', 'rack b2 u=42 grid=B2'],
       `room H layout=tiles${start ? ` tile_start=${start}` : ''}`);
     layout(c.root);
     const p = boxOf(c, 'D/H/a1');
@@ -1479,9 +1480,9 @@ const segsOf = (cache, net) => {
   // every rack stands; each row is the smallest box around its racks, so it
   // can still be picked, searched and closed.
   const rows = tileRoom([
-    'row P', '  rack p1 u=42 tile_row=P tile_col=1', '  rack p3 u=42 tile_row=P tile_col=3',
-    'row Q', '  rack q2 u=42 tile_row=Q tile_col=2',
-    'pod X', '  row R', '    rack r1 u=42 tile_row=R tile_col=1',
+    'row P', '  rack p1 u=42 grid=P1', '  rack p3 u=42 grid=P3',
+    'row Q', '  rack q2 u=42 grid=Q2',
+    'pod X', '  row R', '    rack r1 u=42 grid=R1',
   ]);
   eq(rows.warnings, [], 'rows, and deeper levels, in a tile room parse clean');
   layout(rows.root);
@@ -1501,8 +1502,8 @@ const segsOf = (cache, net) => {
   // Rows whose racks interleave overlap, and every rack still stands at its
   // own tile; the renderer picks the rack, not the row drawn behind it.
   const mixed = tileRoom([
-    'row odd', '  rack t1 u=42 tile_row=A tile_col=1', '  rack t3 u=42 tile_row=A tile_col=3',
-    'row even', '  rack t2 u=42 tile_row=A tile_col=2', '  rack t4 u=42 tile_row=A tile_col=4',
+    'row odd', '  rack t1 u=42 grid=A1', '  rack t3 u=42 grid=A3',
+    'row even', '  rack t2 u=42 grid=A2', '  rack t4 u=42 grid=A4',
   ]);
   layout(mixed.root);
   const mb = (k) => boxOf(mixed, `D/H/${k}`);
@@ -1533,7 +1534,7 @@ const segsOf = (cache, net) => {
     eq(calls, ['D', 'H', 'odd frame', 'even frame', 't1', 't3', 't2', 't4'], 'the rows’ frames, then every rack, each once');
     const printed = [];
     sink.fillText = (text) => printed.push(text);
-    const labelled = tileRoom(['rack a u=42 tile_row=B tile_col=7', 'rack b u=42 tile_row=D tile_col=9'], 'room H layout=tiles tile_start=bottom-right');
+    const labelled = tileRoom(['rack a u=42 grid=B7', 'rack b u=42 grid=D9'], 'room H layout=tiles tile_start=bottom-right');
     layout(labelled.root);
     const hall = labelled.byKey.get('D/H');
     draw.drawTileAxes(hall, hall.tileView);
@@ -1570,26 +1571,26 @@ const segsOf = (cache, net) => {
   // that cannot stand on a tile is drawn beside the grid.
   {
     const bad = tileRoom([
-      'rack ok u=42 tile_row=A tile_col=1',
-      'rack twice u=42 tile_row=a tile_col=1',
+      'rack ok u=42 grid=A1',
+      'rack twice u=42 grid=a1',
       'rack none[1..3] u=42',
-      'rack half u=42 tile_row=B',
-      'rack word u=42 tile_row=AB tile_col=2',
-      'rack num u=42 tile_row=B tile_col=2.5',
-      'rack big u=42 tile_row=B tile_col=0',
-      'rack long u=42 tile_row=AAAAAAAAAAA tile_col=3',
-      'row R tile_row=C',
-      '  rack r u=42 tile_row=C tile_col=4',
+      'rack half u=42 grid=B',
+      'rack word u=42 grid=AB2',
+      'rack num u=42 grid=B2.5',
+      'rack big u=42 grid=B0',
+      'rack long u=42 grid=AAAAAAAAAAA3',
+      'row R grid=C1',
+      '  rack r u=42 grid=C4',
     ]);
     eq(bad.warnings, [
       'line 4: rack "twice" is on tile A1 in room "H" (layout=tiles), and rack "ok" (line 3) already is -- one rack per tile, so "twice" is drawn beside the grid',
-      'line 5: rack "none[1..3]" in room "H" (layout=tiles) has no tile_row= or tile_col= -- drawn beside the grid',
-      'line 6: rack "half" in room "H" (layout=tiles) has tile_row=B and no tile_col= -- drawn beside the grid',
-      'line 7: rack "word": tile_row=AB is not a row of tiles -- write one letter, or one letter repeated (A to Z, then AA to ZZ, AAA ...) -- drawn beside the grid',
-      'line 8: rack "num": tile_col=2.5 is not a tile number -- write a whole number from 1 -- drawn beside the grid',
-      'line 9: rack "big": tile_col=0 is outside 1..10000 -- drawn beside the grid',
-      'line 10: rack "long": tile_row=AAAAAAAAAAA is more than 10 letters -- drawn beside the grid',
-      'line 11: "R": tile_row= and tile_col= stand a rack, or a device outside any rack, at its tile, and this is a row -- ignored; they go on the line of each rack or device in it',
+      'line 5: rack "none[1..3]" in room "H" (layout=tiles) has no grid= -- drawn beside the grid',
+      'line 6: rack "half": grid=B is not a floor tile -- write its row letters and then its tile number, such as grid=R154 -- drawn beside the grid',
+      'line 7: rack "word": grid=AB2: its row AB is not a row of tiles -- write one letter, or one letter repeated (A to Z, then AA to ZZ, AAA ...) -- drawn beside the grid',
+      'line 8: rack "num": grid=B2.5 is not a floor tile -- write its row letters and then its tile number, such as grid=R154 -- drawn beside the grid',
+      'line 9: rack "big": grid=B0: its tile 0 is outside 1..10000 -- drawn beside the grid',
+      'line 10: rack "long": grid=AAAAAAAAAAA3: its row AAAAAAAAAAA is more than 10 letters -- drawn beside the grid',
+      'line 11: "R": grid= stands a rack, or a device outside any rack, at its tile, and this is a row -- ignored; it goes on the line of each rack or device in it',
     ], 'each problem is one warning on its own line, three racks with no tile included');
     layout(bad.root);
     const hall = bad.byKey.get('D/H');
@@ -1603,7 +1604,7 @@ const segsOf = (cache, net) => {
 
   // A tile room with no tiles at all, and a row whose racks have none.
   {
-    const none = tileRoom(['row A', '  rack [1..3] u=42', 'rack r u=42 tile_row=A tile_col=1', 'node pdu u=4']);
+    const none = tileRoom(['row A', '  rack [1..3] u=42', 'rack r u=42 grid=A1', 'node pdu u=4']);
     layout(none.root);
     const nb = (k) => boxOf(none, `D/H/${k}`);
     eq(new Set(['A/1', 'A/2', 'A/3'].map((k) => nb(k).y)).size, 1, 'a row with no rack on a tile is drawn beside the grid whole, a line of racks');
@@ -1617,16 +1618,16 @@ const segsOf = (cache, net) => {
   // The keys say where a rack stands and how a room is drawn, and nothing
   // about what is inside: none of them is inherited.
   {
-    const kept = tileRoom(['row A', '  rack r u=4 tile_row=A tile_col=1', '    node n'], 'room H layout=tiles tile_start=top-right');
+    const kept = tileRoom(['row A', '  rack r u=4 grid=A1', '    node n', '  rack s u=4 front_grid=A3', '    node n'], 'room H layout=tiles tile_start=top-right');
     const n = kept.byKey.get('D/H/A/r/n');
-    eq([n.attrsEff.tile_row, n.attrsEff.tile_col, n.attrsEff.layout, n.attrsEff.tile_start], [undefined, undefined, undefined, undefined],
-       'a rack’s tile, and its room’s layout, do not reach what is in it');
-    eq(kept.byKey.get('D/H/A/r').attrs.tile_row, 'A', 'and stay on the rack, for the inspector');
+    eq([n.attrsEff.grid, n.attrsEff.layout, n.attrsEff.tile_start, kept.byKey.get('D/H/A/s/n').attrsEff.front_grid], [undefined, undefined, undefined, undefined],
+       'a rack’s tile, grid= or front_grid=, and its room’s layout, do not reach what is in it');
+    eq([kept.byKey.get('D/H/A/r').attrs.grid, kept.byKey.get('D/H/A/s').attrs.front_grid], ['A1', 'A3'], 'and stay on the rack, for the inspector');
   }
 
   // Asked for where it means nothing, each is reported, and nothing else.
   {
-    const odd = parseLayout(['dc D', '  room H layout=grid', '    rack a tile_row=A tile_col=1',
+    const odd = parseLayout(['dc D', '  room H layout=grid', '    rack a grid=A1',
       '  room K tile_start=top-left', '  row L layout=tiles', '    rack b'].join('\n'));
     eq(odd.warnings, [
       'line 2: "H": layout=grid is not a layout this viewer knows -- layout=tiles stands the racks of a room at their floor tiles, and layout=rows draws it as its file lists it; ignored',
@@ -1634,14 +1635,14 @@ const segsOf = (cache, net) => {
       'line 5: "L": layout=tiles is for a room line, or a line with room lines beneath it, and this row has none beneath it -- ignored',
     ], 'layout= other than tiles, layout=tiles off a room line, and tile_start= without it are each reported');
     eq(odd.byKey.get('D/H').tiles, undefined, 'and none of them makes a tile room');
-    eq(parseLayout('dc D\n  room H LAYOUT=Tiles\n    rack a tile_row=A tile_col=1').warnings, [], 'layout=tiles in any case');
+    eq(parseLayout('dc D\n  room H LAYOUT=Tiles\n    rack a grid=A1').warnings, [], 'layout=tiles in any case');
   }
 
   // A file without layout=tiles draws exactly as before, tile values or not:
   // the values are notes until the room line asks for them.
   {
     const plainText = ['dc D', '  room H', '    row A', '      rack r[1..3] u=42', '        node n', '    row B', '      rack s[1..2] u=42'];
-    const tagged = plainText.map((l) => (/rack /.test(l) ? `${l} tile_row=Q tile_col={i}` : l));
+    const tagged = plainText.map((l) => (/rack /.test(l) ? `${l} grid=Q{i}` : l));
     const before = parseLayout(plainText.join('\n'));
     const after = parseLayout(tagged.join('\n'));
     eq(after.warnings, [], 'tile values with no layout=tiles are not reported');
@@ -1662,7 +1663,7 @@ const segsOf = (cache, net) => {
       plain.push(`    row ${letters[r]}`);
       for (let c = 1; c <= 160 && made < 2000; c++) {
         if ((r * 7 + c * 3) % 13 < 4) continue;   // about a third of the tiles left empty
-        tiled.push(`      rack ${letters[r]}${c} u=42 tile_row=${letters[r]} tile_col=${c}`);
+        tiled.push(`      rack ${letters[r]}${c} u=42 grid=${letters[r]}${c}`);
         plain.push(`      rack ${letters[r]}${c} u=42`);
         made++;
       }
@@ -1691,22 +1692,23 @@ const segsOf = (cache, net) => {
   // one, as it may not set u= or at=; and dccompact keeps every tile value
   // on its rack's own line, wherever a serial beside it goes.
   {
-    const withDetails = tileRoom(['rack r u=42 tile_row=A tile_col=1', 'rack s u=42 tile_row=A tile_col=2',
-      '#~detail D/H/s tile_col=9 serial=SN2', '#~detail D/H tile_start=top-right']);
+    const withDetails = tileRoom(['rack r u=42 grid=A1', 'rack s u=42 grid=A2',
+      '#~detail D/H/s grid=A9 serial=SN2', '#~detail D/H tile_start=top-right', '#~detail D/H/r front_grid=A9']);
     eq(withDetails.warnings, [
-      'line 5: #~detail D/H/s: tile_col= shapes the floor plan, so it belongs on the element’s own line, not in the details -- ignored',
+      'line 5: #~detail D/H/s: grid= shapes the floor plan, so it belongs on the element’s own line, not in the details -- ignored',
       'line 6: #~detail D/H: tile_start= shapes the floor plan, so it belongs on the element’s own line, not in the details -- ignored',
-    ], 'a details line setting a tile, or where tile A1 is, is reported');
+      'line 7: #~detail D/H/r: front_grid= shapes the floor plan, so it belongs on the element’s own line, not in the details -- ignored',
+    ], 'a details line setting a tile, grid= or front_grid=, or where tile A1 is, is reported');
     eq([withDetails.byKey.get('D/H/s').tile, withDetails.byKey.get('D/H/s').attrs.serial, withDetails.byKey.get('D/H').tiles.start],
        [{ row: 1, col: 2 }, 'SN2', 'top-left'], 'and the rack stands where its own line says; the rest of the details still apply');
     const hallText = ['dc D', '  room H layout=tiles tile_start=bottom-left', '    row A',
-      ...[1, 2, 3, 4].map((n) => `      rack a${n} u=42 serial=SN${n} tile_row=A tile_col=${n * 2}`)].join('\n');
+      ...[1, 2, 3, 4].map((n) => `      rack a${n} u=42 serial=SN${n} grid=A${n * 2}`)].join('\n');
     const compacted = compactLayout(hallText);
     const short = compacted.text;
     eq(sameDrawing(short, hallText), null, 'dccompact on a tile hall draws the same');
-    eq([compacted.report.reverted, compacted.report.left.map((l) => l.why)], [[], [2, 4, 6].map((n) => `the next rack line differs from it in tile_col= (${n}, ${n + 2}), which the viewer reads`)],
+    eq([compacted.report.reverted, compacted.report.left.map((l) => l.why)], [[], [2, 4, 6].map((n) => `the next rack line differs from it in grid= (A${n}, A${n + 2}), which the viewer reads`)],
        'and says the tile is why its lines stay apart, rather than trying a rewrite and undoing it');
-    ok(short.split('\n').filter((l) => /^\s*#~detail/.test(l)).every((l) => !/tile_|layout=/.test(l)),
+    ok(short.split('\n').filter((l) => /^\s*#~detail/.test(l)).every((l) => !/grid=|tile_|layout=/.test(l)),
        'and moves no tile value, layout= or tile_start= into the details part');
     eq(parseLayout(short).byKey.get('D/H').tiles.racks.map((r) => `${r.id}:${r.tile.col}`), ['a1:2', 'a2:4', 'a3:6', 'a4:8'],
        'so every rack still stands on its tile');
@@ -1720,8 +1722,10 @@ const segsOf = (cache, net) => {
     ok(['layout=', 'tile_start='].every((k) => offer(doc).includes(k)), 'the editor offers layout= and tile_start= on a room line');
     eq(offer(`${doc}layout=`), ['layout=tiles', 'layout=rows'], 'and layout=tiles, and layout=rows to turn off one from above');
     eq(offer(`${doc}tile_start=`), TILE_STARTS.map((s) => `tile_start=${s}`), 'and every corner tile_start= takes, and only those');
-    ok(['tile_row=', 'tile_col='].every((k) => offer('dc D\n  room H layout=tiles\n    rack r tile_').includes(k)),
-       'and tile_row= and tile_col= on a rack line');
+    ok(['grid=', 'front_grid='].every((k) => offer('dc D\n  room H layout=tiles\n    rack r ').includes(k)),
+       'and grid= and front_grid= on a rack line');
+    ok(!offer('dc D\n  room H layout=tiles\n    rack r tile_').some((t) => /^tile_(row|col)=/.test(t)),
+       'and never tile_row= or tile_col=, which are no longer read (DV-040)');
   }
 
   // The example floor plan loads clean, and the shorter file dccompact
@@ -1754,9 +1758,9 @@ const segsOf = (cache, net) => {
 }
 
 // ------------------------------------------------- a tile as one value (DV-020)
-// grid=R154 is tile_row=R tile_col=154: the letters at the front are the row
-// of tiles, the number after them the tile along it. Everything else about
-// floor tiles is the same.
+// grid=R154: the letters at the front are the row of tiles, the number after
+// them the tile along it. front_grid= is another name for it (DV-040), and
+// tile_row= and tile_col=, the two written apart, are no longer read.
 {
   const tileRoom = (lines, room = 'room H layout=tiles') => {
     const m = parseLayout(['dc D', `  ${room}`, ...lines.map((l) => `    ${l}`)].join('\n'));
@@ -1772,13 +1776,18 @@ const segsOf = (cache, net) => {
   eq(['154', 'R', 'R15A', 'R--154', 'R 154', '', undefined].map(tileGrid), [null, null, null, null, null, null, null],
      'and anything that is not letters then a number does not split');
 
-  // The same hall, written both ways, draws the same.
-  const twoWays = (rows) => rows.map(([id, row, col]) => [`rack ${id} u=42 tile_row=${row} tile_col=${col}`, `rack ${id} u=42 grid=${row}${col}`]);
+  // The same hall, written with grid= and with front_grid=, draws the same,
+  // every rack on the tile 2.x put it on when its line said
+  // tile_row=C tile_col=2 (recorded from main at 2.4.0).
+  const twoWays = (rows) => rows.map(([id, row, col]) => [`rack ${id} u=42 front_grid=${row}${col}`, `rack ${id} u=42 grid=${row}${col}`]);
   const racks = twoWays([['c2', 'C', 2], ['a3', 'A', 3], ['a1', 'A', 1], ['aa7', 'AA', 7], ['zz9', 'zz', 9]]);
-  const split = tileRoom(['row A', ...racks.map(([s]) => `  ${s}`)]);
+  const front = tileRoom(['row A', ...racks.map(([f]) => `  ${f}`)]);
   const grid = tileRoom(['row A', ...racks.map(([, g]) => `  ${g}`)]);
-  eq(grid.warnings, [], 'a tile room written with grid= parses clean');
-  eq(boxes(grid), boxes(split), 'and draws exactly as the same room written with tile_row= and tile_col=');
+  eq([grid.warnings, front.warnings], [[], []], 'a tile room written with grid=, or with front_grid=, parses clean');
+  eq(['c2', 'a3', 'a1', 'aa7', 'zz9'].map((id) => grid.byKey.get(`D/H/A/${id}`).tile),
+     [{ row: 3, col: 2 }, { row: 1, col: 3 }, { row: 1, col: 1 }, { row: 27, col: 7 }, { row: 52, col: 9 }],
+     'each rack on the tile tile_row= and tile_col= gave it before 3.0.0');
+  eq(boxes(front), boxes(grid), 'and front_grid= draws exactly as grid= does');
   eq(['R-154', 'R_154', 'r154'].map((g) => tileOf(tileRoom([`rack r u=42 grid=${g}`]))), [1, 2, 3].map(() => ({ row: 18, col: 154 })),
      'grid=R-154, grid=R_154 and grid=r154 are all tile R154');
 
@@ -1798,24 +1807,66 @@ const segsOf = (cache, net) => {
   eq(tileRoom(['rack r u=42 grid=R154', 'rack r2 u=42 grid=R15A']).byKey.get('D/H').tileView.items.map((el) => el.id), ['r', 'r2'],
      'a rack it cannot place is drawn beside the grid, after the ones on tiles');
 
-  // Both spellings on one line: silent when they agree; when they disagree,
-  // reported, and the two written out are used.
-  eq(tileRoom(['rack r u=42 grid=R154 tile_row=R tile_col=154']).warnings, [], 'grid= agreeing with tile_row= and tile_col= says nothing');
-  eq(tileRoom(['rack r u=42 grid=r154 tile_row=R tile_col=0154']).warnings, [], 'agreeing in another case or with a leading zero too');
-  const differs = tileRoom(['rack r u=42 grid=R154 tile_col=155']);
-  eq([differs.warnings, tileOf(differs)], [['line 3: rack "r": grid=R154 and tile_col=155 name different tiles -- tile_col= is used'], { row: 18, col: 155 }],
-     'grid=R154 with tile_col=155: reported, and the rack stands at R155');
-  const both = tileRoom(['rack r u=42 grid=R154 tile_row=T tile_col=150']);
-  eq([both.warnings, tileOf(both)], [['line 3: rack "r": grid=R154 and tile_row=T and tile_col=150 name different tiles -- tile_row= and tile_col= are used'], { row: 20, col: 150 }],
-     'and both disagreeing: tile_row= and tile_col= are used');
-  const half = tileRoom(['rack r u=42 grid=R154 tile_row=T']);
-  eq([half.warnings.length, tileOf(half)], [1, { row: 20, col: 154 }], 'tile_row= with grid=: the row from tile_row=, the tile from grid=');
-  const badGrid = tileRoom(['rack r u=42 grid=R15A tile_row=R tile_col=7']);
-  eq([badGrid.warnings, tileOf(badGrid)], [['line 3: rack "r": grid=R15A is not a floor tile -- write its row letters and then its tile number, such as grid=R154; tile_row= and tile_col= are used'], { row: 18, col: 7 }],
-     'an unreadable grid= beside tile_row= and tile_col=: reported, and they are used');
+  // grid= and front_grid= on one line (DV-040): one setting, so silent when
+  // they name one tile; when they do not, reported once, and grid= is used.
+  eq(tileRoom(['rack r u=42 grid=R154 front_grid=R154']).warnings, [], 'grid= and front_grid= naming one tile say nothing');
+  eq(tileRoom(['rack r u=42 grid=r154 front_grid=R-0154']).warnings, [], 'in another case, with a dash or a leading zero too');
+  const differs = tileRoom(['rack r u=42 grid=R154 front_grid=T150']);
+  eq([differs.warnings, tileOf(differs)], [['line 3: rack "r": grid=R154 and front_grid=T150 name different tiles -- they are one setting, and grid= is used'], { row: 18, col: 154 }],
+     'naming different tiles: reported once, and the rack stands at grid=\'s R154');
+  const badGrid = tileRoom(['rack r u=42 grid=R15A front_grid=R7']);
+  eq([badGrid.warnings, tileOf(badGrid)], [[
+    'line 3: rack "r": grid=R15A and front_grid=R7 name different tiles -- they are one setting, and grid= is used',
+    'line 3: rack "r": grid=R15A is not a floor tile -- write its row letters and then its tile number, such as grid=R154 -- drawn beside the grid',
+  ], undefined], 'an unreadable grid= beside front_grid=: both said, and the rack is drawn beside the grid');
+  // Every warning about the tile names the key the line wrote.
+  const frontBad = (g) => tileRoom([`rack r u=42 front_grid=${g}`]).warnings;
+  eq([frontBad('R15A'), frontBad('AB12'), frontBad('R0')], [
+    ['line 3: rack "r": front_grid=R15A is not a floor tile -- write its row letters and then its tile number, such as front_grid=R154 -- drawn beside the grid'],
+    ['line 3: rack "r": front_grid=AB12: its row AB is not a row of tiles -- write one letter, or one letter repeated (A to Z, then AA to ZZ, AAA ...) -- drawn beside the grid'],
+    ['line 3: rack "r": front_grid=R0: its tile 0 is outside 1..10000 -- drawn beside the grid'],
+  ], 'front_grid= that cannot be read is reported naming front_grid=');
+  eq(tileRoom(['row R front_grid=R1', '  rack r u=42 grid=R2', 'row S grid=S1 front_grid=S1', '  rack s u=42 grid=S2']).warnings, [
+    'line 3: "R": front_grid= stands a rack, or a device outside any rack, at its tile, and this is a row -- ignored; it goes on the line of each rack or device in it',
+    'line 5: "S": grid= and front_grid= stand a rack, or a device outside any rack, at its tile, and this is a row -- ignored; they go on the line of each rack or device in it',
+  ], 'front_grid= on a row is reported as grid= is, naming it');
+  const moved = tileRoom(['row R shift=east', '  rack r u=42 front_grid=R154 footprint=2x2 facing=south anchor=back-right', '  rack s u=42 grid=R160 footprint=2x2 facing=south anchor=back-right']);
+  eq([moved.warnings, ['r', 's'].map((id) => [moved.byKey.get(`D/H/R/${id}`).tile, moved.byKey.get(`D/H/R/${id}`).cover])],
+     [[], [[{ row: 19, col: 154 }, { r0: 18, c0: 154, r1: 19, c1: 155 }], [{ row: 19, col: 160 }, { r0: 18, c0: 160, r1: 19, c1: 161 }]]],
+     'with shift= and anchor=, front_grid= moves and turns as grid= does');
 
-  // One rack per tile, across the two spellings.
-  const twice = tileRoom(['rack r u=42 tile_row=R tile_col=154', 'rack s u=42 grid=R154']);
+  // tile_row= and tile_col= are no longer read (DV-040): each line in a tile
+  // room that gives either is told so once, with the grid= to write where it
+  // gives both, and they place nothing.
+  const told = tileRoom(['rack r u=42 tile_row=R tile_col=154', 'rack s u=42 grid=S154 tile_row=S tile_col=154', 'rack t u=42 tile_row=T',
+    'rack v u=42 tile_col=5 tile_row=V', 'rack w u=42 tile_row=AB tile_col=3', 'row X tile_row=X', '  rack x u=42 grid=X1',
+    'tray PT perimeter=1 tile_row=A tile_col=1', 'rack y u=42 grid=Y1', '  node n tile_col=3', 'node crah tile_row=Z tile_col=2']);
+  eq(told.warnings, [
+    'line 3: rack "r": tile_row=R and tile_col=154 are no longer read (3.0.0): write grid=R154 in their place -- ignored, so it is drawn beside the grid',
+    'line 4: rack "s": tile_row=S and tile_col=154 are no longer read (3.0.0): grid=S154 places it -- ignored, and they can go',
+    'line 5: rack "t": tile_row=T is no longer read (3.0.0): write its tile as one value, as grid=R154 -- ignored, so it is drawn beside the grid',
+    'line 6: rack "v": tile_row=V and tile_col=5 are no longer read (3.0.0): write grid=V5 in their place -- ignored, so it is drawn beside the grid',
+    'line 7: rack "w": tile_row=AB and tile_col=3 are no longer read (3.0.0): write grid=AB3 in their place -- ignored, so it is drawn beside the grid',
+    'line 8: row "X": tile_row=X is no longer read (3.0.0): a tile is written as one value, grid=R154, on the line of the rack or device that stands on it -- ignored',
+    'line 10: tray "PT": tile_row=A and tile_col=1 are no longer read (3.0.0): a tile is written as one value, grid=R154, on the line of the rack or device that stands on it -- ignored',
+    'line 12: node "n": tile_col=3 is no longer read (3.0.0): a tile is written as one value, grid=R154, on the line of the rack or device that stands on it -- ignored',
+    'line 13: node "crah": tile_row=Z and tile_col=2 are no longer read (3.0.0): write grid=Z2 in their place -- ignored, so it is drawn beside the grid',
+  ], 'each line that gives either is told once, naming the grid= to write where it gives both; a row, a tray and a node in a rack once too');
+  eq(['r', 's', 't', 'v', 'w', 'crah'].map((id) => tileOf(told, `D/H/${id}`)), [undefined, { row: 19, col: 154 }, undefined, undefined, undefined, undefined],
+     'and they place nothing: only the rack with grid= stands on a tile');
+  eq(told.byKey.get('D/H/r').attrs.tile_row, 'R', 'kept as an ordinary value, for the inspector');
+  const asDetail = tileRoom(['rack r u=42 grid=A1', '#~detail D/H/r tile_row=B tile_col=2 serial=SN1', '#~detail D/H tile_col=4']);
+  eq([asDetail.warnings, tileOf(asDetail), asDetail.byKey.get('D/H/r').attrs.serial], [[
+    'line 4: #~detail D/H/r: tile_row= and tile_col= are no longer read (3.0.0), and a tile is written as one value, grid=R154, on the element’s own line -- ignored',
+    'line 5: #~detail D/H: tile_col= is no longer read (3.0.0), and a tile is written as one value, grid=R154, on the element’s own line -- ignored',
+  ], { row: 1, col: 1 }, 'SN1'], 'on a details line, told once and left out; the rest of the details still apply');
+  const rowsRoom = parseLayout(['dc D', '  room H', '    row A tile_row=A', '      rack r u=42 tile_row=A tile_col=1'].join('\n'));
+  eq(rowsRoom.warnings, [], 'in a room drawn as rows nothing is said: tile values are notes there');
+  const converted = 'rack r u=42 tile_row=R tile_col=154 status=active'.replace(/tile_row=([A-Za-z]+) tile_col=([^ ]+)/g, 'grid=$1$2');
+  eq([converted, tileOf(tileRoom([converted]))], ['rack r u=42 grid=R154 status=active', { row: 18, col: 154 }], 'the README\'s one-line conversion gives the grid= that stands it on R154');
+
+  // One rack per tile, across the two names.
+  const twice = tileRoom(['rack r u=42 front_grid=R154', 'rack s u=42 grid=R154']);
   eq(twice.warnings, ['line 4: rack "s" is on tile R154 in room "H" (layout=tiles), and rack "r" (line 3) already is -- one rack per tile, so "s" is drawn beside the grid'],
      'a rack by grid= on a tile already taken is reported');
 
@@ -1863,9 +1914,9 @@ const segsOf = (cache, net) => {
   const plan = (m) => layout(m.root, undefined, { plan: true });
 
   const m = tileRoom([
-    'rack c2 u=42 tile_row=C tile_col=2',
-    'rack a3 u=42 tile_row=A tile_col=3',
-    'rack a1 u=42 tile_row=A tile_col=1',
+    'rack c2 u=42 grid=C2',
+    'rack a3 u=42 grid=A3',
+    'rack a1 u=42 grid=A1',
     '  node tor at=42 role=tor',
   ]);
   layout(m.root);
@@ -1897,7 +1948,7 @@ const segsOf = (cache, net) => {
 
   // tile_start= turns the plan the way it turns the front view.
   const corner = (start, asPlan) => {
-    const c = tileRoom(['rack a1 u=42 tile_row=A tile_col=1', 'rack b2 u=42 tile_row=B tile_col=2'], `room H layout=tiles tile_start=${start}`);
+    const c = tileRoom(['rack a1 u=42 grid=A1', 'rack b2 u=42 grid=B2'], `room H layout=tiles tile_start=${start}`);
     if (asPlan) plan(c); else layout(c.root);
     const p = boxOf(c, 'D/H/a1');
     const q = boxOf(c, 'D/H/b2');
@@ -1908,8 +1959,8 @@ const segsOf = (cache, net) => {
   // Rows keep their frames around their racks; a closed row still covers
   // its racks' tiles and moves nothing else.
   const rows = tileRoom([
-    'row P', '  rack p1 u=42 tile_row=P tile_col=1', '  rack p3 u=42 tile_row=P tile_col=3',
-    'row Q', '  rack q2 u=42 tile_row=R tile_col=2',
+    'row P', '  rack p1 u=42 grid=P1', '  rack p3 u=42 grid=P3',
+    'row Q', '  rack q2 u=42 grid=R2',
   ]);
   plan(rows);
   const rb = (k) => boxOf(rows, `D/H/${k}`);
@@ -1971,7 +2022,7 @@ const segsOf = (cache, net) => {
 
   // What has no tile is still drawn beside the grid, its racks as squares.
   {
-    const none = tileRoom(['row A', '  rack [1..2] u=42', 'rack r u=42 tile_row=A tile_col=1', 'rack loose u=42']);
+    const none = tileRoom(['row A', '  rack [1..2] u=42', 'rack r u=42 grid=A1', 'rack loose u=42']);
     plan(none);
     const nb = (k) => boxOf(none, `D/H/${k}`);
     ok(nb('A').x > nb('r').x + RACK_W && nb('loose').x > nb('r').x + RACK_W, 'beside the grid');
@@ -1988,7 +2039,7 @@ const segsOf = (cache, net) => {
     const before = allBoxes(small);
     plan(small);
     eq(allBoxes(small), before, 'examples/small.dc, which has no tile room, is the same from above');
-    const two = parseLayout(['dc D', '  room T layout=tiles', '    rack t u=42 tile_row=A tile_col=1', '  room F', '    row A', '      rack f u=42', '        node n'].join('\n'));
+    const two = parseLayout(['dc D', '  room T layout=tiles', '    rack t u=42 grid=A1', '  room F', '    row A', '      rack f u=42', '        node n'].join('\n'));
     layout(two.root);
     const f = boxOf(two, 'D/F/A/f');
     plan(two);
@@ -2063,21 +2114,21 @@ const segsOf = (cache, net) => {
       'dc D layout=tiles',
       '  room A',
       '    row R',
-      '      rack a1 u=42 tile_row=A tile_col=1',
-      '      rack a3 u=42 tile_row=A tile_col=3',
+      '      rack a1 u=42 grid=A1',
+      '      rack a3 u=42 grid=A3',
       '    rack lone u=42',
       '  room B',
-      '    rack b1 u=42 tile_row=B tile_col=2',
-      '    crah c1 u=40 tile_row=C tile_col=1',
+      '    rack b1 u=42 grid=B2',
+      '    crah c1 u=40 grid=C1',
       '    tray T perimeter=1 width=300mm')],
     ['a tile room in a tile room, with spread= and cell=', lines(
       'dc D',
       '  room A layout=tiles extent=A1:D6',
       '    row R spread=yes',
-      '      rack a1 u=42 tile_row=A tile_col=1',
-      '      rack a3 u=42 tile_row=A tile_col=3 cell=2',
+      '      rack a1 u=42 grid=A1',
+      '      rack a3 u=42 grid=A3 cell=2',
       '    room inner layout=tiles',
-      '      rack z u=42 tile_row=A tile_col=1',
+      '      rack z u=42 grid=A1',
       '  room plain spread=yes',
       '    row S',
       '      rack s1 u=42')],
@@ -2085,14 +2136,14 @@ const segsOf = (cache, net) => {
       'dc D spread=yes',
       '  room A layout=tiles',
       '    row R',
-      '      rack a1 u=42 tile_row=A tile_col=1',
+      '      rack a1 u=42 grid=A1',
       '    row Q',
-      '      rack q1 u=42 tile_row=C tile_col=4',
+      '      rack q1 u=42 grid=C4',
       '      rack q2 u=42')],
     ['spread=yes widening a tile room alone on its line, once it is in rows', lines(
       'dc D spread=yes cols=1',
       '  room A layout=tiles',
-      '    rack a1 u=42 tile_row=A tile_col=1',
+      '    rack a1 u=42 grid=A1',
       '  room W',
       '    row R',
       '      rack w1 u=42',
@@ -2138,8 +2189,8 @@ const segsOf = (cache, net) => {
   const mixed = parseLayout(lines(
     'dc D',
     '  room T layout=tiles',
-    '    rack t1 u=42 tile_row=A tile_col=1',
-    '    rack t9 u=42 tile_row=D tile_col=9',
+    '    rack t1 u=42 grid=A1',
+    '    rack t9 u=42 grid=D9',
     '  room P cols=2',
     '    row R',
     '      rack p1 u=42',
@@ -2245,25 +2296,49 @@ const segsOf = (cache, net) => {
      'a real size counts against the room\'s own tile: 600 x 1200 mm on 24-inch tiles is one by two');
 
   const badFeet = tileRoom([
-    'rack a grid=A1 footprint=big', 'rack b grid=A2 footprint=1.5x2', 'rack c grid=A3 footprint=0x2',
+    'rack a grid=A1 footprint=big', 'rack b grid=A2 footprint=1x0.1', 'rack c grid=A3 footprint=0x2',
     `rack d grid=A4 footprint=1x${FOOTPRINT_TILES + 1}`, 'rack e grid=A5 footprint=60x1200mm', 'rack f grid=A6 footprint=600x40m',
     `rack g grid=A${TILE_COL_MAX} footprint=2x1`, 'rack h grid=ZZZZZZZZZZ1 footprint=1x2', 'row R footprint=1x2', '  rack r grid=B1',
     'rack loose footprint=2x2',
   ]);
   eq(badFeet.warnings, [
-    'line 3: rack "a": footprint=big is not a footprint -- write it in tiles across and deep, as footprint=1x2, or in real units, as footprint=600x1200mm (mm, cm, m, in or ft) -- ignored, so it covers one tile',
-    'line 4: rack "b": footprint=1.5x2 is not a whole number of tiles -- give part of a tile in real units, as footprint=900x1200mm -- ignored, so it covers one tile',
-    'line 5: rack "c": footprint=0x2 is outside 1..50 tiles each way -- ignored, so it covers one tile',
-    'line 6: rack "d": footprint=1x51 is outside 1..50 tiles each way -- ignored, so it covers one tile',
+    'line 3: rack "a": footprint=big is not a footprint -- write it in tiles wide and deep, as footprint=1x2 or 2.25x1, or in real units, as footprint=600x1200mm (mm, cm, m, in or ft) -- ignored, so it covers one tile',
+    'line 4: rack "b": footprint=1x0.1 is less than 100mm one way, on tiles of 600 mm -- ignored, so it covers one tile',
+    'line 5: rack "c": footprint=0x2 is less than 100mm one way, on tiles of 600 mm -- ignored, so it covers one tile',
+    'line 6: rack "d": footprint=1x51 covers more than 50 tiles one way -- ignored, so it covers one tile',
     'line 7: rack "e": footprint=60x1200mm is less than 100mm one way -- ignored, so it covers one tile',
     'line 8: rack "f": footprint=600x40m covers more than 50 tiles one way, on tiles of 600 mm -- ignored, so it covers one tile',
     'line 9: rack "g": footprint=2x1 from tile A10000 runs past the last tile (ZZZZZZZZZZ, 10000) -- ignored, so it covers one tile',
     'line 10: rack "h": footprint=1x2 from tile ZZZZZZZZZZ1 runs past the last tile (ZZZZZZZZZZ, 10000) -- ignored, so it covers one tile',
-    'line 13: rack "loose" in room "H" (layout=tiles) has no tile_row= or tile_col= -- drawn beside the grid',
+    'line 13: rack "loose" in room "H" (layout=tiles) has no grid= -- drawn beside the grid',
   ], 'each footprint= that cannot be used is reported on its line');
   eq(['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'].map((k) => [spanOf(badFeet, `D/H/${k}`), !!badFeet.byKey.get(`D/H/${k}`).tile]),
      ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'].map(() => [null, true]), 'and ignored: each rack still stands on its tile, covering that one');
   eq(sp(spanOf(badFeet, 'D/H/loose')), [2, 2, 2, 2], 'a rack with no tile keeps its footprint, to be drawn beside the grid at it');
+
+  // Part of a tile (DV-040): a count of tiles is a length of that many
+  // tiles, with the 5% a real size is let off and the least it may be, in
+  // the room's own tile=.
+  const parts = (room) => tileRoom(['rack a grid=A1 footprint=2.25x1', 'rack b grid=A5 footprint=2.04x1', 'rack c grid=A8 footprint=0.5x1',
+    'rack d grid=A10 footprint=1x0.16', `rack e grid=A12 footprint=1x${FOOTPRINT_TILES}.02`, `rack f grid=A14 footprint=1x${FOOTPRINT_TILES}.5`,
+    'rack g grid=A16 footprint=1.05x1', 'rack h grid=A18 footprint=1.06x1'], room);
+  const six = parts('room H layout=tiles');
+  eq(six.warnings, [
+    'line 6: rack "d": footprint=1x0.16 is less than 100mm one way, on tiles of 600 mm -- ignored, so it covers one tile',
+    `line 8: rack "f": footprint=1x${FOOTPRINT_TILES}.5 covers more than ${FOOTPRINT_TILES} tiles one way -- ignored, so it covers one tile`,
+  ], 'part tiles parse; under 100 mm (0.16 of a 600 mm tile is 96 mm) or covering more than 50 tiles is reported');
+  eq(['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'].map((k) => sp(spanOf(six, `D/H/${k}`))),
+     [[3, 1, 2.25, 1], [2, 1, 2, 1], [1, 1, 0.5, 1], null, [1, FOOTPRINT_TILES, 1, FOOTPRINT_TILES], null, [1, 1, 1, 1], [2, 1, 1.06, 1]],
+     '2.25 covers three tiles and is drawn 2.25 wide; 2.04 and 1.05 are let off to two and one; 0.5 covers one, drawn half; 50.02 is 50');
+  const metre = parts('room H layout=tiles tile=1m');
+  eq([metre.warnings.length, sp(spanOf(metre, 'D/H/d'))], [1, [1, 1, 1, 0.16]], 'on 1 m tiles, 0.16 of a tile is 160 mm, and is read');
+  const twin = (f) => {
+    const m = parseLayout(['dc D', '  room H layout=tiles tile=600mm', `    rack a grid=A1 footprint=${f}`].join('\n'));
+    layout(m.root, undefined, { plan: true });
+    const a = m.byKey.get('D/H/a');
+    return [a.span.cols, a.span.rows, round(a.span.w), round(a.span.d), a.cover, a.box];
+  };
+  eq(twin('2.25x1'), twin('1350x600mm'), 'footprint=2.25x1 on 600 mm tiles covers and is drawn from above exactly as footprint=1350x600mm');
   eq(sp(spanOf(badFeet, 'D/H/R/r')), [1, 2, 1, 2], 'and footprint= on a row is its racks\' (DV-033), not a misplaced value');
   const outside = parseLayout(['dc D', '  room H', '    rack r u=42 footprint=nonsense', '    rack s u=42 footprint=1x2'].join('\n'));
   eq([outside.warnings, spanOf(outside, 'D/H/r'), spanOf(outside, 'D/H/s'), outside.byKey.get('D/H/s').attrs.footprint],
@@ -2994,7 +3069,10 @@ const segsOf = (cache, net) => {
       const t = { x: (flipX ? 10 - 5 : 5 - 1) * 600, y: (flipY ? 10 - 5 : 5 - 1) * 600 };
       return [round3(b.w), round3(b.h), placed(b, t, 600, 600, f, flipX, flipY)];
     });
-    eq(onPaper, FACES.map(() => [1300, 1500, true]), `and on the drawing Export plan and dcplan write, in mm, 1300 x 1500`);
+    // 1300 wide and 1500 deep seen from its face (DV-040): turned on the
+    // page for a rack facing east or west, whose depth runs along the numbers.
+    eq(onPaper, FACES.map((f) => (f === 'east' || f === 'west' ? [1500, 1300, true] : [1300, 1500, true])),
+       `and on the drawing Export plan and dcplan write, in mm, 1300 wide and 1500 deep: 1500 x 1300 on the page facing east or west`);
   }
 
   // From the front nothing moves: a rack stands on the tile its line gives.
@@ -3024,7 +3102,7 @@ const segsOf = (cache, net) => {
   // What cannot be used is said once, on the line that wrote it.
   const bad = tileRoom(['row R footprint=junk', '  rack r1 grid=A1', '  rack r2 grid=A2', 'row S facing=south footprint=1x2', '  rack s1 grid=A5', '  rack s2 grid=C5']);
   eq(bad.warnings, [
-    'line 3: row "R": footprint=junk is not a footprint -- write it in tiles across and deep, as footprint=1x2, or in real units, as footprint=600x1200mm (mm, cm, m, in or ft) -- ignored, so the racks beneath it that take it cover one tile',
+    'line 3: row "R": footprint=junk is not a footprint -- write it in tiles wide and deep, as footprint=1x2 or 2.25x1, or in real units, as footprint=600x1200mm (mm, cm, m, in or ft) -- ignored, so the racks beneath it that take it cover one tile',
     'line 7: rack "s1": footprint=1x2 (from row "S", line 6) from tile A5 as its front-left tile, facing south, runs off the floor, before row A or tile 1 -- ignored, so it covers one tile',
   ], 'a row\'s value that cannot be read is reported once, on the row\'s line; one that runs a rack off the floor, on the rack\'s');
   eq(['R/r1', 'R/r2', 'S/s1', 'S/s2'].map((k) => [sp(bad.byKey.get(`D/H/${k}`).span), covers(bad.byKey.get(`D/H/${k}`))]),
@@ -3120,7 +3198,8 @@ const segsOf = (cache, net) => {
         const py = (flipY ? 10 - r1 : r0 - 1) * 600;
         const on = { x0: px, y0: py, x1: px + (c1 - c0 + 1) * 600, y1: py + (r1 - r0 + 1) * 600 };
         if (!against(b, on, sides)) wrong.push(`${said}: on paper, not against ${sides}`);
-        if (round3(b.w) !== 1300 || round3(b.h) !== 1500) wrong.push(`${said}: on paper ${round3(b.w)} x ${round3(b.h)}`);
+        const [pw, ph] = f === 'east' || f === 'west' ? [1500, 1300] : [1300, 1500];   // wide x deep from its face (DV-040)
+        if (round3(b.w) !== pw || round3(b.h) !== ph) wrong.push(`${said}: on paper ${round3(b.w)} x ${round3(b.h)}`);
       }
     }
     eq(wrong, [], `from ${s}: every facing and flush=, from above and on paper, against the edges its back or front and its left or right side say, covering the same tiles`);
@@ -3209,6 +3288,198 @@ const segsOf = (cache, net) => {
   const compacted = parseLayout(shortFlush);
   eq(['R/r1', 'R/r2', 'T/t1'].map((k) => compacted.byKey.get(`D/H/${k}`).flush).map((f) => [f.side, f.depth]),
      [['right', 'front'], ['left', 'front'], [null, 'front']], 'and each rack in it takes the same flush= it did');
+}
+
+// ------------------------------ which corner of a rack its tile is, anchor= (DV-040)
+// ---------------------- and footprint= as wide and deep from the face (DV-040)
+// anchor= says which corner of a rack's footprint the tile its line gives
+// is, seen looking at its face; front-left, the default, is what every rack
+// did before. The rack covers exactly the tiles of its front-left twin, under
+// every tile_start= corner, and stands on that twin's tile. footprint= is
+// wide and then deep from the face, so on a rack facing east or west its
+// width runs along the letters.
+{
+  const tileRoom = (lines, room = 'room H layout=tiles tile=600mm') => parseLayout(['dc D', `  ${room}`, ...lines.map((l) => `    ${l}`)].join('\n'));
+  const name = (r, c) => `${tileRowLetters(r)}${c}`;
+  const covers = (el) => (el.cover ? `${name(el.cover.r0, el.cover.c0)}-${name(el.cover.r1, el.cover.c1)}` : '-');
+  const tileText = (el) => (el.tile ? name(el.tile.row, el.tile.col) : '-');
+
+  // Reading it: two words, one of front and back and one of left and right.
+  eq(['front-left', 'Back/Right', 'right,front', 'LEFT-back', ' back - left ', 'front , right'].map(readAnchor),
+     [['front', 'left'], ['back', 'right'], ['front', 'right'], ['back', 'left'], ['back', 'left'], ['front', 'right']].map(([depth, side]) => ({ depth, side })),
+     'readAnchor: front or back with left or right, -, / or , between, either word first, any case');
+  eq(['front', 'left', 'left-right', 'front-back', 'up-left', 'front-left-back', 'front left', '', undefined].map(readAnchor), Array(9).fill(null),
+     'and nothing else is a corner');
+  eq([ANCHORS, ANCHORS.map(readAnchor).map(anchorText)], [['front-left', 'front-right', 'back-left', 'back-right'], ANCHORS],
+     'the four corners, written back as anchor= writes them');
+
+  // Every corner, facing and tile_start=: the rack named by any corner of
+  // its footprint covers the tiles of the rack named by its front-left tile,
+  // stands on that tile, and is drawn from the front and from above in the
+  // same place. Which tile is which corner is worked out here from the
+  // compass, as the README says it: facing south the back is up the page
+  // and the right to the east; north, down and west; east, west and north;
+  // west, east and south.
+  const COMPASS = { north: [0, -1], south: [0, 1], east: [1, 0], west: [-1, 0] };
+  const BACK_RIGHT = { south: ['north', 'east'], north: ['south', 'west'], east: ['west', 'north'], west: ['east', 'south'] };
+  const cornerOf = (cover, facing, anchor, flipX, flipY) => {
+    const [back, right] = BACK_RIGHT[facing].map((d) => COMPASS[d]);
+    const page = (r, c) => [flipX ? -c : c, flipY ? -r : r];
+    const score = ([x, y], [dx, dy]) => x * dx + y * dy;
+    let best = null;
+    for (const r of [cover.r0, cover.r1]) {
+      for (const c of [cover.c0, cover.c1]) {
+        const p = page(r, c);
+        const s = (anchor.depth === 'back' ? 1 : -1) * score(p, back) * 1000 + (anchor.side === 'right' ? 1 : -1) * score(p, right);
+        if (!best || s > best.s) best = { s, row: r, col: c };
+      }
+    }
+    return { row: best.row, col: best.col };
+  };
+  const wrong = [];
+  for (const s of TILE_STARTS) {
+    const room = `room H layout=tiles tile=600mm tile_start=${s} extent=A1..L12`;
+    for (const f of ['south', 'north', 'east', 'west']) {
+      const twin = tileRoom([`rack r u=42 grid=F6 footprint=2x3 facing=${f}`], room);
+      const t = twin.byKey.get('D/H/r');
+      const { flipX, flipY } = twin.byKey.get('D/H').tiles;
+      for (const a of ANCHORS) {
+        const at = cornerOf(t.cover, f, readAnchor(a), flipX, flipY);
+        const m = tileRoom([`rack r u=42 grid=${name(at.row, at.col)} footprint=2x3 facing=${f} anchor=${a}`], room);
+        const r = m.byKey.get('D/H/r');
+        const said = `${s}, facing ${f}, anchor=${a} at ${name(at.row, at.col)}`;
+        if (m.warnings.length) wrong.push(`${said}: ${m.warnings.join('; ')}`);
+        if (covers(r) !== covers(t) || tileText(r) !== tileText(t)) wrong.push(`${said}: covers ${covers(r)} on ${tileText(r)}, not ${covers(t)} on ${tileText(t)}`);
+        if (JSON.stringify(r.span) !== JSON.stringify(t.span)) wrong.push(`${said}: span ${JSON.stringify(r.span)}`);
+        const named = a === 'front-left' ? undefined : JSON.stringify({ depth: readAnchor(a).depth, side: readAnchor(a).side, from: 'D/H/r', tile: at });
+        const got = r.anchor && JSON.stringify({ depth: r.anchor.depth, side: r.anchor.side, from: r.anchor.from.key, tile: r.anchor.tile });
+        if (got !== named) wrong.push(`${said}: anchor ${got}`);
+        for (const plan of [false, true]) {
+          layout(twin.root, undefined, { plan });
+          const want = JSON.stringify(t.box);
+          layout(m.root, undefined, { plan });
+          if (JSON.stringify(r.box) !== want) wrong.push(`${said}: drawn at ${JSON.stringify(r.box)} ${plan ? 'from above' : 'from the front'}, not ${want}`);
+        }
+        if (frontLeftOf(at.row, at.col, t.span.rows, t.span.cols, f, readAnchor(a), flipX, flipY).row !== t.tile.row
+            || frontLeftOf(at.row, at.col, t.span.rows, t.span.cols, f, readAnchor(a), flipX, flipY).col !== t.tile.col) wrong.push(`${said}: frontLeftOf`);
+      }
+    }
+  }
+  eq(wrong, [], 'every corner, facing and tile_start=: the rack covers its front-left twin\'s tiles, stands on its tile and is drawn where it is, from the front and from above');
+  eq(frontLeftOf(5, 5, 2, 3, null, readAnchor('back-right'), false, false), { row: 5, col: 5 }, 'frontLeftOf with no facing is the tile itself');
+  eq(frontLeftOf(5, 5, 2, 3, 'south', null, false, false), { row: 5, col: 5 }, 'and with no anchor');
+
+  // The README's example.
+  const readme = tileRoom(['row R facing=south footprint=2x2 anchor=back-right', '  rack a u=42 grid=Q155']);
+  const plainA = tileRoom(['row R facing=south footprint=2x2', '  rack a u=42 grid=R154']);
+  eq([readme.warnings, covers(readme.byKey.get('D/H/R/a')), tileText(readme.byKey.get('D/H/R/a'))], [[], 'Q154-R155', 'R154'],
+     'the README: Q155 is the back-right tile of a rack facing south, which covers Q154 to R155 and stands on R154');
+  layout(readme.root, undefined, { plan: true });
+  layout(plainA.root, undefined, { plan: true });
+  eq(readme.byKey.get('D/H/R/a').box, plainA.byKey.get('D/H/R/a').box, 'exactly as rack a grid=R154 with no anchor= is drawn');
+
+  // Inherited: the nearest line that names it, the rack's own first; one
+  // that cannot be read is reported on its line and passed over.
+  const tree = parseLayout(['dc D anchor=back-left', '  room H layout=tiles tile=600mm anchor=front-right', '    row A facing=south footprint=2x2 anchor=back-right',
+    '      rack a1 u=42 grid=B2', '      rack a2 u=42 grid=B6 anchor=front-left', '      rack a3 u=42 grid=B10 anchor=sideways',
+    '    row C facing=south footprint=2x2', '      rack c1 u=42 grid=F2', '  room G layout=tiles tile=600mm facing=north footprint=2x2', '    rack g1 u=42 grid=C3'].join('\n'));
+  eq(tree.warnings, ['line 6: "a3": anchor=sideways is not front-left, front-right, back-left or back-right (the corner of the rack its tile is, seen from its face) -- ignored, as if it were not written'],
+     'anchor= on a dc, a room, a row and a rack parse clean; a value that cannot be read is reported on its line');
+  eq(['D/H/A/a1', 'D/H/A/a2', 'D/H/A/a3', 'D/H/C/c1', 'D/G/g1'].map((k) => {
+    const el = tree.byKey.get(k);
+    const a = anchorFrom(el);
+    return [anchorText(a), a.from.key, covers(el), tileText(el)];
+  }), [
+    ['back-right', 'D/H/A', 'B1-C2', 'C1'], ['front-left', 'D/H/A/a2', 'A6-B7', 'B6'], ['back-right', 'D/H/A', 'B9-C10', 'C9'],
+    ['front-right', 'D/H', 'E1-F2', 'F1'], ['back-left', 'D', 'B2-C3', 'B3'],
+  ], 'each rack takes the nearest, its own first, and covers the tiles that corner gives: south back-right B2 is front-left C1; north back-left C3 is front-left B3');
+  eq(anchorFrom(parseLayout('dc D\n  rack r').byKey.get('D/r')), null, 'anchorFrom is null when no line says');
+
+  // Off the floor from the corner named: reported naming the corner, and
+  // the rack covers the one tile its line gives.
+  const off = tileRoom(['rack r u=42 grid=A1 facing=north footprint=2x2 anchor=back-right', 'row S facing=north anchor=back-right', '  rack s u=42 grid=A5 footprint=2x2']);
+  eq([off.warnings, ['D/H/r', 'D/H/S/s'].map((k) => [covers(off.byKey.get(k)), tileText(off.byKey.get(k))])], [[
+    'line 3: rack "r": footprint=2x2 from tile A1 as its back-right tile, facing north, runs off the floor, before row A or tile 1 -- ignored, so it covers one tile',
+    'line 5: rack "s": footprint=2x2 from tile A5 as its back-right tile (anchor= from row "S", line 4), facing north, runs off the floor, before row A or tile 1 -- ignored, so it covers one tile',
+  ], [['A1-A1', 'A1'], ['A5-A5', 'A5']]], 'a footprint that runs off the floor from its corner is reported, naming the corner and where anchor= came from, and covers one tile');
+
+  // A rack that does not face cannot use it: said once, on the line that
+  // wrote it, and it stands as it would with no anchor=.
+  const noFace = (a) => parseLayout(['dc D', '  room H layout=tiles tile=600mm', `    row R footprint=2x2${a ? ' anchor=back-right' : ''}`, '      rack r1 u=42 grid=B2',
+    '      rack r2 u=42 grid=B5', `      rack r3 u=42 grid=B8${a ? ' anchor=front-right' : ''}`, '      rack r4 u=42 grid=F2 facing=south',
+    `    rack q u=42 grid=H1 footprint=2x1${a ? ' anchor=back-left' : ''}`, `    rack p u=42 grid=K1${a ? ' anchor=back-right' : ''}`].join('\n'));
+  const nf = noFace(true);
+  eq(nf.warnings, [
+    'line 3: row "R": anchor=back-right is a corner seen from a rack\'s face, and rack "r1" (line 4) takes it with no facing= -- ignored for it, and for every other rack beneath it with none: the tile each gives is the corner of its tiles nearest tile A1',
+    'line 6: rack "r3": anchor=front-right is a corner seen from the rack\'s face, and it has no facing= -- ignored: its grid= is the corner of its tiles nearest tile A1',
+    'line 8: rack "q": anchor=back-left is a corner seen from the rack\'s face, and it has no facing= -- ignored: its grid= is the corner of its tiles nearest tile A1',
+  ], 'a rack with no facing= that takes anchor= is reported once for each line that wrote it; a rack that fills one tile, not at all');
+  const nfPlain = noFace(false);
+  eq(['R/r1', 'R/r2', 'R/r3', 'q', 'p'].map((k) => covers(nf.byKey.get(`D/H/${k}`))), ['R/r1', 'R/r2', 'R/r3', 'q', 'p'].map((k) => covers(nfPlain.byKey.get(`D/H/${k}`))),
+     'and those racks cover what they would with no anchor=, from the corner nearest A1');
+  eq([covers(nf.byKey.get('D/H/R/r4')), tileText(nf.byKey.get('D/H/R/r4'))], ['F1-G2', 'G1'], 'a rack in the same row that faces takes it: F2 is its back-right tile');
+  eq(nf.byKey.get('D/H/R/r3').anchor.tile, null, 'and the inspector is told it was not used');
+
+  // Nowhere else is it anything: in a rack, on a device, on a tray, in the
+  // details. A model line gives it as it gives footprint=.
+  eq(tileRoom(['rack r u=42 grid=A1 facing=south', '  node n anchor=back-right', 'node crah grid=C1 footprint=2x1 anchor=back-left']).warnings, [
+    'line 4: "n": anchor= is which corner of a rack its tile is, and this node is in rack "r", which stands on the floor for it -- ignored',
+    'line 5: "crah": anchor= is which corner of a rack its tile is, seen from its face, and this node is not a rack -- ignored; the tile a device on the floor gives is the corner of its tiles nearest tile A1',
+  ], 'in a rack, or on a device on the floor, it is reported');
+  eq(tileRoom(['tray PT perimeter=1 anchor=back-right', 'rack r u=42 grid=C3']).warnings.filter((w) => /anchor=/.test(w)).length, 1, 'on a cable tray, reported once');
+  eq(parseLayout(['dc D', '  room H layout=tiles', '    rack r u=42 grid=A1', '#~detail D/H/r anchor=back-right'].join('\n')).warnings, [
+    'line 4: #~detail D/H/r: anchor= shapes the floor plan, so it belongs on the element’s own line, not in the details -- ignored',
+  ], 'a details line may not set it');
+  ok(DETAIL_REFUSED.has('anchor') && DETAIL_REFUSED.has('front_grid') && !DETAIL_REFUSED.has('tile_row'), 'anchor= and front_grid= are among what a details line may not set; tile_row= no longer is');
+  const withModel = parseLayout(['model deep u=42 footprint=2x2 anchor=back-right', 'model odd u=42 anchor=up', 'dc D', '  room H layout=tiles tile=600mm',
+    '    rack m1 model=deep grid=B2 facing=south', '    rack m2 model=deep grid=E2 facing=south anchor=front-left'].join('\n'));
+  eq(withModel.warnings, ['line 2: model "odd": anchor=up is not front-left, front-right, back-left or back-right (the corner of the rack its tile is, seen from its face) -- ignored, as if it were not written'],
+     'a model line\'s anchor= is checked on its own line');
+  eq(['m1', 'm2'].map((k) => covers(withModel.byKey.get(`D/H/${k}`))), ['B1-C2', 'D2-E3'],
+     'and a rack that names the model takes it; one whose line gives its own anchor= takes its own');
+
+  // dccompact keeps anchor= where it was written, and the hall draws the same.
+  const anchorHall = ['dc D', '  room H layout=tiles tile=600mm anchor=back-left', '    row R facing=south footprint=2x2 anchor=back-right',
+    ...[1, 2, 3].map((n) => `      rack r${n} u=42 serial=SN${n} grid=B${n * 3}${n === 2 ? ' anchor=front-right' : ''}`), '    row T facing=north footprint=2x2',
+    ...[1, 2, 3].map((n) => `      rack t${n} u=42 serial=TN${n} grid=F${n * 3}`)].join('\n');
+  const shortAnchor = compactLayout(anchorHall).text;
+  eq(sameDrawing(shortAnchor, anchorHall), null, 'dccompact on a hall with anchor= draws the same');
+  ok(/room H .*anchor=back-left/.test(shortAnchor) && /row R .*anchor=back-right/.test(shortAnchor) && /rack r2 .*anchor=front-right/.test(shortAnchor),
+     'and keeps each anchor= on its line');
+  ok(shortAnchor.split('\n').filter((l) => /^\s*#~detail/.test(l)).every((l) => !/\b(anchor|front_grid)=/.test(l)), 'and moves no anchor= into the details part');
+  ok(STANDARD_KEYS.has('anchor') && STANDARD_KEYS.has('front_grid') && !STANDARD_KEYS.has('tile_row') && !STANDARD_KEYS.has('tile_col'),
+     'anchor and front_grid are keys dccompact keeps on the line; tile_row and tile_col are not');
+
+  // The editor offers it, and the Syntax panel shows it.
+  const offer = (text) => (suggestionsFor(text, text.length) || { options: [] }).options.map((o) => o.text);
+  const rackLine = 'dc D\n  room H layout=tiles\n    rack r ';
+  ok(offer(rackLine).includes('anchor=') && offer(rackLine).includes('front_grid='), 'the editor offers anchor= and front_grid= on a rack line');
+  ok(!offer(rackLine).includes('tile_row=') && !offer(rackLine).includes('tile_col='), 'and no longer tile_row= or tile_col=');
+  eq(offer(`${rackLine}anchor=`).sort(), ANCHORS.map((a) => `anchor=${a}`).sort(), 'and the four corners after anchor=');
+  ok(referenceSnippets().some((s) => /\banchor=back-right\b/.test(s)) && referenceSnippets().some((s) => /\bfront_grid=R154\b/.test(s)),
+     'the Syntax panel shows anchor= and front_grid=');
+
+  // footprint= is wide and then deep seen from the face: facing east or
+  // west, the width runs along the letters and the depth along the numbers.
+  const turned = tileRoom(['rack e u=42 grid=C3 facing=east footprint=1x2', 'rack w u=42 grid=G3 facing=west footprint=1x2', 'rack s u=42 grid=K3 facing=south footprint=1x2',
+    'rack n u=42 grid=K8 facing=north footprint=1x2', 'rack x u=42 grid=O3 footprint=1x2', 'node crah grid=S3 footprint=1x2',
+    'rack em u=42 grid=C10 facing=east footprint=600x1200mm', 'rack wm u=42 grid=G10 facing=west footprint=600x1200mm']);
+  eq([turned.warnings, ['e', 'w', 's', 'n', 'x', 'crah', 'em', 'wm'].map((k) => {
+    const el = turned.byKey.get(`D/H/${k}`);
+    return [el.span.cols, el.span.rows, covers(el)];
+  })], [[], [
+    [2, 1, 'C2-C3'], [2, 1, 'G3-G4'], [1, 2, 'J3-K3'], [1, 2, 'K8-L8'], [1, 2, 'O3-P3'], [1, 2, 'S3-T3'],
+    [2, 1, 'C9-C10'], [2, 1, 'G10-G11'],
+  ]], 'facing east or west, footprint=1x2 is one tile wide along the letters and two deep along the numbers; facing north or south, with no facing, and on a device, as before');
+  const fromRow = tileRoom(['row R footprint=1x2', '  rack e u=42 grid=C3 facing=east', '  rack s u=42 grid=C6 facing=south']);
+  eq(['e', 's'].map((k) => covers(fromRow.byKey.get(`D/H/R/${k}`))), ['C2-C3', 'B6-C6'], 'a footprint from the row turns with each rack\'s own facing');
+  layout(turned.root, undefined, { plan: true });
+  const across = tileRoom(['rack xm u=42 grid=C3 footprint=1200x600mm']);
+  layout(across.root, undefined, { plan: true });
+  const size = (m, k) => [m.byKey.get(`D/H/${k}`).box.w, m.byKey.get(`D/H/${k}`).box.h];
+  eq([size(turned, 'em'), size(turned, 'wm')], [size(across, 'xm'), size(across, 'xm')],
+     'from above, 600 x 1200 mm facing east or west is drawn 1200 mm along the numbers and 600 along the letters, as 1200 x 600 mm with no facing is');
+  ok(size(across, 'xm')[0] > size(across, 'xm')[1], 'which is wider across the page than it is deep');
 }
 
 // ---------------------------------- the floor itself, and what stands on it (DV-024)
@@ -3301,16 +3572,15 @@ const segsOf = (cache, net) => {
   ok(FLOOR_KEYS.every((k) => DETAIL_REFUSED.has(k) && STANDARD_KEYS.has(k)), 'all five are keys a details line may not set, and dccompact keeps on their line');
 
   // Equipment on the floor: a node outside any rack, at its tile.
-  const kit = room('room H layout=tiles', ['rack r grid=A1', '  node n grid=B1 footprint=2x1 tile_row=B tile_col=2', 'node c grid=A1',
-    'node d grid=C1 footprint=2x1', 'rack s grid=C2', 'node e tile_row=D', 'node f footprint=9x9', 'node g', 'row R', '  node p grid=E1']);
+  const kit = room('room H layout=tiles', ['rack r grid=A1', '  node n grid=B1 footprint=2x1 front_grid=B2', 'node c grid=A1',
+    'node d grid=C1 footprint=2x1', 'rack s grid=C2', 'node e grid=D', 'node f footprint=9x9', 'node g', 'row R', '  node p grid=E1']);
   eq(kit.warnings, [
-    'line 4: "n": tile_row= and tile_col= stand a rack, or a device outside any rack, at its tile, and this node is in rack "r", which stands on the floor for it -- ignored',
-    'line 4: "n": grid= stands a rack, or a device outside any rack, at its tile, and this node is in rack "r", which stands on the floor for it -- ignored',
+    'line 4: "n": grid= and front_grid= stand a rack, or a device outside any rack, at its tile, and this node is in rack "r", which stands on the floor for it -- ignored',
     'line 4: "n": footprint= is the floor a rack, or a device outside any rack, covers, and this node is in rack "r", which stands on the floor for it -- ignored',
     'line 5: node "c" is on tile A1 in room "H" (layout=tiles), and rack "r" (line 3) already is -- one rack or device per tile, so "c" is drawn beside the grid',
     'line 7: rack "s" is on tile C2 in room "H" (layout=tiles), and node "d" (line 6) already covers it -- one rack or device per tile, so "s" is drawn beside the grid',
-    'line 8: node "e" in room "H" (layout=tiles) has tile_row=D and no tile_col= -- drawn beside the grid',
-    'line 9: node "f" in room "H" (layout=tiles) has no tile_row= or tile_col= -- drawn beside the grid',
+    'line 8: node "e": grid=D is not a floor tile -- write its row letters and then its tile number, such as grid=R154 -- drawn beside the grid',
+    'line 9: node "f" in room "H" (layout=tiles) has no grid= -- drawn beside the grid',
   ], 'a node in a rack is placed by its rack; one on a tile already taken, or with half a tile, is reported');
   const kh = kit.byKey.get('D/H');
   eq([kh.tiles.racks.map((el) => el.id), kh.tiles.devices.map((el) => el.id)], [['r'], ['d', 'p']],
@@ -3324,7 +3594,7 @@ const segsOf = (cache, net) => {
   // crah, a pdu, a ups. A line with lines under it holds what stands on the
   // floor, and so does a row, a room or a dc, whatever is under it; a node
   // stands whatever is under it, as it did.
-  const kinds = room('room H layout=tiles', ['crah C1 grid=A1 footprint=2x1', 'ups U1 u=40 tile_row=B tile_col=1', 'pdu [1..2] grid=C{id}',
+  const kinds = room('room H layout=tiles', ['crah C1 grid=A1 footprint=2x1', 'ups U1 u=40 grid=B1', 'pdu [1..2] grid=C{id}',
     'cage K grid=D1', '  rack k1 grid=D2', 'row E grid=E1', 'rack r grid=F1', '  pdu inner grid=F2', 'node n grid=G1', '  node s', 'rpp R9']);
   const holds = 'so it holds what stands on the floor -- ignored; it goes on the line of each rack or device in it';
   eq(kinds.warnings.filter((w) => /grid=/.test(w)), [
@@ -4407,7 +4677,7 @@ const segsOf = (cache, net) => {
     for (let h = 1; h <= 4; h++) lines.push(`  room H${h}`, '    row R[1..6]', '      rack r[1..10] u=42');
     const m = parseLayout(lines.join('\n'));
     eq([m.all.filter((el) => el.tiles).length, m.warnings.length], [4, 4], '4 rooms of 240 racks with no tiles: 4 warnings, one a rack line');
-    eq(m.warnings[0], 'line 4: rack "r[1..10]" in room "H1" (layout=tiles) has no tile_row= or tile_col= -- drawn beside the grid', 'each the one a room line would give');
+    eq(m.warnings[0], 'line 4: rack "r[1..10]" in room "H1" (layout=tiles) has no grid= -- drawn beside the grid', 'each the one a room line would give');
   }
 
   // The editor offers both layouts, and the Syntax panel shows each, with
@@ -4611,8 +4881,8 @@ const segsOf = (cache, net) => {
   // whatever its cell says, and so does the row around it, with no word.
   {
     const hall = (cell) => parse(['dc D', '  room H layout=tiles', `    row A${cell}`,
-      `      rack a1 u=42 tile_row=A tile_col=2${cell}`, `      rack a2 u=42 tile_row=A tile_col=1${cell}`,
-      `    rack x u=42 tile_row=B tile_col=1${cell}`]);
+      `      rack a1 u=42 grid=A2${cell}`, `      rack a2 u=42 grid=A1${cell}`,
+      `    rack x u=42 grid=B1${cell}`]);
     const plainHall = hall('');
     const celled = hall(' cell=1');
     eq(celled.warnings, [], 'a cell in a tile room is not reported, not even two on one cell: a merged inventory may carry both');
@@ -4863,7 +5133,7 @@ const segsOf = (cache, net) => {
     const rack = laid(['dc D cols=1 spread=yes', '  cage wide w=200', '    node a', '  rack R u=8', '    node n u=2', '    node m at=8']);
     eq([boxOf(rack, 'D/R').w, boxOf(rack, 'D/R/n').w], [RACK_W, RACK_W - 2 * padOf('rack')], 'a rack alone on its line keeps its width, and its nodes theirs');
     const tiles = (s) => laid(['dc D cols=1' + s, '  cage wide w=400', '    node a', '  room H layout=tiles', '    row A',
-      '      rack r1 u=8 tile_row=A tile_col=1', '      rack r2 u=8 tile_row=A tile_col=3']);
+      '      rack r1 u=8 grid=A1', '      rack r2 u=8 grid=A3']);
     const [t0, t1] = [tiles(''), tiles(' spread=yes')];
     eq(['D/H', 'D/H/A', 'D/H/A/r1', 'D/H/A/r2'].map((k) => boxOf(t1, k)), ['D/H', 'D/H/A', 'D/H/A/r1', 'D/H/A/r2'].map((k) => boxOf(t0, k)),
        'a layout=tiles room and its racks are drawn as without spread');
@@ -8476,7 +8746,7 @@ if (python.error) {
         if (/^dc /.test(line)) return `${line}\n  room H layout=tiles`;
         const rack = /^\s+rack (\S+)/.exec(line);
         const [row, col] = rack ? tileOf[rack[1]].split(' ') : [];
-        return /^\s/.test(line) ? `  ${line}${rack ? ` tile_row=${row} tile_col=${col}` : ''}` : line;
+        return /^\s/.test(line) ? `  ${line}${rack ? ` grid=${row}${col}` : ''}` : line;
       }).join('\n');
       const tiledModel = parseLayout(tiled);
       eq([tiledModel.warnings, tiledModel.byKey.get('hall/H').tiles.racks.length], [[], 6], 'the hall, on tiles, loads clean');
