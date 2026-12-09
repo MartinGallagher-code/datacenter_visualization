@@ -12,7 +12,7 @@ command-line tools**. A file that loads today loads on every later 1.x. The
 JavaScript modules are internal: they are read, forked and patched freely, but
 their shapes are not a promise.
 
-## 2.4.1 — 2026-12-09
+## 3.0.1 — 2026-12-09
 
 DV-042: **a project site** that runs the viewer itself on six of the
 examples, from `small.dc` to the 255,679 elements of `mega.dc`. It is on
@@ -41,6 +41,80 @@ anywhere else: no fonts, no scripts but its own, no trackers.
 - `release.yml`'s three jobs have time limits now, as the other workflows'
   do, and `tests/run.mjs` checks every job in every workflow for one.
 - Nothing in the viewer, the formats, the tools or the package changed.
+
+## 3.0.0 — 2026-12-09
+
+DV-040: a rack's tile can be any corner of its footprint, a footprint can
+be part of a tile, and a tile is written one way only. **A major version:
+two things in a 2.x file now read differently** — `tile_row=` and
+`tile_col=` are no longer read, and an east- or west-facing rack whose
+footprint is not square turns (see *Converting a 2.x file* below).
+
+- **`anchor=front-left|front-right|back-left|back-right`** says which
+  corner of a rack's footprint its `grid=` names, seen looking at its face,
+  so `facing=` turns it. `front-left` is the default and is what every
+  rack did before. `-`, `/` or `,` between the words, either word first,
+  any case. The rack covers exactly the tiles it would written with its
+  front-left tile, under every `tile_start=` corner, and stands on that
+  front-left tile from the front, in its aisles, from above and on paper.
+  It inherits from a row, a room, the dc or any line above (nearest wins,
+  the rack's own wins), and a `model` line may give it. On a rack with no
+  `facing=` it means nothing: that is reported once, on the line that wrote
+  it, and its tile is the corner nearest A1 as before. A value that is not
+  one of the four is reported and ignored; on a device on the floor, on a
+  line inside a rack and on a cable tray it is reported and ignored; a
+  `#~detail` line may not set it; `dccompact` keeps it. The inspector's
+  `covers` line names the corner its `grid=` gave and where `anchor=` came
+  from.
+- **`front_grid=` is another name for `grid=`**, read exactly as it is and
+  wherever it is (and refused wherever it is). Both on one line naming the
+  same tile says nothing; naming different tiles is reported once and
+  `grid=` is used. Warnings name the key the line wrote.
+- **A footprint in tiles may be part of a tile**: `footprint=2.25x1`
+  covers 3 tiles and is drawn 2.25 tiles wide, as a real size is. Up to 5%
+  over a whole number counts as that number (`2.04x1` covers 2 tiles); the
+  least is 100 mm a side in the room's `tile=` (on 600 mm tiles `0.1x1` is
+  reported), and the most 50 tiles a side, as before. `is not a whole
+  number of tiles` is gone.
+- **`footprint=WxD` is width and then depth seen from the rack's face.**
+  Facing north or south nothing changes. Facing east or west, the width
+  runs along the row letters and the depth along the tile numbers, so
+  `footprint=1x2` on a rack facing east is one tile wide and two deep —
+  two tiles along the numbers. Racks that do not face, and devices on the
+  floor, read as they did (across the numbers, then down the letters). A
+  real size turns the same way: 600x1200mm facing west is 1200 mm along
+  the numbers on the page, in the plan view and on paper.
+- **`tile_row=` and `tile_col=` are no longer read.** In a tile room each
+  line that gives either is reported once — naming the `grid=` to write
+  when both are there and it has none, or saying they can go when it has
+  one — and their values are not used. A row, a cable tray or a `#~detail`
+  line that gives them is reported once, not twice. Outside a tile room
+  they are notes, as they always were, and nothing is said. The editor no
+  longer completes them; `dccompact` no longer treats them as layout keys.
+- The examples (`tiles.dc`, `labels.dc`) are converted to `grid=` and draw
+  exactly as before: every rack in every example has the same tile,
+  covered tiles, footprint and facing as on 2.4.0.
+
+### Converting a 2.x file
+
+- `tile_row=` and `tile_col=` together, in that order (NetBox's export and
+  the old examples), become `grid=` with one line:
+  `sed -E 's/tile_row=([A-Za-z]+) tile_col=([^ ]+)/grid=\1\2/g' old.dc > new.dc`.
+  Any other order is left for the warning to point at.
+- A rack facing east or west with a footprint that is not square: swap the
+  two numbers (`footprint=1x2` becomes `footprint=2x1`) to keep it on the
+  tiles it covered. A square footprint, or one facing north or south, needs
+  nothing.
+
+### Tests changed on purpose
+
+- The DV-033 and DV-038 on-paper checks now expect a 1300 x 1500 mm rack
+  facing east or west to be 1500 x 1300 on the page (it was 1300 x 1500
+  whichever way it faced).
+- The footprint error tests: `1.5x2` is now a footprint, so the "not a
+  footprint" case uses `1x0.1`, and the messages are the new ones.
+- Every test that wrote `tile_row=`/`tile_col=` writes `grid=`, and new
+  tests check that the old keys are reported, once per line, and not used.
 
 ## 2.4.0 — 2026-12-09
 

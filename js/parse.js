@@ -54,7 +54,7 @@ const DEFAULT_CAP = 2000000;
 // Attributes that describe *this* element only and must not cascade to children.
 // gbps= on an element is a switch's own forwarding capacity, so a rack's
 // would say nothing about its servers.
-// A rack's tile_row= and tile_col= are where that rack stands, its
+// A rack's grid= (or front_grid=, the same setting) is where that rack stands, its
 // footprint= how much floor it covers, and a room's layout=, tile_start=,
 // tile= and floor (extent=, outline=, columns=, doors=, nogo=) how that room
 // is drawn, and a cable tray's perimeter= where it runs round the walls
@@ -66,7 +66,7 @@ const DEFAULT_CAP = 2000000;
 const NON_INHERITED = new Set([
   'id', 'name', 'at', 'u', 'w', 'cols', 'dir', 'gap', 'label', 'size', 'seq', 'align', 'cables', 'if', 'gbps', 'pps',
   'buffer', 'ports', 'breakout', 'latency', 'stream', 'cpugbps', 'rxcost', 'busy', 'cores', 'addr',
-  'layout', 'tile_start', 'tile_row', 'tile_col', 'grid', 'cell', 'tile', 'footprint', 'shift',
+  'layout', 'tile_start', 'grid', 'front_grid', 'cell', 'tile', 'footprint', 'shift',
   'extent', 'outline', 'columns', 'doors', 'nogo', 'perimeter',
 ]);
 
@@ -492,10 +492,15 @@ function checkCables(attrs, what, model, line) {
 
 // ---------------------------------------------------------------- floor tiles
 
-// A room with layout=tiles stands each rack at its floor tile: tile_row= (the
-// letters along the side) and tile_col= (the numbers along the top), both on
-// the rack's own line. tile_start= on the room line names the corner where
-// tile A1 is, so the letters and numbers can run either way.
+// A room with layout=tiles stands each rack at its floor tile: grid= on the
+// rack's own line, the letters of its row of tiles (along the side) and then
+// its number along that row (along the top), as grid=R154. front_grid= is
+// another name for it (DV-040). tile_start= on the room line names the
+// corner where tile A1 is, so the letters and numbers can run either way.
+// tile_row= and tile_col=, the row and the number written apart, were read
+// until 3.0.0 (DV-040): a line in a tile room that still gives them is told
+// the grid= to write, and they place nothing.
+export const OLD_TILE_KEYS = ['tile_row', 'tile_col'];
 export const TILE_STARTS = ['top-left', 'top-right', 'bottom-left', 'bottom-right'];
 // As many letters as a row may have (A to Z, AA to ZZ, ... ten of one letter
 // is row 260), and the highest tile number. A hall 10,000 tiles across is
@@ -531,16 +536,24 @@ export function tileColNumber(raw) {
 }
 
 /**
- * A floor tile written as one value: grid=R154 is tile_row=R tile_col=154.
- * The letters at the front are the row of tiles and the number after them
- * the tile along it; a - or _ between the two is read too, as exports often
- * write one. Returns the two parts as tile_row= and tile_col= would hold
- * them, for tileRowNumber and tileColNumber to read, or null when the value
- * is not letters and then a number.
+ * A floor tile written as one value: grid=R154 is row R of the tiles, tile
+ * 154 along it. The letters at the front are the row of tiles and the number
+ * after them the tile along it; a - or _ between the two is read too, as
+ * exports often write one. Returns the two parts as written, { row, col },
+ * for tileRowNumber and tileColNumber to read, or null when the value is not
+ * letters and then a number.
  */
 export function tileGrid(raw) {
   const m = /^\s*([A-Za-z]+)[-_]?(\d+)\s*$/.exec(String(raw ?? ''));
   return m ? { row: m[1], col: m[2] } : null;
+}
+
+/** Which tile a grid= value names, as a string two values naming one tile share (r154, R-154, R0154), or the value itself when it names none. */
+function tileIdentity(raw) {
+  const g = tileGrid(raw);
+  const row = g ? tileRowNumber(g.row) : null;
+  const col = g ? tileColNumber(g.col) : null;
+  return typeof row === 'number' && typeof col === 'number' ? `${row}:${col}` : String(raw ?? '').trim().toUpperCase();
 }
 
 // The real size of a floor tile -- tile= on a layout=tiles room line -- and
@@ -569,11 +582,12 @@ export function readLength(raw) {
 }
 
 /**
- * A rack's footprint, across and then deep: in tiles -- 1x2 is one tile
- * along the tile numbers and two along the row letters -- or in real units --
- * 600x1200mm, where a unit written on one side only is the other's too.
- * Returns { w, d, mm }, with mm true when the two are lengths in mm and
- * false when they are counts of tiles; or null when it is neither.
+ * A rack's footprint, wide and then deep: in tiles -- 1x2, or 2.25x1, which
+ * is part of a tile (DV-040) -- or in real units -- 600x1200mm, where a unit
+ * written on one side only is the other's too. Which way each runs on the
+ * floor is readSpan's to say. Returns { w, d, mm }, with mm true when the two
+ * are lengths in mm and false when they are counts of tiles; or null when it
+ * is neither.
  */
 export function readFootprint(raw) {
   const m = /^\s*([0-9]*\.?[0-9]+)\s*([a-z]*)\s*[x×*]\s*([0-9]*\.?[0-9]+)\s*([a-z]*)\s*$/i.exec(String(raw ?? ''));
@@ -635,10 +649,17 @@ function checkFacing(attrs, what, model, line) {
 // footprint runs on from it along the numbers and the letters (DV-022). With
 // facing=, it is the rack's front-left tile, seen looking at its face --
 // NetBox's tile -- and the footprint runs back from it and on to the rack's
-// right. One smaller than the tiles it covers (a real size) is drawn with its
-// back on the far edge of them and its left side on the tile's own left edge,
-// so what it leaves of a tile is at its front and its right -- unless flush=
-// says otherwise (DV-038, below).
+// right; anchor= names another corner (DV-040, below). One smaller than the
+// tiles it covers (a real size, or part of a tile) is drawn with its back on
+// the far edge of them and its left side on the tile's own left edge, so what
+// it leaves of a tile is at its front and its right -- unless flush= says
+// otherwise (DV-038, below).
+//
+// footprint=WxD is the rack's width and then its depth, seen from its face
+// (DV-040): for a rack facing north or south W runs along the tile numbers
+// and D along the row letters, and for one facing east or west the other way
+// round. A rack that does not face, and a device on the floor, read it as
+// they always did: along the numbers, then along the letters.
 
 /** The line a rack takes its footprint= from: its own, or the nearest above it that has one; null when none. */
 export function footprintFrom(el) {
@@ -749,6 +770,87 @@ function checkFlush(attrs, what, model, line) {
     warnOnce(model, `flush\u0000${line}\u0000${raw}`, `line ${line}: ${what}: flush=${raw} is not left, right, front or back, `
       + 'or one of left and right with one of front and back, as flush=front-right -- ignored, as if it were not written');
   }
+}
+
+// Which corner of a rack the tile its line gives is (DV-040): anchor= on the
+// rack, or on a row, a room or any line above it -- the rack's own line,
+// then the nearest above it that can be read, the way facing= is found. It is
+// a corner of the rack's footprint, seen looking at its face, so facing=
+// turns it: front-left, the default, is NetBox's tile (DV-033), and
+// front-right, back-left and back-right are the other three. The rack covers
+// exactly the tiles it would written with its front-left tile and no anchor=,
+// and stands on that front-left tile (el.tile), which is what the front view,
+// the aisles and Export plan read. Without facing= the corners mean nothing:
+// the tile is the corner nearest tile A1 whatever anchor= says, and that is
+// reported, once, on the line that gave it. A device on the floor has no face.
+export const ANCHORS = ['front-left', 'front-right', 'back-left', 'back-right'];
+
+/**
+ * An anchor= value as { depth, side }: front or back, and left or right --
+ * one of each, with -, / or , between them, either first, in any case. Null
+ * for anything else.
+ */
+export function readAnchor(raw) {
+  const words = String(raw ?? '').trim().toLowerCase().split(/\s*[-/,]\s*/);
+  if (words.length !== 2) return null;
+  let side = null;
+  let depth = null;
+  for (const word of words) {
+    if (FLUSH_SIDES.includes(word) && !side) side = word;
+    else if (FLUSH_DEPTHS.includes(word) && !depth) depth = word;
+    else return null;
+  }
+  return side && depth ? { depth, side } : null;
+}
+
+/** An anchor as anchor= writes it: front-left. */
+export const anchorText = ({ depth, side }) => `${depth}-${side}`;
+
+/**
+ * Which corner of a rack its tile is, and what says so: { depth, side, from },
+ * from the rack's own anchor= or the nearest above it that can be read; null
+ * when none says (it is then the front-left).
+ */
+export function anchorFrom(el) {
+  for (let p = el; p; p = p.parent) {
+    const raw = p.attrs ? p.attrs.anchor : undefined;
+    if (raw === undefined) continue;
+    const a = readAnchor(raw);
+    if (a) return { ...a, from: p };
+  }
+  return null;
+}
+
+function checkAnchor(attrs, what, model, line) {
+  const raw = attrs.anchor;
+  if (raw !== undefined && !readAnchor(raw)) {
+    warnOnce(model, `anchor\u0000${line}\u0000${raw}`, `line ${line}: ${what}: anchor=${raw} is not ${ANCHORS.slice(0, -1).join(', ')} or ${ANCHORS[ANCHORS.length - 1]} `
+      + '(the corner of the rack its tile is, seen from its face) -- ignored, as if it were not written');
+  }
+}
+
+/**
+ * The front-left tile of a rack whose `anchor` corner is on tile `row`,
+ * `col`: `rows` tiles along the letters and `cols` along the numbers,
+ * facing `facing` on a page tile_start= runs as `flipX` and `flipY`. From
+ * the corner it names it steps back across the rack's face to its left for
+ * a right corner, and along its depth to its front for a back one. The tile
+ * itself with no facing or no anchor.
+ */
+export function frontLeftOf(row, col, rows, cols, facing, anchor, flipX, flipY) {
+  if (!anchor || !FACINGS.includes(facing)) return { row, col };
+  const ns = facing === 'north' || facing === 'south';
+  const wide = ns ? cols : rows;    // tiles across its face
+  const deep = ns ? rows : cols;    // tiles from its front to its back
+  // One step towards its front, and one towards its left, on the page: east
+  // and south are positive, whatever corner tile A1 is in.
+  const FRONT = { south: [0, 1], north: [0, -1], east: [1, 0], west: [-1, 0] };
+  const LEFT = { south: [-1, 0], north: [1, 0], east: [0, 1], west: [0, -1] };
+  const back = anchor.depth === 'back' ? deep - 1 : 0;
+  const right = anchor.side === 'right' ? wide - 1 : 0;
+  const dx = FRONT[facing][0] * back + LEFT[facing][0] * right;
+  const dy = FRONT[facing][1] * back + LEFT[facing][1] * right;
+  return { row: row + (flipY ? -dy : dy), col: col + (flipX ? -dx : dx) };
 }
 
 // Moving what stands on the floor (DV-027): shift= on a tile room's line, on
@@ -1110,49 +1212,51 @@ function readTileSize(raw, what, model, line) {
 /**
  * Reads a footprint= for a rack (or a device on the floor) in a tile room,
  * and gives it its span: { cols, rows } -- the tiles it covers along the
- * numbers and along the letters -- and { w, d }, its size in tiles, which a
- * real size makes a fraction (800 mm on 600 mm tiles is 1.33 tiles, covering
- * two). A value that cannot be used is reported once, on `line`, naming
- * `who` -- the line that wrote it, which for a footprint a rack takes from a
- * row is the row's -- and saying `one`, and the rack covers one tile.
+ * numbers and along the letters -- and { w, d }, its size in tiles the same
+ * two ways, which a real size or part of a tile makes a fraction (800 mm on
+ * 600 mm tiles is 1.33 tiles, covering two; 2.25 tiles covers three). Its
+ * first number runs along the numbers and its second along the letters,
+ * unless `turn` -- a rack facing east or west, whose width runs along the
+ * letters and its depth along the numbers (DV-040). A value that cannot be
+ * used is reported once, on `line`, naming `who` -- the line that wrote it,
+ * which for a footprint a rack takes from a row is the row's -- and saying
+ * `one`, and the rack covers one tile.
  */
-function readSpan(el, raw, room, who, model, line, one = '-- ignored, so it covers one tile') {
+function readSpan(el, raw, room, who, model, line, one = '-- ignored, so it covers one tile', turn = false) {
   const f = readFootprint(raw);
   const at = `line ${line}: ${who}: footprint=${raw}`;
   const tag = `foot\u0000${line}\u0000${raw}`;
   if (!f) {
-    warnOnce(model, tag, `${at} is not a footprint -- write it in tiles across and deep, as footprint=1x2, `
+    warnOnce(model, tag, `${at} is not a footprint -- write it in tiles wide and deep, as footprint=1x2 or 2.25x1, `
       + `or in real units, as footprint=600x1200mm (mm, cm, m, in or ft) ${one}`);
     return;
   }
-  if (!f.mm) {
-    if (!Number.isInteger(f.w) || !Number.isInteger(f.d)) {
-      warnOnce(model, tag, `${at} is not a whole number of tiles -- give part of a tile in real units, `
-        + `as footprint=900x1200mm ${one}`);
-      return;
-    }
-    if (f.w < 1 || f.d < 1 || f.w > FOOTPRINT_TILES || f.d > FOOTPRINT_TILES) {
-      warnOnce(model, tag, `${at} is outside 1..${FOOTPRINT_TILES} tiles each way ${one}`);
-      return;
-    }
-    el.span = { cols: f.w, rows: f.d, w: f.w, d: f.d };
-    return;
-  }
-  if (f.w < FOOTPRINT_MM_LEAST || f.d < FOOTPRINT_MM_LEAST) {
-    warnOnce(model, tag, `${at} is less than ${FOOTPRINT_MM_LEAST}mm one way ${one}`);
-    return;
-  }
   const tile = room.tiles.mm;
-  const cols = tilesCovered(f.w, tile);
-  const rows = tilesCovered(f.d, tile);
-  if (cols > FOOTPRINT_TILES || rows > FOOTPRINT_TILES) {
-    warnOnce(model, tag, `${at} covers more than ${FOOTPRINT_TILES} tiles one way, on tiles of `
-      + `${room.tiles.size ? room.tiles.size.text : `${TILE_MM} mm`} ${one}`);
+  const tileText = room.tiles.size ? room.tiles.size.text : `${TILE_MM} mm`;
+  // A count of tiles may be part of one (DV-040), with the slack and the
+  // least a real size has: the least is a length, so it is that many mm of
+  // the room's tiles.
+  if (f.mm ? f.w < FOOTPRINT_MM_LEAST || f.d < FOOTPRINT_MM_LEAST
+    : f.w * tile < FOOTPRINT_MM_LEAST || f.d * tile < FOOTPRINT_MM_LEAST) {
+    warnOnce(model, tag, f.mm ? `${at} is less than ${FOOTPRINT_MM_LEAST}mm one way ${one}`
+      : `${at} is less than ${FOOTPRINT_MM_LEAST}mm one way, on tiles of ${tileText} ${one}`);
     return;
   }
-  // Drawn at its real size, held to the tiles it covers: the slack lets a
-  // 24-inch rack stand on one 600 mm tile, and it is drawn on that one.
-  el.span = { cols, rows, w: Math.min(f.w / tile, cols), d: Math.min(f.d / tile, rows) };
+  const w = f.mm ? f.w / tile : f.w;
+  const d = f.mm ? f.d / tile : f.d;
+  const across = tilesCovered(w, 1);
+  const deep = tilesCovered(d, 1);
+  if (across > FOOTPRINT_TILES || deep > FOOTPRINT_TILES) {
+    warnOnce(model, tag, f.mm ? `${at} covers more than ${FOOTPRINT_TILES} tiles one way, on tiles of ${tileText} ${one}`
+      : `${at} covers more than ${FOOTPRINT_TILES} tiles one way ${one}`);
+    return;
+  }
+  // Drawn at its size, held to the tiles it covers: the slack lets a 24-inch
+  // rack stand on one 600 mm tile, and it is drawn on that one.
+  const a = { n: across, size: Math.min(w, across) };
+  const b = { n: deep, size: Math.min(d, deep) };
+  const [x, y] = turn ? [b, a] : [a, b];
+  el.span = { cols: x.n, rows: y.n, w: x.size, d: y.size };
 }
 
 // The layouts a room is drawn by (DV-016, DV-029): tiles stands each rack at
@@ -1310,9 +1414,11 @@ const FLOOR_HOLDERS = new Set(['dc', 'room', 'row']);
  * what stands on the floor and nothing else.
  */
 function placeOnTile(el, attrs, what, model, line, leaf = true) {
-  let hasRow = attrs.tile_row !== undefined;
-  let hasCol = attrs.tile_col !== undefined;
-  const hasGrid = attrs.grid !== undefined;
+  // grid= and front_grid= are one setting (DV-040): the keys this line wrote
+  // it with, grid= first, and the first is the one read. Every message names
+  // the key the line wrote.
+  const gridKeys = ['grid', 'front_grid'].filter((key) => attrs[key] !== undefined);
+  const gridKey = gridKeys[0];
   let room = null;
   let inRack = null;
   for (let p = el; p; p = p.parent) {
@@ -1335,23 +1441,43 @@ function placeOnTile(el, attrs, what, model, line, leaf = true) {
         + `and goes on the line of ${where} -- ignored here`);
     }
   }
+  const device = !el.tray && !inRack && el.kind !== 'rack' && (el.kind === 'node' || (leaf && !FLOOR_HOLDERS.has(el.kind)));
+  // tile_row= and tile_col= are no longer read (DV-040). Said once, on each
+  // line in the room that gives either -- a rack, a device, a row, a cable
+  // tray, the room's own -- with the grid= that says the same where the line
+  // gives both: kept as ordinary values, they would place nothing and say
+  // nothing, and a file written for 2.x would be drawn otherwise without a word.
+  const old = OLD_TILE_KEYS.filter((key) => attrs[key] !== undefined);
+  if (old.length) {
+    const said = old.map((key) => `${key}=${attrs[key]}`).join(' and ');
+    const are = old.length === 2 ? 'are' : 'is';
+    const joined = old.length === 2 ? `${String(attrs.tile_row).trim()}${String(attrs.tile_col).trim()}` : null;
+    const stands = el.kind === 'rack' || device;
+    let then;
+    if (!stands) {
+      then = 'a tile is written as one value, grid=R154, on the line of the rack or device that stands on it -- ignored';
+    } else if (gridKey) {
+      then = `${gridKey}=${attrs[gridKey]} places it -- ignored, and ${old.length === 2 ? 'they' : 'it'} can go`;
+    } else if (joined && tileGrid(joined)) {
+      then = `write grid=${joined} in their place -- ignored, so it is drawn beside the grid`;
+    } else {
+      then = 'write its tile as one value, as grid=R154 -- ignored, so it is drawn beside the grid';
+    }
+    warnOnce(model, `told\u0000${line}`, `line ${line}: ${el.kind} ${what}: ${said} ${are} no longer read (3.0.0): ${then}`);
+  }
   // A cable tray runs round the walls (DV-032), and stands on no one tile:
   // readTray has said what of a tile its line gave.
   if (el.tray) return;
-  const device = !inRack && el.kind !== 'rack' && (el.kind === 'node' || (leaf && !FLOOR_HOLDERS.has(el.kind)));
   if (el.kind !== 'rack' && !device) {
     const which = 'a rack, or a device outside any rack,';
     const isnt = inRack ? `and this ${el.kind} is in rack "${inRack.id}", which stands on the floor for it -- ignored`
       : FLOOR_HOLDERS.has(el.kind) ? `and this is a ${el.kind} -- ignored; `
         : `and this ${el.kind} has lines under it, so it holds what stands on the floor -- ignored; `;
     const goes = (they) => (inRack ? '' : `${they} on the line of each rack or device in it`);
-    if (hasRow || hasCol) {
-      warnOnce(model, `tnot\u0000${line}`, `line ${line}: ${what}: tile_row= and tile_col= stand ${which} at its tile, `
-        + `${isnt}${goes('they go')}`);
-    }
-    if (hasGrid) {
-      warnOnce(model, `gnot\u0000${line}`, `line ${line}: ${what}: grid= stands ${which} at its tile, `
-        + `${isnt}${goes('it goes')}`);
+    if (gridKey) {
+      const two = gridKeys.length === 2;
+      warnOnce(model, `gnot\u0000${line}`, `line ${line}: ${what}: ${keyList(gridKeys)} ${two ? 'stand' : 'stands'} ${which} at its tile, `
+        + `${isnt}${goes(two ? 'they go' : 'it goes')}`);
     }
     // Above the racks it is theirs (DV-033): checked here, on its own line,
     // so a value that cannot be used is said once, whatever takes it.
@@ -1360,82 +1486,72 @@ function placeOnTile(el, attrs, what, model, line, leaf = true) {
     } else if (attrs.footprint !== undefined) {
       warnOnce(model, `fnot\u0000${line}`, `line ${line}: ${what}: footprint= is the floor ${which} covers, ${isnt}`);
     }
-    // And so is a line above the racks' flush= (DV-038): one in a rack is not.
+    // And so are a line above the racks' flush= (DV-038) and anchor=
+    // (DV-040): one in a rack is not.
     if (attrs.flush !== undefined && inRack) {
       warnOnce(model, `flnot\u0000${line}`, `line ${line}: ${what}: flush= is where a rack stands in the tiles it covers, ${isnt}`);
     }
+    if (attrs.anchor !== undefined && inRack) {
+      warnOnce(model, `anot\u0000${line}`, `line ${line}: ${what}: anchor= is which corner of a rack its tile is, ${isnt}`);
+    }
     return;
   }
-  // A device on the floor has no face to see its sides from (DV-038).
+  // A device on the floor has no face to see its sides from (DV-038), or its corners (DV-040).
   if (device && attrs.flush !== undefined) {
     warnOnce(model, `flnot\u0000${line}`, `line ${line}: ${what}: flush= is where a rack stands in the tiles it covers, `
       + `seen from its face, and this ${el.kind} is not a rack -- ignored; a device on the floor stands at the corner of its tiles nearest tile A1`);
   }
+  if (device && attrs.anchor !== undefined) {
+    warnOnce(model, `anot\u0000${line}`, `line ${line}: ${what}: anchor= is which corner of a rack its tile is, `
+      + `seen from its face, and this ${el.kind} is not a rack -- ignored; the tile a device on the floor gives is the corner of its tiles nearest tile A1`);
+  }
   // A device that says nothing of a tile is drawn beside the grid, as it
-  // always was, and nothing is said about it.
-  if (device && !hasRow && !hasCol && !hasGrid && attrs.footprint === undefined) return;
+  // always was, and nothing is said about it (beyond tile_row= and
+  // tile_col=, above).
+  if (device && !gridKey && attrs.footprint === undefined) return;
   const kind = el.kind;
+  // Which way a rack faces (DV-023), found before its footprint is read:
+  // footprint= is its width and its depth seen from its face, so a rack
+  // facing east or west has its width along the letters (DV-040).
+  const facing = kind === 'rack' ? facingOf(el) : null;
+  const turn = !!facing && (facing.side === 'east' || facing.side === 'west');
   // Read whether or not it has a tile: one drawn beside the grid is drawn
   // at its footprint there too. A rack's is its own line's or the nearest
   // above it (DV-033); a device's only its own.
   const from = footprintFrom(el);
   const footprint = from ? from.attrs.footprint : undefined;
   const fromText = from && from !== el ? ` (from ${from.kind} "${from.id}", line ${from.line})` : '';
-  if (from === el) readSpan(el, footprint, room, `${kind} ${what}`, model, line);
-  else if (from) readSpan(el, footprint, room, `${from.kind} "${from.id}"`, model, from.line, BENEATH);
+  if (from === el) readSpan(el, footprint, room, `${kind} ${what}`, model, line, undefined, turn);
+  else if (from) readSpan(el, footprint, room, `${from.kind} "${from.id}"`, model, from.line, BENEATH, turn);
   if (el.span) el.spanFrom = from;
   const beside = '-- drawn beside the grid';
-  // grid= is the two values in one: its letters are tile_row= and its number
-  // tile_col=. Either of those written out as well wins over its part of
-  // grid=, and a disagreement between them is reported.
-  let rowRaw = attrs.tile_row;
-  let colRaw = attrs.tile_col;
-  let rowSaid = `tile_row=${attrs.tile_row}`;
-  let colSaid = `tile_col=${attrs.tile_col}`;
-  if (hasGrid) {
-    const g = tileGrid(attrs.grid);
-    if (!g) {
-      warnOnce(model, `grid\u0000${line}\u0000${attrs.grid}`, `line ${line}: ${kind} ${what}: grid=${attrs.grid} is not `
-        + 'a floor tile -- write its row letters and then its tile number, such as grid=R154'
-        + (hasRow && hasCol ? `; tile_row= and tile_col= are used` : ` ${beside}`));
-      if (!hasRow || !hasCol) return;
-    } else {
-      const differs = [];
-      if (hasRow && tileRowNumber(attrs.tile_row) !== tileRowNumber(g.row)) differs.push(`tile_row=${attrs.tile_row}`);
-      if (hasCol && tileColNumber(attrs.tile_col) !== tileColNumber(g.col)) differs.push(`tile_col=${attrs.tile_col}`);
-      if (differs.length) {
-        warnOnce(model, `gdiff\u0000${line}`, `line ${line}: ${kind} ${what}: grid=${attrs.grid} and `
-          + `${differs.join(' and ')} name different tiles -- ${differs.length === 2 ? 'tile_row= and tile_col= are' : `${differs[0].split('=')[0]}= is`} used`);
-      }
-      if (!hasRow) {
-        rowRaw = g.row;
-        rowSaid = `grid=${attrs.grid}: its row ${g.row}`;
-        hasRow = true;
-      }
-      if (!hasCol) {
-        colRaw = g.col;
-        colSaid = `grid=${attrs.grid}: its tile ${g.col}`;
-        hasCol = true;
-      }
-    }
-  }
-  if (!hasRow || !hasCol) {
-    const has = hasRow ? `has tile_row=${attrs.tile_row} and no tile_col=`
-      : hasCol ? `has tile_col=${attrs.tile_col} and no tile_row=` : 'has no tile_row= or tile_col=';
-    warnOnce(model, `tnone\u0000${line}`, `line ${line}: ${kind} ${what} in ${where} ${has} ${beside}`);
+  if (!gridKey) {
+    // A line that gives tile_row= or tile_col= has been told so, above.
+    if (!old.length) warnOnce(model, `tnone\u0000${line}`, `line ${line}: ${kind} ${what} in ${where} has no grid= ${beside}`);
     return;
   }
-  let row = tileRowNumber(rowRaw);
-  let col = tileColNumber(colRaw);
+  const gridRaw = attrs[gridKey];
+  if (gridKeys.length === 2 && tileIdentity(attrs.grid) !== tileIdentity(attrs.front_grid)) {
+    warnOnce(model, `gfront\u0000${line}`, `line ${line}: ${kind} ${what}: grid=${attrs.grid} and front_grid=${attrs.front_grid} `
+      + 'name different tiles -- they are one setting, and grid= is used');
+  }
+  const g = tileGrid(gridRaw);
+  if (!g) {
+    warnOnce(model, `grid\u0000${line}\u0000${gridRaw}`, `line ${line}: ${kind} ${what}: ${gridKey}=${gridRaw} is not `
+      + `a floor tile -- write its row letters and then its tile number, such as ${gridKey}=R154 ${beside}`);
+    return;
+  }
+  let row = tileRowNumber(g.row);
+  let col = tileColNumber(g.col);
   let bad = false;
   if (row === null || row === 'range') {
-    warnOnce(model, `trow\u0000${line}\u0000${rowRaw}`, `line ${line}: ${kind} ${what}: ${rowSaid} `
+    warnOnce(model, `trow\u0000${line}\u0000${g.row}`, `line ${line}: ${kind} ${what}: ${gridKey}=${gridRaw}: its row ${g.row} `
       + (row === null ? 'is not a row of tiles -- write one letter, or one letter repeated (A to Z, then AA to ZZ, AAA ...)'
         : `is more than ${TILE_ROW_LETTERS} letters`) + ` ${beside}`);
     bad = true;
   }
   if (col === null || col === 'range') {
-    warnOnce(model, `tcol\u0000${line}\u0000${colRaw}`, `line ${line}: ${kind} ${what}: ${colSaid} `
+    warnOnce(model, `tcol\u0000${line}\u0000${g.col}`, `line ${line}: ${kind} ${what}: ${gridKey}=${gridRaw}: its tile ${g.col} `
       + (col === null ? 'is not a tile number -- write a whole number from 1' : `is outside 1..${TILE_COL_MAX}`)
       + ` ${beside}`);
     bad = true;
@@ -1464,15 +1580,22 @@ function placeOnTile(el, attrs, what, model, line, leaf = true) {
   }
   // The tiles its footprint covers (DV-033): from its tile as the corner
   // nearest A1, or, for a rack that says which way it faces, as its front
-  // left. One that would run off the floor either way is not used.
-  const facing = kind === 'rack' && el.span ? facingOf(el) : null;
+  // left -- or as the corner anchor= names (DV-040), turned to its front-left
+  // tile first, so everything after this reads one tile however it was
+  // written. One that would run off the floor either way is not used, and it
+  // stands on the tile its line gives.
   const { flipX, flipY } = room.tiles;
+  const anchor = kind === 'rack' ? anchorFrom(el) : null;
+  const corner = anchor && facing && el.span && (anchor.depth === 'back' || anchor.side === 'right') ? anchor : null;
   let cover = { r0: row, c0: col, r1: row, c1: col };
+  let named = null;   // the tile its line gives, where that is not its front-left
   if (el.span) {
-    const c = coverFrom(row, col, el.span.rows, el.span.cols, facing && facing.side, flipX, flipY);
+    const fl = corner ? frontLeftOf(row, col, el.span.rows, el.span.cols, facing.side, corner, flipX, flipY) : { row, col };
+    const c = coverFrom(fl.row, fl.col, el.span.rows, el.span.cols, facing && facing.side, flipX, flipY);
     const before = c.r0 < 1 || c.c0 < 1;
     if (before || c.r1 > TILE_ROW_LETTERS * 26 || c.c1 > TILE_COL_MAX) {
-      const as = facing ? ` as its front-left tile, facing ${facing.side},` : '';
+      const by = corner && corner.from !== el ? ` (anchor= from ${corner.from.kind} "${corner.from.id}", line ${corner.from.line})` : '';
+      const as = facing ? ` as its ${corner ? anchorText(corner) : 'front-left'} tile${by}, facing ${facing.side},` : '';
       warnOnce(model, `foot\u0000${line}\u0000${footprint}`, `line ${line}: ${kind} ${what}: footprint=${footprint}${fromText} `
         + `from tile ${tileName(row, col)}${as} runs ${before ? 'off the floor, before row A or tile 1'
           : `past the last tile (${tileRowLetters(TILE_ROW_LETTERS * 26)}, ${TILE_COL_MAX})`} -- ignored, so it covers one tile`);
@@ -1480,8 +1603,15 @@ function placeOnTile(el, attrs, what, model, line, leaf = true) {
       el.spanFrom = null;
     } else {
       cover = c;
+      if (corner) {
+        named = { row, col };
+        row = fl.row;
+        col = fl.col;
+      }
     }
   }
+  // The tile its line gives, which the messages below name it by.
+  const own = named || { row, col };
   // Every tile it covers must be free: the first rack (or device) listed on a
   // tile keeps it, and the first tile found taken -- its own, or one its
   // footprint reaches -- is the one reported, once.
@@ -1491,13 +1621,13 @@ function placeOnTile(el, attrs, what, model, line, leaf = true) {
       const first = room.tiles.taken.get(key);
       if (!first) continue;
       const tile = `${tileRowLetters(r)}${c}`;
-      const own = r === row && c === col;
-      const mine = own ? 'is on' : 'covers';
+      const isOwn = r === own.row && c === own.col;
+      const mine = isOwn ? 'is on' : 'covers';
       const theirs = first.tile.row === r && first.tile.col === c ? 'already is' : 'already covers it';
       const per = kind === 'rack' && first.kind === 'rack' ? 'one rack per tile' : 'one rack or device per tile';
       // A rack moved by shift= is named at the tile it was moved to, and where from.
-      const from = given ? tileName(given.row, given.col) : '';
-      const at = !given ? '' : own ? ` (moved there from ${from} by shift=)` : ` (from its tile ${tileName(row, col)}, moved there from ${from} by shift=)`;
+      const was = given ? tileName(given.row, given.col) : '';
+      const at = !given ? '' : isOwn ? ` (moved there from ${was} by shift=)` : ` (from its tile ${tileName(own.row, own.col)}, moved there from ${was} by shift=)`;
       warnOnce(model, `ttaken\u0000${line}\u0000${key}`, `line ${line}: ${kind} "${el.id}" ${mine} tile ${tile}${at} `
         + `in ${where}, and ${first.kind} "${first.id}"${first.line ? ` (line ${first.line})` : ''} ${theirs} -- `
         + `${per}, so "${el.id}" is drawn beside the grid`);
@@ -1525,6 +1655,23 @@ function placeOnTile(el, attrs, what, model, line, leaf = true) {
           + 'they stand at the corner of their tiles nearest tile A1');
     }
   }
+  // Which corner of it its tile is (DV-040), for the inspector: the tile its
+  // line gives, where anchor= makes that one other than its front-left. Seen
+  // from its face, so a rack with no facing= cannot use it, said as flush= is.
+  if (kind === 'rack' && el.span && anchor) {
+    if (named) {
+      el.anchor = { depth: anchor.depth, side: anchor.side, from: anchor.from, tile: named };
+    } else if (!facing) {
+      const by = anchor.from;
+      el.anchor = { depth: anchor.depth, side: anchor.side, from: by, tile: null };
+      warnOnce(model, `aface\u0000${by === el ? line : by.line}`, by === el
+        ? `line ${line}: ${kind} ${what}: anchor=${by.attrs.anchor} is a corner seen from the rack's face, and it has no facing= -- `
+          + `ignored: its ${gridKey}= is the corner of its tiles nearest tile A1`
+        : `line ${by.line}: ${by.kind} "${by.id}": anchor=${by.attrs.anchor} is a corner seen from a rack's face, and rack "${el.id}" `
+          + `(line ${line}) takes it with no facing= -- ignored for it, and for every other rack beneath it with none: `
+          + 'the tile each gives is the corner of its tiles nearest tile A1');
+    }
+  }
   // Where its line put it, and what moved it, for the inspector.
   if (given) {
     el.tileGiven = given;
@@ -1532,7 +1679,7 @@ function placeOnTile(el, attrs, what, model, line, leaf = true) {
   }
   // Standing where the room's floor says nothing should (DV-024): reported,
   // and drawn there all the same.
-  if (room.tiles.floor) checkFloor(el, cover, { row, col }, room.tiles.floor, where, model, line);
+  if (room.tiles.floor) checkFloor(el, cover, own, room.tiles.floor, where, model, line);
 }
 
 // Perimeter cable trays (DV-032): a tray, or a ladder rack, round the walls of
@@ -1549,7 +1696,7 @@ export const TRAY_WIDTH_MM = 300;
 // A tray from 25 mm to 3 m wide. Outside that it is a typo, never a tray.
 export const TRAY_WIDTH_RANGE = [25, 3000];
 // What places a rack or a device on one tile, which a tray has no use for.
-const TRAY_REFUSED = ['grid', 'tile_row', 'tile_col', 'footprint', 'shift'];
+const TRAY_REFUSED = ['grid', 'front_grid', 'footprint', 'anchor', 'shift'];
 
 /** perimeter= as how many lines of tiles in from the walls a tray runs: a whole number from 1, or null. */
 export function readTrayDepth(raw) {
@@ -2002,6 +2149,7 @@ function materialize(syn, parent, model) {
     checkSpread(attrs, wrote, model, syn.line);
     checkFacing(attrs, wrote, model, syn.line);
     checkFlush(attrs, wrote, model, syn.line);
+    checkAnchor(attrs, wrote, model, syn.line);
     checkCables(attrs, wrote, model, syn.line);
     checkNumbers(attrs, wrote, model, syn.line);
     checkNumbers(attrs, wrote, model, syn.line, ELEMENT_REALS, false);
@@ -2144,7 +2292,7 @@ function strayLabels(syntax, model) {
 // What a details line may not set. On an element: what places it, sizes it,
 // numbers it or decides whether it is made at all -- its details say what it
 // is, never where, so the floor plan is the same with or without them. A
-// rack's tile, footprint=, facing=, flush= and shift=, its room's layout=, tile_start=,
+// rack's tile (grid= or front_grid=), footprint=, facing=, flush=, anchor= and shift=, its room's layout=, tile_start=,
 // tile= and floor (extent=, outline=, columns=, doors=, nogo=), a cable tray's
 // perimeter= (DV-032), and the cell= an element takes in its parent's grid
 // are where, too. (A tray's width= and level= say what it is, as a datasheet
@@ -2152,7 +2300,7 @@ function strayLabels(syntax, model) {
 // On a cable: its link rule's options, which make the cables.
 export const DETAIL_REFUSED = new Set([
   'id', 'u', 'w', 'at', 'size', 'cols', 'dir', 'gap', 'align', 'seq', 'if', 'cables', 'model',
-  'layout', 'tile_start', 'tile_row', 'tile_col', 'grid', 'cell', 'spread', 'tile', 'footprint', 'facing', 'flush', 'shift',
+  'layout', 'tile_start', 'grid', 'front_grid', 'cell', 'spread', 'tile', 'footprint', 'facing', 'flush', 'anchor', 'shift',
   'extent', 'outline', 'columns', 'doors', 'nogo', 'perimeter',
 ]);
 export const CABLE_DETAIL_REFUSED = LINK_OPTS;
@@ -2194,6 +2342,14 @@ function readDetails(lines, model) {
     const { attrs, tags } = readAttrs(d.tokens.slice(i));
     const what = `#~${d.kind} ${head.join(' ')}`;
     const refused = cable ? CABLE_DETAIL_REFUSED : DETAIL_REFUSED;
+    // tile_row= and tile_col= are no longer read anywhere (DV-040), and a
+    // details line never placed anything: said once, as the line's own.
+    const old = cable ? [] : OLD_TILE_KEYS.filter((key) => attrs[key] !== undefined);
+    if (old.length) {
+      model.warnings.push(`line ${d.line}: ${what}: ${old.map((key) => `${key}=`).join(' and ')} ${old.length === 2 ? 'are' : 'is'} `
+        + 'no longer read (3.0.0), and a tile is written as one value, grid=R154, on the element’s own line -- ignored');
+      for (const key of old) delete attrs[key];
+    }
     for (const key of Object.keys(attrs)) {
       if (!refused.has(key)) continue;
       model.warnings.push(`line ${d.line}: ${what}: ${key}= `
@@ -2765,6 +2921,7 @@ const truthy = (value) => {
           checkColor(child.attrs, what, model, child.line);
           checkFacing(child.attrs, what, model, child.line);
           checkFlush(child.attrs, what, model, child.line);
+          checkAnchor(child.attrs, what, model, child.line);
           model.models.set(name.toLowerCase(), { name, attrs: { ...child.attrs }, tags: child.tags, line: child.line });
         }
       } else {

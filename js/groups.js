@@ -39,8 +39,8 @@ export const GROUP_KINDS = ['kind', 'name', 'tag'];
 // says nothing about what a device is.
 const LAYOUT_KEYS = new Set([
   'id', 'name', 'at', 'u', 'w', 'cols', 'dir', 'gap', 'label', 'size', 'seq', 'align', 'if',
-  'layout', 'tile_start', 'tile_row', 'tile_col', 'grid', 'cell', 'tile', 'footprint', 'shift',
-  'extent', 'outline', 'columns', 'doors', 'nogo', 'spread', 'facing', 'flush', 'color',
+  'layout', 'tile_start', 'grid', 'front_grid', 'cell', 'tile', 'footprint', 'shift',
+  'extent', 'outline', 'columns', 'doors', 'nogo', 'spread', 'facing', 'flush', 'anchor', 'color',
 ]);
 
 const CONTAINER_KINDS = new Set(['dc', 'room', 'row', 'rack']);

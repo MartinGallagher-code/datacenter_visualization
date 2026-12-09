@@ -1,10 +1,10 @@
 # One hall drawn by its floor tiles.
 #
 # The room line says layout=tiles, so each rack stands at the tile its own
-# line names: tile_row= the letters down the side of the hall, tile_col= the
-# numbers along the top. Racks are written one line each, as a NetBox export
-# gives them, and the tile is in the rack's name too (AI_HC_42_R154_73 is on
-# tile R154) -- the viewer reads only the two values.
+# line names with grid=: the letters down the side of the hall, then the
+# number along the top, as grid=R154. Racks are written one line each, as a
+# NetBox export gives them, and the tile is in the rack's name too
+# (AI_HC_42_R154_73 is on tile R154) -- the viewer reads only grid=.
 #
 # Empty tiles are gaps: R155 holds no rack, and nor does any tile in row S,
 # so row S is an empty line as tall as the others. Its spines stand on R157
@@ -60,75 +60,75 @@ dc B42 name="Building 42"
   room HC42 name="Hall HC" layout=tiles tile_start=top-left tile=600mm outline=O149..U156,O157..S159 columns=P153,P156 doors=U150 nogo=U153..U156
     tray PT1 name="Data tray" perimeter=1 width=300mm
     row P
-      rack AI_HC_42_P150_56 u=48 status=active tile_row=P tile_col=150
+      rack AI_HC_42_P150_56 u=48 status=active grid=P150
         node tor at=48 role=tor +switch
         node s[01..04] role=server name={rack}-{id}
-      rack AI_HC_42_P151_57 u=48 status=active tile_row=P tile_col=151
+      rack AI_HC_42_P151_57 u=48 status=active grid=P151
         node tor at=48 role=tor +switch
         node s[01..04] role=server name={rack}-{id}
-      rack AI_HC_42_P152_58 u=48 status=active tile_row=P tile_col=152
+      rack AI_HC_42_P152_58 u=48 status=active grid=P152
         node tor at=48 role=tor +switch
         node s[01..04] role=server name={rack}-{id}
-      rack AI_HC_42_P154_59 u=48 status=active tile_row=P tile_col=154
+      rack AI_HC_42_P154_59 u=48 status=active grid=P154
         node tor at=48 role=tor +switch
         node s[01..04] role=server name={rack}-{id}
-      rack AI_HC_42_P155_60 u=48 status=active tile_row=P tile_col=155
+      rack AI_HC_42_P155_60 u=48 status=active grid=P155
         node tor at=48 role=tor +switch
         node s[01..04] role=server name={rack}-{id}
-      rack AI_HC_42_P157_61 u=48 status=active tile_row=P tile_col=157
+      rack AI_HC_42_P157_61 u=48 status=active grid=P157
         node tor at=48 role=tor +switch
         node s[01..04] role=server name={rack}-{id}
     row Q
-      rack AI_HC_42_Q150_62 u=48 status=active tile_row=Q tile_col=150
+      rack AI_HC_42_Q150_62 u=48 status=active grid=Q150
         node tor at=48 role=tor +switch
         node s[01..04] role=server name={rack}-{id}
-      rack AI_HC_42_Q151_63 u=48 status=active tile_row=Q tile_col=151
+      rack AI_HC_42_Q151_63 u=48 status=active grid=Q151
         node tor at=48 role=tor +switch
         node s[01..04] role=server name={rack}-{id}
-      rack AI_HC_42_Q152_64 u=48 status=active tile_row=Q tile_col=152
+      rack AI_HC_42_Q152_64 u=48 status=active grid=Q152
         node tor at=48 role=tor +switch
         node s[01..04] role=server name={rack}-{id}
-      rack AI_HC_42_Q153_65 u=48 status=active tile_row=Q tile_col=153
+      rack AI_HC_42_Q153_65 u=48 status=active grid=Q153
         node tor at=48 role=tor +switch
         node s[01..04] role=server name={rack}-{id}
-      rack AI_HC_42_Q154_66 u=48 status=active tile_row=Q tile_col=154
+      rack AI_HC_42_Q154_66 u=48 status=active grid=Q154
         node tor at=48 role=tor +switch
         node s[01..04] role=server name={rack}-{id}
-      rack AI_HC_42_Q155_67 u=48 status=active tile_row=Q tile_col=155
+      rack AI_HC_42_Q155_67 u=48 status=active grid=Q155
         node tor at=48 role=tor +switch
         node s[01..04] role=server name={rack}-{id}
     row R facing=south
-      rack AI_HC_42_R151_70 u=48 status=active tile_row=R tile_col=151
+      rack AI_HC_42_R151_70 u=48 status=active grid=R151
         node tor at=48 role=tor +switch
         node s[01..04] role=server name={rack}-{id}
-      rack AI_HC_42_R152_71 u=48 status=active tile_row=R tile_col=152
+      rack AI_HC_42_R152_71 u=48 status=active grid=R152
         node tor at=48 role=tor +switch
         node s[01..04] role=server name={rack}-{id}
-      rack AI_HC_42_R153_72 u=48 status=active tile_row=R tile_col=153
+      rack AI_HC_42_R153_72 u=48 status=active grid=R153
         node tor at=48 role=tor +switch
         node s[01..04] role=server name={rack}-{id}
-      rack AI_HC_42_R154_73 u=48 status=active tile_row=R tile_col=154
+      rack AI_HC_42_R154_73 u=48 status=active grid=R154
         node tor at=48 role=tor +switch
         node s[01..04] role=server name={rack}-{id}
-      rack AI_HC_42_R156_74 u=48 status=active tile_row=R tile_col=156
+      rack AI_HC_42_R156_74 u=48 status=active grid=R156
         node tor at=48 role=tor +switch
         node s[01..04] role=server name={rack}-{id}
     row SP name="Spines" facing=south footprint=600x1070mm
-      rack AI_HC_42_R157_68 u=48 status=active tile_row=R tile_col=157
+      rack AI_HC_42_R157_68 u=48 status=active grid=R157
         node spine1 at=48 role=spine +switch
-      rack AI_HC_42_R158_69 u=48 status=active tile_row=R tile_col=158 footprint=1x2
+      rack AI_HC_42_R158_69 u=48 status=active grid=R158 footprint=1x2
         node spine2 at=48 role=spine +switch
     row T facing=north
-      rack AI_HC_42_T150_75 u=48 status=active tile_row=T tile_col=150
+      rack AI_HC_42_T150_75 u=48 status=active grid=T150
         node tor at=48 role=tor +switch
         node s[01..04] role=server name={rack}-{id}
-      rack AI_HC_42_T152_76 u=48 status=active tile_row=T tile_col=152
+      rack AI_HC_42_T152_76 u=48 status=active grid=T152
         node tor at=48 role=tor +switch
         node s[01..04] role=server name={rack}-{id}
-      rack AI_HC_42_T154_77 u=48 status=active tile_row=T tile_col=154
+      rack AI_HC_42_T154_77 u=48 status=active grid=T154
         node tor at=48 role=tor +switch
         node s[01..04] role=server name={rack}-{id}
-      rack AI_HC_42_T155_78 u=48 status=active tile_row=T tile_col=155
+      rack AI_HC_42_T155_78 u=48 status=active grid=T155
         node tor at=48 role=tor +switch
         node s[01..04] role=server name={rack}-{id}
     node CRAH1 role=crah grid=O150 footprint=2x1

@@ -26,11 +26,11 @@ dc B7 name="Building 7"
     #~label E1..E10 "Hot aisle"
     #~label A12..F12 "Cable route"
     row B facing=south label="Production"
-      rack B[1..10] u=42 tile_row=B tile_col={i}
+      rack B[1..10] u=42 grid=B{i}
         node tor at=42 role=tor +switch
         node s[1..4] role=server
     row D facing=north
-      rack D[1..9] u=42 tile_row=D tile_col={i}
+      rack D[1..9] u=42 grid=D{i}
         node tor at=42 role=tor +switch
         node s[1..4] role=server
       #~label D10 "Spare"
