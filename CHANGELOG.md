@@ -12,6 +12,36 @@ command-line tools**. A file that loads today loads on every later 1.x. The
 JavaScript modules are internal: they are read, forked and patched freely, but
 their shapes are not a promise.
 
+## 2.4.0 — 2026-12-09
+
+DV-039: a **tiles** switch in the top bar, just left of **Plan view**,
+turns tiled drawing off for the whole layout. Unticked, every
+`layout=tiles` room — its own line's or one above it — is drawn in rows,
+exactly as the same file would be with `layout=tiles` taken out: no gaps
+for empty tiles and rows, racks side by side in file order. Ticked again,
+the tiles come back as they were. A sparse hall can be read compactly
+without editing its file.
+
+- **Only the drawing changes.** The file, Edit layout, the warnings, the
+  Structure tree and the inspector are as they were; cables join the racks
+  where they are now drawn. Rooms that are not tile rooms do not move.
+- **What only tiles draw goes while it is off:** the row letters and tile
+  numbers, hot and cold aisles, "no tile", labels on the floor and the cable
+  trays round the walls (a tray's line is a box in its room, as without
+  `layout=tiles`).
+- **The plan view has nothing to draw with it off.** Turning tiling off in
+  the plan view goes back to the front view; Plan view's button is hidden
+  and **P** does nothing until it is back on. **Export plan** still works:
+  it draws from the file.
+- **There only with a tile room**, as Plan view is (DV-028), reachable by
+  Tab between **values** and **Plan view**, and the same place stays on the
+  screen across the switch.
+- **Not kept for next time**: every page opens with the tiles on.
+  `?tiles=off` opens with them off, and wins over `?view=plan`, which is
+  reported; a `?tiles=` that is neither `on` nor `off` is reported.
+- `layout(root, isVisible, { tiles: false })` is the module's side of it.
+  No key is bound to it; **T** is free if one is wanted.
+
 ## 2.3.0 — 2026-12-08
 
 DV-038: `flush=` says where in its tiles a rack smaller than them stands.

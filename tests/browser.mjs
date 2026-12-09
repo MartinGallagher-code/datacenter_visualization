@@ -4224,11 +4224,11 @@ await test('a hall written with grid= stands its racks at their tiles', async ()
 // layout=tiles room from above, each rack the square of its tile. Where the
 // page puts each rack is worked out with the viewer's own modules, then
 // clicked; a double-click on a rack goes back to the front, fitted to it.
-const planGeometry = async (asPlan) => {
+const planGeometry = async (asPlan, { tiles = true } = {}) => {
   const { parseLayout: parse } = await import(join(root, 'js/parse.js'));
   const { layout } = await import(join(root, 'js/layout.js'));
   const model = parse(readFileSync(join(root, 'examples/tiles.dc'), 'utf8'));
-  layout(model.root, undefined, { plan: asPlan });
+  layout(model.root, undefined, { plan: asPlan, tiles });
   const view = await page.evaluate(() => {
     const c = document.querySelector('#view');
     const r = c.getBoundingClientRect();
@@ -4334,7 +4334,8 @@ await test('?view=plan opens from above; no tile room, no Plan view button', asy
   await drop('tiles.dc', readFileSync(join(root, 'examples/tiles.dc'), 'utf8'));
   await settle(500);
   eq(await planButton(), { text: 'Plan view', disabled: false, pressed: 'false', hidden: false, shown: true }, 'a tile room dropped on it brings the button back');
-  eq(await tabFrom('opt-values'), 'btn-plan', 'and Tab reaches it again');
+  eq(await tabFrom('opt-values'), 'opt-tiles', 'and Tab reaches the tiles switch beside it again (DV-039)');
+  eq(await tabFrom('opt-tiles'), 'btn-plan', 'and then Plan view');
   await open(`?layout=examples/tiles.dc&view=sideways`);
   const report = await page.evaluate(() => document.querySelector('#notices').innerText);
   ok(/\?view=sideways: not a view/.test(report), `a ?view= that is not a view is reported  (${report.slice(0, 120).replace(/\n/g, ' | ')})`);
@@ -4410,6 +4411,178 @@ await test('the Plan view button follows Edit layout as layout=tiles is typed an
   eq((await planButton()).shown, true, 'and comes back with it');
   await page.click('#btn-edit');
 });
+
+// The tiles switch (DV-039): a checkbox beside Plan view, there only while
+// the layout has a layout=tiles room, as Plan view is (DV-028). Unticked,
+// every tile room is drawn in rows, as the same file with layout=tiles taken
+// out would be -- R156 right beside R154, no row letters, tile numbers or
+// aisles -- and Plan view goes, with nothing to draw. Ticked again, the tiles
+// come back. Where the page puts each rack, either way, is worked out with
+// the viewer's own modules (planGeometry), then clicked.
+const tilesSwitch = async () => ({
+  ...await page.evaluate(() => {
+    const box = document.querySelector('#opt-tiles');
+    return { checked: box.checked, hidden: document.querySelector('#opt-tiles-wrap').hidden };
+  }),
+  shown: await page.locator('#opt-tiles').isVisible(),
+});
+const TILES_ON = { checked: true, hidden: false, shown: true };
+const TILES_GONE = { checked: true, hidden: true, shown: false };
+// Every text the page writes as it draws the floor again, fitted to it --
+// and then, given a screen point `at`, zoomed in on it, close enough for the
+// tile numbers and row letters to be written.
+const drawnTexts = (at = null) => page.evaluate(async (at) => {
+  const proto = CanvasRenderingContext2D.prototype;
+  const plain = proto.fillText;
+  const seen = [];
+  proto.fillText = function (text, ...rest) {
+    seen.push(String(text));
+    return plain.call(this, text, ...rest);
+  };
+  try {
+    document.body.dispatchEvent(new KeyboardEvent('keydown', { key: '0', bubbles: true }));
+    const c = document.querySelector('#view');
+    for (let i = 0; at && i < 8; i++) {
+      c.dispatchEvent(new WheelEvent('wheel', { deltaY: -120, clientX: at.x, clientY: at.y, bubbles: true, cancelable: true }));
+    }
+    await new Promise((r) => setTimeout(r, 300));
+  } finally {
+    proto.fillText = plain;
+  }
+  return seen;
+}, at);
+// What only tiles draw: tile numbers along the top (149..159) and the letter
+// of row O down the side -- the first line of the hall's outline, with no
+// rack and so no row of its own to be named O -- seen close up at the hall's
+// top-left corner; and, fitted, the names of the aisles between its lines.
+const tileMarks = async (g) => {
+  const h = g.boxOf('HC42');
+  const close = await drawnTexts(g.toScreen(h.x + 40, h.y + 40));
+  const fitted = await drawnTexts();
+  return {
+    numbers: close.some((t) => /^15[0-9]$/.test(t)),
+    rowO: close.includes('O'),
+    aisles: fitted.some((t) => /^(cold|hot) a/.test(t)),
+  };
+};
+
+await test('the tiles switch is there only with a tile room, beside Plan view', async () => {
+  eq(await tilesSwitch(), TILES_GONE, 'the empty viewer has no tiles switch');
+  await drop('small.dc', LAYOUT);
+  await settle(500);
+  eq(await tilesSwitch(), TILES_GONE, 'nor does a layout with no tile room');
+  eq(await tabFrom('opt-values'), 'btn-fit', 'and Tab passes it by, from values to Fit');
+  await drop('tiles.dc', readFileSync(join(root, 'examples/tiles.dc'), 'utf8'));
+  await settle(500);
+  eq(await tilesSwitch(), TILES_ON, 'a tile room brings it, ticked: drawn on the tiles');
+  eq(await tabFrom('opt-values'), 'opt-tiles', 'Tab reaches it after values');
+  eq(await tabFrom('opt-tiles'), 'btn-plan', 'and goes on to Plan view, beside it');
+  eq(await page.getByRole('checkbox', { name: 'tiles', exact: true }).count(), 1, 'a screen reader is told of a checkbox called tiles');
+  const tip = await page.evaluate(() => document.querySelector('#opt-tiles-wrap').title);
+  ok(/layout=tiles/.test(tip) && /rows/.test(tip) && /not changed/.test(tip), `its tooltip says what it does  (${tip})`);
+
+  await page.click('#btn-edit');
+  const room = ['dc D', '  room H1', '    rack a grid=A1', '    rack b grid=A2', ''].join('\n');
+  const type = async (text) => {
+    await page.focus('#editor-text');
+    await page.evaluate((t) => {
+      const ta = document.querySelector('#editor-text');
+      ta.value = t;
+      ta.dispatchEvent(new Event('input', { bubbles: true }));
+    }, text);
+    await settle(500);
+  };
+  await type(room);
+  eq(await tilesSwitch(), TILES_GONE, 'Edit layout: a room without layout=tiles, no switch');
+  await type(room.replace('room H1', 'room H1 layout=tiles'));
+  eq(await tilesSwitch(), TILES_ON, 'layout=tiles typed on its line: the switch is there');
+  await type(room);
+  eq(await tilesSwitch(), TILES_GONE, 'deleted again: it goes');
+  await page.click('#btn-edit');
+});
+
+await test('tiles off draws the hall in rows; on again, on its tiles', async () => {
+  await key('0');
+  await settle(300);
+  const tiled = await planGeometry(false);
+  const spotIn = (g, id, dx = 0) => { const b = g.boxOf(id); return g.toScreen(b.x + b.w / 2 + dx, b.y + b.h / 2); };
+  const step = tiled.boxOf('AI_HC_42_P151_57').x - tiled.boxOf('AI_HC_42_P150_56').x;
+  eq(await inspected(spotIn(tiled, 'AI_HC_42_R154_73', step)), 'R', 'on the tiles, R155 is an empty tile beside R154: the row is what is there');
+  eq(await tileMarks(tiled), { numbers: true, rowO: true, aisles: true }, 'with tile numbers, row letters and aisles drawn');
+
+  await page.locator('#opt-tiles').uncheck();
+  await settle(400);
+  eq(await tilesSwitch(), { checked: false, hidden: false, shown: true }, 'unticked, the switch stays, saying tiling is off');
+  eq(await planButton(), PLAN_OFF, 'and Plan view goes: it has nothing to draw');
+  ok(!(await page.evaluate(() => document.querySelector('#btn-export').disabled)), 'Export plan, which draws from the file, still works');
+  await key('0');
+  await settle(300);
+  const rows = await planGeometry(false, { tiles: false });
+  const rowStep = rows.boxOf('AI_HC_42_P151_57').x - rows.boxOf('AI_HC_42_P150_56').x;
+  eq(rows.boxOf('AI_HC_42_R156_74').x - rows.boxOf('AI_HC_42_R154_73').x, rowStep, 'in rows, R156 is a rack’s step along from R154');
+  eq(await inspected(spotIn(rows, 'AI_HC_42_R154_73')), 'AI_HC_42_R154_73', 'R154 is where rows put it');
+  eq(await inspected(spotIn(rows, 'AI_HC_42_R154_73', rowStep)), 'AI_HC_42_R156_74', 'and right beside it stands R156: no empty tile between');
+  eq(await tileMarks(rows), { numbers: false, rowO: false, aisles: false }, 'with no tile numbers, row letters or aisles');
+  await key('0');
+  await settle(300);
+  ok(await page.evaluate(() => document.querySelector('#notices').hidden), 'and nothing to report: the file has not changed');
+  await key('p');
+  await settle(300);
+  eq(await planButton(), PLAN_OFF, 'P does nothing while tiling is off');
+  eq(await inspected(spotIn(rows, 'AI_HC_42_R154_73', rowStep)), 'AI_HC_42_R156_74', 'and the hall is still in rows');
+
+  await page.locator('#opt-tiles').check();
+  await settle(400);
+  eq(await tilesSwitch(), TILES_ON, 'ticked again');
+  eq(await planButton(), PLAN_ON, 'Plan view is back');
+  await key('0');
+  await settle(300);
+  eq(await inspected(spotIn(tiled, 'AI_HC_42_R154_73', step)), 'R', 'and so are the tiles: R155 empty again');
+  eq(await inspected(spotIn(tiled, 'AI_HC_42_R156_74')), 'AI_HC_42_R156_74', 'with R156 on its own tile');
+  eq(await tileMarks(tiled), { numbers: true, rowO: true, aisles: true }, 'and the tile numbers, row letters and aisles');
+}, { url: '?layout=examples/tiles.dc' });
+
+await test('tiles off from the plan view goes to the front view; ?tiles=off', async () => {
+  eq((await planButton()).text, 'Front view', 'the hall from above');
+  await key('0');
+  await settle(300);
+  const g = await planGeometry(true);
+  const b = g.boxOf('AI_HC_42_R154_73');
+  const before = g.toScreen(b.x + b.w / 2, b.y + b.h / 2);
+  eq(await inspected(before), 'AI_HC_42_R154_73', 'R154 selected on its square');
+  await page.locator('#opt-tiles').uncheck();
+  await settle(400);
+  eq(await planButton(), PLAN_OFF, 'tiling off leaves the plan view: no Plan view button, the front view drawn');
+  ok((await inspected(before) || '').startsWith('AI_HC_42_R154_73'), 'and R154, selected, is still under the pointer, in its row');
+  await page.locator('#opt-tiles').check();
+  await settle(400);
+  eq(await planButton(), PLAN_ON, 'on again, it stays in the front view, with Plan view offered');
+  ok((await inspected(before) || '').startsWith('AI_HC_42_R154_73'), 'with R154 still where it was on the screen');
+
+  const rowsAt = async () => {
+    await key('0');
+    await settle(300);
+    const rows = await planGeometry(false, { tiles: false });
+    const r = rows.boxOf('AI_HC_42_R154_73');
+    const rowStep = rows.boxOf('AI_HC_42_P151_57').x - rows.boxOf('AI_HC_42_P150_56').x;
+    return inspected(rows.toScreen(r.x + r.w / 2 + rowStep, r.y + r.h / 2));
+  };
+  await open('?layout=examples/tiles.dc&tiles=off');
+  eq([await tilesSwitch(), await planButton()], [{ checked: false, hidden: false, shown: true }, PLAN_OFF], '?tiles=off opens with tiling off');
+  eq(await rowsAt(), 'AI_HC_42_R156_74', 'and the hall in rows');
+  ok(await page.evaluate(() => document.querySelector('#notices').hidden), 'with nothing to report');
+  await open('?layout=examples/tiles.dc&view=plan&tiles=OFF');
+  eq([await tilesSwitch(), await planButton()], [{ checked: false, hidden: false, shown: true }, PLAN_OFF], '?tiles=off wins over ?view=plan');
+  eq(await rowsAt(), 'AI_HC_42_R156_74', 'and draws the hall in rows');
+  let report = await page.evaluate(() => document.querySelector('#notices').innerText);
+  ok(/\?view=plan: the plan view draws the layout=tiles rooms from above, and \?tiles=OFF draws them in rows -- the front view is drawn/.test(report),
+     `which says why the plan view was not drawn  (${report.slice(0, 160).replace(/\n/g, ' | ')})`);
+  await open('?layout=examples/tiles.dc&tiles=sideways');
+  report = await page.evaluate(() => document.querySelector('#notices').innerText);
+  ok(/\?tiles=sideways: not a setting -- write \?tiles=off, or \?tiles=on \(the default\)/.test(report),
+     `a ?tiles= that is not on or off is reported  (${report.slice(0, 160).replace(/\n/g, ' | ')})`);
+  eq(await tilesSwitch(), TILES_ON, 'and the tiles are drawn');
+}, { url: '?layout=examples/tiles.dc&view=plan' });
 
 await test('the Plan view button does not flash up while a ?layout= is loading', async () => {
   // Hold the layout back, so the page is still loading it when it is looked at.

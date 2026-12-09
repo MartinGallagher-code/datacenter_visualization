@@ -19,7 +19,7 @@ hostnames on request.
 
 No build step, no dependencies, no server-side anything. Static files only.
 
-Current version **2.3.0** — see [CHANGELOG.md](CHANGELOG.md). One number
+Current version **2.4.0** — see [CHANGELOG.md](CHANGELOG.md). One number
 covers the viewer, the file formats and the tools; the formats are the
 compatibility promise, so a file that loads today loads on every later 2.x
 ([how a release is cut](docs/releasing.md)). 2.0.0 is the one change from
@@ -62,6 +62,7 @@ Try the scale test: `?layout=examples/mega.dc` is a ~256,000-element
 campus with ~560,000 cables, described in 45 lines. A hall laid out by its
 floor tiles opens seen from above with `&view=plan`:
 `?layout=examples/tiles.dc&view=plan` (see [the plan view](#from-above-the-plan-view)),
+`&tiles=off` opens it drawn in rows instead ([the tiles switch](#without-the-tiles-the-tiles-switch)),
 `&colorby=role` opens it with every device coloured by its `role=`
 ([colour by](#colour-by-each-device-by-its-group)),
 and **Export plan** saves it as a drawing to scale, a DXF for CAD or a PDF
@@ -598,6 +599,9 @@ well, the two written out win: where they name a different tile than
   not — they are notes in the inspector until the room, or a line above it,
   asks for them — and an older viewer ignores the keys and draws the racks
   in file order.
+- **To see a tile room in rows without editing the file**, untick the
+  **tiles** switch in the top bar: every tile room is then drawn as if no
+  line said `layout=tiles` ([the tiles switch](#without-the-tiles-the-tiles-switch)).
 
 #### Once for the whole site: `layout=tiles` above the rooms
 
@@ -693,9 +697,11 @@ instead, as a floor plan:
   from the front either way. **A layout with no `layout=tiles` room has no
   Plan view button at all**, nor has the empty viewer: it shows as soon as a
   layout with a tile room loads, or one is written in Edit layout, and goes
-  again when the last one does. There, **P** and `?view=plan` do nothing,
-  and the front view is drawn. A `?view=` that is neither `plan` nor `front`
-  is reported, and the front view is drawn.
+  again when the last one does. Nor is it shown while the
+  [**tiles** switch](#without-the-tiles-the-tiles-switch) is off, when there
+  is no tile room to draw from above. There, **P** and `?view=plan` do
+  nothing, and the front view is drawn. A `?view=` that is neither `plan`
+  nor `front` is reported, and the front view is drawn.
 - **Coloured by a group** ([colour by](#colour-by-each-device-by-its-group)),
   a rack is drawn in the colour of the group most of its devices are in:
   by `role=`, a rack of servers with a switch at the top is a server's
@@ -703,6 +709,46 @@ instead, as a floor plan:
 - **To print it, or open it in a CAD program**, use **Export plan** beside
   the button: the same rooms as a drawing to scale, in DXF, or as a PDF or
   SVG sheets ([on paper](#on-paper-the-floor-plan-as-a-drawing-dxf-pdf-and-svg)).
+
+#### Without the tiles: the tiles switch
+
+A tile room is drawn true to its floor, with a gap for every empty tile and
+every empty row, so a sparse hall comes out large, its racks far apart. The
+**tiles** switch in the top bar, just left of **Plan view**, turns that
+off. Unticked, every `layout=tiles` room in the file — in every building,
+whether its own line says `layout=tiles` or a line above it does — is drawn
+in rows, exactly as the same file would be with `layout=tiles` taken out:
+rows stacked, and racks side by side in the order the file lists them.
+Ticked again, the tiles come back as they were.
+
+- **Only the drawing changes.** The file, Edit layout, the Structure tree,
+  the warnings and the inspector stay as they are: a tile room is still a
+  tile room, with its tiles in the inspector. The filter, overlays and
+  cables work as ever, the cables joining the racks where they are now
+  drawn. Rooms that are not tile rooms are drawn the same either way.
+- **What only tiles draw goes while it is off:** the gaps for empty tiles
+  and rows, the row letters and tile numbers, the hot and cold aisles, the
+  "no tile" heading over what stands beside the grid, the
+  [labels on the floor](#labels-words-of-your-own-on-the-drawing), and the cable
+  trays round the walls. A tray's line is drawn as a box in its room, as it
+  is in a room without `layout=tiles`. A closed or filtered row no longer
+  keeps its racks' tiles empty either: what comes after it closes up, as in
+  any row.
+- **The plan view draws only tile rooms**, so with tiling off it has
+  nothing to draw. Turning tiling off in the plan view goes back to the
+  front view, the **Plan view** button is not shown, and **P** does nothing
+  until the tiles are back on. **Export plan** still works: it draws the
+  tile rooms from the file, not from the screen.
+- **The same place stays on the screen**, as with Plan view: the selection,
+  if it is in view, otherwise whatever was under the middle of the canvas.
+- **It is there only with a tile room**, as Plan view is: not in the empty
+  viewer, and not in a layout with no `layout=tiles` room.
+- **It is not kept for next time.** It holds while the page is open, for
+  every layout loaded into it, and every page opens with the tiles on.
+  `?tiles=off` in the address opens with them off, as
+  `?layout=examples/tiles.dc&tiles=off`. It wins over `?view=plan`, which is
+  then reported, and a `?tiles=` that is neither `on` nor `off` is reported
+  and the tiles are drawn.
 
 #### How big: `tile=` and `footprint=`
 
@@ -4195,8 +4241,10 @@ quietly left stale.
   and the floor plan light, for a bright room or a printout, and **Dark**
   turns them back. The choice is kept for next time.
 - **The top bar**, left to right after the filter: **hide non-matching**
-  and **values**; **Plan view** (P), the tile rooms from above, there only
-  when the layout has a `layout=tiles` room;
+  and **values**; **tiles**, which unticked draws every tile room in rows
+  ([the tiles switch](#without-the-tiles-the-tiles-switch)), and **Plan
+  view** (P), the tile rooms from above, both there only when the layout has
+  a `layout=tiles` room (and Plan view only with the tiles on);
   **Export plan…**, the tile rooms saved as a floor plan drawing, DXF, PDF
   or SVG sheets ([on paper](#on-paper-the-floor-plan-as-a-drawing-dxf-pdf-and-svg));
   **Fit** (F); **Load files…**; **Edit layout**; **Light**/**Dark**;
@@ -4272,8 +4320,9 @@ quietly left stale.
   zooming in to read something makes it bigger, up to a ceiling.
 - **Plan view** (`p`) — draws the `layout=tiles` rooms from above, each rack
   the square of its floor tile, and back again: see
-  [the plan view](#from-above-the-plan-view). In a layout with no tile room
-  the button is not shown and `p` does nothing.
+  [the plan view](#from-above-the-plan-view). In a layout with no tile room,
+  or with the **tiles** switch off, the button is not shown and `p` does
+  nothing.
 - **Reloading cannot empty it by accident.** A reload loses everything
   loaded, built, edited or set, so once you have done anything since the
   page opened, Ctrl+R (⌘R, F5) does nothing and a note says so, and the
