@@ -64,6 +64,7 @@ const THEMES = {
     // A rack or a floor device big enough on screen to have them (DV-044):
     // its shadow on the sheet, and the light along its top edge.
     shadow: 'rgba(2,9,20,0.55)',
+    rackBody: '#1f3550',
     edgeLit: 'rgba(255,255,255,0.18)',
     // The tiles of a hall seen from above (DV-021), under its racks.
     tileLine: 'rgba(201,215,230,0.10)',
@@ -73,10 +74,10 @@ const THEMES = {
     // cold without outweighing the racks either side of it.
     front: '#e6edf5',
     coldFill: 'rgba(79,163,255,0.10)',
-    coldInk: 'rgba(150,205,255,0.75)',
+    coldInk: 'rgba(150,205,255,0.68)',
     coldLine: 'rgba(121,192,255,0.32)',
     hotFill: 'rgba(255,123,114,0.10)',
-    hotInk: 'rgba(255,175,166,0.75)',
+    hotInk: 'rgba(255,175,166,0.68)',
     hotLine: 'rgba(255,161,152,0.32)',
     // The floor itself (DV-024): its walls, the building's columns, its
     // doors, and the tiles kept clear.
@@ -122,14 +123,15 @@ const THEMES = {
     match: '#0969da',
     emptyFill: 'rgba(36,49,63,0.04)',
     shadow: 'rgba(80,66,36,0.24)',
+    rackBody: '#e6e1d3',
     edgeLit: 'rgba(255,255,255,0.7)',
     tileLine: 'rgba(36,74,110,0.15)',
     front: '#24313f',
     coldFill: 'rgba(9,105,218,0.08)',
-    coldInk: 'rgba(5,80,174,0.72)',
+    coldInk: 'rgba(5,80,174,0.68)',
     coldLine: 'rgba(9,105,218,0.30)',
     hotFill: 'rgba(194,54,31,0.08)',
-    hotInk: 'rgba(150,30,20,0.72)',
+    hotInk: 'rgba(150,30,20,0.68)',
     hotLine: 'rgba(194,54,31,0.30)',
     wall: 'rgba(36,49,63,0.78)',
     column: '#8f8b7e',
@@ -414,7 +416,13 @@ export class Renderer {
     this.endpoints = new Map();
 
     const root = this.state.model.root;
-    if (root && root.box) this.drawElement(root);
+    if (root && root.box) {
+      // The grid is the sheet's, around the drawing: under the layout it is
+      // cleared, so what is drawn there reads as it always did.
+      ctx.fillStyle = THEME.bg;
+      ctx.fillRect(root.box.x, root.box.y, root.box.w, root.box.h);
+      this.drawElement(root);
+    }
     this.drawLinks();
     this.drawSwitchGauges();
     this.drawFindings();
@@ -574,9 +582,10 @@ export class Renderer {
       if (deep) {
         const r = Math.min(4 / scale, Math.min(b.w, b.h) * 0.12);
         if (!dim) this.drawShadow(b, r);
-        // The sheet under the shadow first, so the rack's own faint tint is
-        // over paper and not over its shadow.
-        this.ctx.fillStyle = THEME.bg;
+        // A body of its own under the shadow first, so the rack's faint tint
+        // is not over its shadow, and the floor between racks still reads
+        // apart from them.
+        this.ctx.fillStyle = THEME.rackBody;
         this.ctx.beginPath();
         this.ctx.roundRect(b.x, b.y, b.w, b.h, r);
         this.ctx.fill();

@@ -36,12 +36,15 @@ so are the drawings Export plan makes.
   example": the seven gallery layouts and the scale test, each a link that
   opens it as a shared address would (`js/examples.js`). It goes as soon as a
   layout loads, and while the editor is open.
-- **The canvas:** a drafting grid behind the floor that pans and zooms with
-  it; racks and floor devices big enough on screen drawn with rounded
+- **The canvas:** a drafting grid on the sheet round the drawing that pans
+  and zooms with it, cleared under the layout itself so a floor reads as it
+  did; racks and floor devices big enough on screen drawn with rounded
   corners, a soft shadow and a lit top edge, their readings still flat in
   their ramp's colour; every box edged in the sheet's rule colour; aisles
-  outlined as panels; the selection ringed with a soft glow, in white on the
-  blueprint and in ink on vellum, apart from the mark-up colour.
+  outlined as panels, their names as see-through as before; a rack from the
+  front given a body of its own, so the floor between racks still shows; the
+  selection ringed with a soft glow, in white on the blueprint and in ink on
+  vellum, apart from the mark-up colour.
 - **Names from above** fit their tiles: the part of a name that tells it from
   the others in its room (`P150_56` among `AI_HC_42_…`), sized to the tile,
   instead of a large name cut to `AI_H…`.
