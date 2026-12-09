@@ -38,6 +38,7 @@
 import { expand, subst } from './expand.js';
 import { compileSelector, globToRegExp, hasGlob, selectorIndex } from './select.js';
 import { asShape, trayFloor, trayPath } from './trays.js';
+import { newStanding, settleMagnetic, standOnTiles } from './stand.js';
 
 // What a link rule takes. `bidir` and `label` were in here and read by
 // nothing: cables in this model are undirected -- a pair is deduped by a
@@ -726,23 +727,38 @@ export function flushOf(facing, flipX, flipY, flush = null) {
 // with no face to see them from, so a rack that does not face stands at the
 // corner nearest A1 whatever flush= says, and that is reported. The tiles a
 // rack covers are the same either way; only where it stands in them moves.
+//
+// The side may also be magnetic (DV-041): the rack moves along its sides
+// towards the racks beside it -- against the one there is, centred between
+// two, centred in its tiles with none (stand.js). Only the sides: written
+// where front or back would go -- beside left or right, or twice -- it is
+// reported and passed over, and the rest of the value is used.
 export const FLUSH_SIDES = ['left', 'right'];
 export const FLUSH_DEPTHS = ['front', 'back'];
+export const FLUSH_MAGNETIC = 'magnetic';
 
 /**
- * A flush= value as { side, depth }: `side` left, right or null, `depth`
- * front, back or null, at least one of them given. One word of each at most,
- * with - or , between them, in either order. Null for anything else.
+ * A flush= value as { side, depth }: `side` left, right, magnetic or null,
+ * `depth` front, back or null, at least one of them given. One word of each
+ * at most, with - or , between them, in either order. A magnetic beside left
+ * or right, or a second one, is one meant for the front or back, which it
+ * cannot be: the value is read without it, and has misplaced: true. Null for
+ * anything else.
  */
 export function readFlush(raw) {
   let side = null;
   let depth = null;
+  let misplaced = false;
   for (const word of String(raw ?? '').trim().toLowerCase().split(/\s*[-,]\s*/)) {
-    if (FLUSH_SIDES.includes(word) && !side) side = word;
-    else if (FLUSH_DEPTHS.includes(word) && !depth) depth = word;
+    const sideWord = FLUSH_SIDES.includes(word) || word === FLUSH_MAGNETIC;
+    if (sideWord && !side) side = word;
+    else if (sideWord && !misplaced && (word === FLUSH_MAGNETIC || side === FLUSH_MAGNETIC)) {
+      if (word !== FLUSH_MAGNETIC) side = word;
+      misplaced = true;
+    } else if (FLUSH_DEPTHS.includes(word) && !depth) depth = word;
     else return null;
   }
-  return { side, depth };
+  return misplaced ? { side, depth, misplaced } : { side, depth };
 }
 
 /**
@@ -766,9 +782,15 @@ export function flushFrom(el) {
 
 function checkFlush(attrs, what, model, line) {
   const raw = attrs.flush;
-  if (raw !== undefined && !readFlush(raw)) {
-    warnOnce(model, `flush\u0000${line}\u0000${raw}`, `line ${line}: ${what}: flush=${raw} is not left, right, front or back, `
-      + 'or one of left and right with one of front and back, as flush=front-right -- ignored, as if it were not written');
+  if (raw === undefined) return;
+  const f = readFlush(raw);
+  if (!f) {
+    warnOnce(model, `flush\u0000${line}\u0000${raw}`, `line ${line}: ${what}: flush=${raw} is not left, right, magnetic, front or back, `
+      + 'or one of left, right and magnetic with one of front and back, as flush=front-right -- ignored, as if it were not written');
+  } else if (f.misplaced) {
+    const used = f.depth ? `${f.side} and ${f.depth} are` : `${f.side} is`;
+    warnOnce(model, `flush\u0000${line}\u0000${raw}`, `line ${line}: ${what}: flush=${raw}: magnetic goes with a rack's sides only, `
+      + `and ${f.side} already names them, so it cannot be its front or back -- ignored: ${used} used`);
   }
 }
 
@@ -1363,7 +1385,10 @@ function readTileRoom(el, attrs, what, model, line, below) {
       mm: tile ? tile.mm : TILE_MM,
       racks: [],            // the racks that stand on a tile, in the order they were listed
       devices: [],          // and the devices outside any rack that do (DV-024)
-      taken: new Map(),     // row * (TILE_COL_MAX + 1) + col -> the rack or device on that tile, or covering it
+      // Where each rack and device stands in its tiles, as they are placed
+      // (DV-041): the outlines on each tile, and the flush=magnetic racks
+      // that wait for every rack's tiles to be known (stand.js).
+      ...newStanding(),
       floor: readFloor(attrs, what, model, line),   // its extent, outline, columns, doors and nogo, or null
       trays: [],            // its cable trays round the walls (DV-032), in the order they were listed
       labels: [],           // its #~label lines (DV-034): { r0, c0, r1, c1, text, at, line }, in file order
@@ -1401,6 +1426,27 @@ const BENEATH = '-- ignored, so the racks beneath it that take it cover one tile
 
 // The kinds that hold what stands on the floor, and never stand on it themselves.
 const FLOOR_HOLDERS = new Set(['dc', 'room', 'row']);
+
+/**
+ * Takes a rack off its tiles, for one with flush=magnetic that fitted nowhere
+ * once every rack of its room was read: drawn beside the grid, as if its
+ * line gave no tile it could stand on.
+ */
+function unplace(el, tiles) {
+  const at = tiles.racks.indexOf(el);
+  if (at >= 0) tiles.racks.splice(at, 1);
+  for (const key of ['tile', 'cover', 'flush', 'anchor', 'spot', 'against', 'magnetic', 'tileGiven', 'tileShift']) {
+    if (el[key] !== undefined) el[key] = undefined;
+  }
+}
+
+/** Places the flush=magnetic racks of every tile room (DV-041), once the whole file is read. */
+function settleRooms(model) {
+  for (const el of model.all) {
+    if (el.tiles && el.tiles.magnetic.length) settleMagnetic(el.tiles, el.tiles.magnetic, el.tiles.racks);
+    if (el.tiles) el.tiles.magnetic = [];
+  }
+}
 
 /**
  * Stands a rack in a tile room at its tile, or says why it cannot. A rack
@@ -1612,38 +1658,48 @@ function placeOnTile(el, attrs, what, model, line, leaf = true) {
   }
   // The tile its line gives, which the messages below name it by.
   const own = named || { row, col };
-  // Every tile it covers must be free: the first rack (or device) listed on a
-  // tile keeps it, and the first tile found taken -- its own, or one its
-  // footprint reaches -- is the one reported, once.
-  for (let r = cover.r0; r <= cover.r1; r++) {
-    for (let c = cover.c0; c <= cover.c1; c++) {
-      const key = r * (TILE_COL_MAX + 1) + c;
-      const first = room.tiles.taken.get(key);
-      if (!first) continue;
-      const tile = `${tileRowLetters(r)}${c}`;
-      const isOwn = r === own.row && c === own.col;
-      const mine = isOwn ? 'is on' : 'covers';
-      const theirs = first.tile.row === r && first.tile.col === c ? 'already is' : 'already covers it';
-      const per = kind === 'rack' && first.kind === 'rack' ? 'one rack per tile' : 'one rack or device per tile';
-      // A rack moved by shift= is named at the tile it was moved to, and where from.
-      const was = given ? tileName(given.row, given.col) : '';
-      const at = !given ? '' : isOwn ? ` (moved there from ${was} by shift=)` : ` (from its tile ${tileName(own.row, own.col)}, moved there from ${was} by shift=)`;
-      warnOnce(model, `ttaken\u0000${line}\u0000${key}`, `line ${line}: ${kind} "${el.id}" ${mine} tile ${tile}${at} `
-        + `in ${where}, and ${first.kind} "${first.id}"${first.line ? ` (line ${first.line})` : ''} ${theirs} -- `
-        + `${per}, so "${el.id}" is drawn beside the grid`);
-      return;
-    }
-  }
-  for (let r = cover.r0; r <= cover.r1; r++) {
-    for (let c = cover.c0; c <= cover.c1; c++) room.tiles.taken.set(r * (TILE_COL_MAX + 1) + c, el);
-  }
-  (device ? room.tiles.devices : room.tiles.racks).push(el);
-  el.tile = { row, col };
-  el.cover = cover;
   // Where in its tiles it stands (DV-038): flush=, its own or from above.
   // Seen from its face, so a rack with no facing= cannot use it, and that is
   // said once, on the line that wrote it, whatever number of racks take it.
   const flush = kind === 'rack' && el.span ? flushFrom(el) : null;
+  // Racks may share a tile when they fit (DV-041): what may not happen is
+  // two outlines overlapping. It stands as far towards the side and the end
+  // flush= names as it fits, against the edge of its tiles or what was
+  // placed before it -- so the first listed keeps its place, and one that
+  // fits nowhere is reported, once, and drawn beside the grid. A rack whose
+  // sides are magnetic is placed once every rack of the room is read, since
+  // which way it moves is the racks' beside it.
+  const side = facing ? facing.side : null;
+  const size = { w: el.span ? el.span.w : 1, h: el.span ? el.span.d : 1 };
+  const edges = kind === 'rack' ? flushOf(side, flipX, flipY, flush) : flushOf(null, flipX, flipY);
+  const magnetic = !!(flush && side && flush.side === FLUSH_MAGNETIC);
+  // A rack moved by shift= is named at the tile it was moved to, and where from.
+  const was = given ? tileName(given.row, given.col) : '';
+  const movedText = !given ? '' : named ? ` (its ${anchorText(corner)} tile, moved there from ${was} by shift=)` : ` (moved there from ${was} by shift=)`;
+  const onTiles = cover.r0 === cover.r1 && cover.c0 === cover.c1
+    ? `is on tile ${tileName(own.row, own.col)}${movedText}`
+    : `covers tiles ${tileName(cover.r0, cover.c0)} to ${tileName(cover.r1, cover.c1)} from tile ${tileName(own.row, own.col)}${movedText}`;
+  const clash = (blockers) => {
+    const inWay = blockers.slice(0, 3).map((b) => `${b.kind} "${b.id}"${b.line ? ` (line ${b.line})` : ''}`);
+    if (blockers.length > 3) inWay.push(`${blockers.length - 3} more`);
+    const list = inWay.length > 1 ? `${inWay.slice(0, -1).join(', ')} and ${inWay[inWay.length - 1]}` : inWay[0];
+    const stand = blockers.length > 1 ? 'stand' : 'stands';
+    warnOnce(model, `ttaken\u0000${line}\u0000${own.row * (TILE_COL_MAX + 1) + own.col}`, `line ${line}: ${kind} "${el.id}" ${onTiles} `
+      + `in ${where}, and ${list} already ${stand} there -- racks and devices may share a tile, but not overlap, `
+      + `and it fits nowhere in its tiles, so "${el.id}" is drawn beside the grid`);
+  };
+  if (!magnetic) {
+    const placed = standOnTiles(room.tiles, el, cover, size, edges, side);
+    if (!placed.spot) {
+      clash(placed.blockers);
+      return;
+    }
+    el.spot = placed.spot;
+    el.against = placed.against;
+  }
+  (device ? room.tiles.devices : room.tiles.racks).push(el);
+  el.tile = { row, col };
+  el.cover = cover;
   if (flush) {
     el.flush = flush;
     for (const from of new Set(facing ? [] : [flush.sideFrom, flush.depthFrom].filter(Boolean))) {
@@ -1654,6 +1710,24 @@ function placeOnTile(el, attrs, what, model, line, leaf = true) {
           + `(line ${line}) takes it with no facing= -- ignored for it, and for every other rack beneath it with none: `
           + 'they stand at the corner of their tiles nearest tile A1');
     }
+  }
+  if (magnetic) {
+    room.tiles.magnetic.push({
+      el,
+      cover,
+      size,
+      f: edges,
+      facing: side,
+      onClash: (blockers) => {
+        clash(blockers);
+        unplace(el, room.tiles);
+      },
+      done: ({ spot, against, magnetic: m }) => {
+        el.spot = spot;
+        el.against = against;
+        el.magnetic = m;
+      },
+    });
   }
   // Which corner of it its tile is (DV-040), for the inspector: the tile its
   // line gives, where anchor= makes that one other than its front-left. Seen
@@ -2947,6 +3021,7 @@ const truthy = (value) => {
   }
 
   if (elementNodes.length) materialize(rootSyn, null, model);
+  settleRooms(model);
   if (model.layoutAbove) {
     for (const [line, { el, raw, what, found }] of model.layoutAbove) if (!found) layoutNotAbove(el, raw, what, model, line);
     model.layoutAbove = undefined;

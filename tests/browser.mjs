@@ -4430,8 +4430,9 @@ const TILES_ON = { checked: true, hidden: false, shown: true };
 const TILES_GONE = { checked: true, hidden: true, shown: false };
 // Every text the page writes as it draws the floor again, fitted to it --
 // and then, given a screen point `at`, zoomed in on it, close enough for the
-// tile numbers and row letters to be written.
-const drawnTexts = (at = null) => page.evaluate(async (at) => {
+// tile numbers and row letters to be written (`steps` of the wheel; more
+// for what is smaller still).
+const drawnTexts = (at = null, steps = 8) => page.evaluate(async ([at, steps]) => {
   const proto = CanvasRenderingContext2D.prototype;
   const plain = proto.fillText;
   const seen = [];
@@ -4442,7 +4443,7 @@ const drawnTexts = (at = null) => page.evaluate(async (at) => {
   try {
     document.body.dispatchEvent(new KeyboardEvent('keydown', { key: '0', bubbles: true }));
     const c = document.querySelector('#view');
-    for (let i = 0; at && i < 8; i++) {
+    for (let i = 0; at && i < steps; i++) {
       c.dispatchEvent(new WheelEvent('wheel', { deltaY: -120, clientX: at.x, clientY: at.y, bubbles: true, cancelable: true }));
     }
     await new Promise((r) => setTimeout(r, 300));
@@ -4450,7 +4451,7 @@ const drawnTexts = (at = null) => page.evaluate(async (at) => {
     proto.fillText = plain;
   }
   return seen;
-}, at);
+}, [at, steps]);
 // What only tiles draw: tile numbers along the top (149..159) and the letter
 // of row O down the side -- the first line of the hall's outline, with no
 // rack and so no row of its own to be named O -- seen close up at the hall's
@@ -4703,7 +4704,9 @@ await test('tile= and footprint=: racks bigger than a tile, and a scale bar', as
   const past = await pixelAt(at(bar.w + 40, -bar.h * 1.5));
   ok(unlike(past, above) < 20, `and nothing over the room beside it  (${past})`);
 
-  // From the front: no bar, and every rack on its own tile, as wide as any.
+  // From the front: no bar, and every rack as wide as it really stands along
+  // its line (DV-041): one tile across exactly as wide as any, the 800 mm
+  // rack on 24-inch tiles wider by as much.
   await key('p');
   await settle(300);
   await key('0');
@@ -4711,14 +4714,104 @@ await test('tile= and footprint=: racks bigger than a tile, and a scale bar', as
   const f = await geometryOf(FOOTPRINT_HALL, false);
   const { RACK_W } = await import(join(root, 'js/layout.js'));
   eq(f.model.byKey.get('D/H').tileView.scale, null, 'from the front there is no scale bar');
-  eq(['wide', 'one', 'deep'].map((k) => f.boxOf(`D/H/A/${k}`).w), [RACK_W, RACK_W, RACK_W], 'and every rack is as wide as any');
+  const fp = f.model.byKey.get('D/H').tileView.grid.colPitch;
+  eq(['wide', 'one', 'deep'].map((k) => Math.round(f.boxOf(`D/H/A/${k}`).w * 1000) / 1000),
+     [Math.round(((800 / 609.6) * fp - (fp - RACK_W)) * 1000) / 1000, RACK_W, RACK_W],
+     'and a rack one tile across is as wide as any, the 800 mm one a third wider');
   eq(await inspected(f.centre('D/H/A/wide')), 'wide', 'the wide rack is picked on its own tile from the front');
 
   // An overlap is reported on its line, naming both racks and the tile.
   await openLayout(`${FOOTPRINT_HALL}\n      rack late u=42 grid=B2`);
   const report = await page.evaluate(() => document.querySelector('#editor-warnings').textContent);
-  ok(/rack "late" is on tile B2 in room "H" \(layout=tiles\), and rack "wide" \(line 4\) already covers it/.test(report),
+  ok(/rack "late" is on tile B2 in room "H" \(layout=tiles\), and rack "wide" \(line 4\) already stands there/.test(report),
      `a rack on a tile a footprint covers is reported  (${report.slice(0, 200).replace(/\n/g, ' | ')})`);
+}, { url: '?layout=examples/tiles.dc&view=plan' });
+
+// Racks that share a tile (DV-041). From above, two racks half a tile wide
+// stand side by side on one tile, each picked on its own half; from the
+// front, the 800 mm row stands end to end at its real widths, read off the
+// canvas, a half-tile rack's devices are still named and a cable still joins
+// two of the row's racks; and the inspector says what each stands against.
+const SHARED_HALL = [
+  'dc D',
+  '  room H name="Hall" layout=tiles tile=600mm',
+  '    row R facing=south footprint=800x1070mm flush=left',
+  '      rack r1 u=42 grid=B1',
+  '        node s1 at=20 role=left',
+  '      rack r2 u=42 grid=B2',
+  '        node s2 at=20 role=right',
+  '      rack r3 u=42 grid=B3',
+  '      rack r4 u=42 grid=B5',
+  '    row E facing=south footprint=300x600mm',
+  '      rack h1 u=42 grid=E1',
+  '        node web01 at=20 u=2',
+  '      rack h2 u=42 grid=E1',
+  '      rack m u=42 grid=E2 flush=magnetic',
+  'net data',
+  'link data role=left role=right',
+].join('\n');
+
+await test('racks that share a tile: from above, from the front, and in the inspector', async () => {
+  await openLayout(SHARED_HALL);
+  eq(await page.evaluate(() => document.querySelector('#editor-warnings').textContent), '', 'racks that share tiles load with no warning');
+  eq((await planButton()).text, 'Front view', 'from above');
+  await key('0');
+  await settle(300);
+  const g = await geometryOf(SHARED_HALL, true);
+  const h1 = g.boxOf('D/H/E/h1');
+  const h2 = g.boxOf('D/H/E/h2');
+  const pitch = g.model.byKey.get('D/H').tileView.grid.colPitch;
+  ok(Math.abs(h2.x - h1.x - pitch / 2) < 1e-6 && h1.w < pitch / 2,
+     `worked out with the modules, h1 and h2 share tile E1, side by side, each half of it  (${h1.x}, ${h2.x}, ${h1.w}, pitch ${pitch})`);
+  eq(await inspected(g.centre('D/H/E/h1')), 'h1', 'h1 is picked on its half of the tile');
+  const inspector = () => page.evaluate(() => document.querySelector('#inspector').innerText.replace(/\s+/g, ' '));
+  ok(/stands its back against the edge of its tiles · its left side against the edge of its tiles/.test(await inspector()),
+     `and the inspector says it stands on the edges of its tile  (${(await inspector()).slice(0, 300)})`);
+  eq(await inspected(g.centre('D/H/E/h2')), 'h2', 'h2 is picked on the other half');
+  ok(/stands its back against the edge of its tiles · its left side against rack h1/.test(await inspector()),
+     `and stands against h1  (${(await inspector()).slice(0, 300)})`);
+  eq(await inspected(g.centre('D/H/E/m')), 'm', 'the magnetic rack on the next tile is picked');
+  ok(/flush its back and its sides magnetic/.test(await inspector())
+     && /stands its back against the edge of its tiles · its sides magnetic: towards rack h2 on its left, its left side against rack h2/.test(await inspector()),
+     `and has moved against h2, the nearest rack beside it  (${(await inspector()).slice(0, 400)})`);
+  eq(await inspected(g.centre('D/H/R/r4')), 'r4', 'r4 is picked');
+  ok(/its left side against rack r3/.test(await inspector()), 'and stands against r3, where r3 and the edge of its tiles are one line');
+
+  // From the front: the 800 mm row end to end, each rack a third wider than
+  // one tile, with the floor showing only in the gap a tile's racks always
+  // leave between them.
+  await key('p');
+  await settle(300);
+  await key('0');
+  await settle(300);
+  eq((await planButton()).text, 'Plan view', 'from the front');
+  const f = await geometryOf(SHARED_HALL, false);
+  const fp = f.model.byKey.get('D/H').tileView.grid.colPitch;
+  const row = ['r1', 'r2', 'r3', 'r4'].map((k) => f.boxOf(`D/H/R/${k}`));
+  const { RACK_W } = await import(join(root, 'js/layout.js'));
+  const wide = (800 / 600) * fp - (fp - RACK_W);
+  ok(row.every((b) => Math.abs(b.w - wide) < 1e-6), `worked out with the modules, each rack of the row is 800 mm wide  (${row.map((b) => b.w.toFixed(2)).join(', ')})`);
+  const gaps = row.slice(1).map((b, i) => b.x - (row[i].x + row[i].w));
+  ok(gaps.every((d) => Math.abs(d - gaps[0]) < 1e-6) && gaps[0] > 0 && gaps[0] < fp / 4, `end to end, the same small gap between each  (${gaps.map((d) => d.toFixed(2)).join(', ')})`);
+  const midY = row[1].y + row[1].h / 2;
+  const inRack = await pixelAt(f.toScreen(row[1].x + row[1].w - 6, midY));
+  const inFirst = await pixelAt(f.toScreen(row[0].x + row[0].w / 2, midY));
+  const inGap = await pixelAt(f.toScreen(row[0].x + row[0].w + gaps[0] / 2, midY));
+  ok(unlike(inRack, inFirst) < 20, `read off the canvas, r2 reaches past where a rack one tile wide on its tile would end  (${inRack} against ${inFirst})`);
+  ok(unlike(inGap, inFirst) > 20, `and the floor shows between r1 and r2  (${inGap} against ${inFirst})`);
+  eq(await inspected(f.toScreen(row[1].x + row[1].w - 6, midY)), 'r2', 'and r2 is picked there');
+  const hf = ['h1', 'h2'].map((k) => f.boxOf(`D/H/E/${k}`));
+  ok(Math.abs(hf[1].x - hf[0].x - fp / 2) < 1e-6 && hf.every((b) => Math.abs(b.w - (fp / 2 - (fp - RACK_W))) < 1e-6),
+     `h1 and h2, from the front, half a tile apart and each half a tile wide  (${hf.map((b) => `${b.x.toFixed(1)}+${b.w.toFixed(1)}`).join(', ')})`);
+  const links = await page.evaluate(() => Number((/([\d,]+) links?/.exec(document.querySelector('#statusinfo').textContent) || [])[1]));
+  eq(links, 1, 'the cable between r1 and r2 is drawn');
+  // A device in a rack half a tile wide is named as any small box is: cut
+  // short with an ellipsis until there is room, and whole closer up.
+  const web = f.boxOf('D/H/E/h1/web01');
+  const near = await drawnTexts(f.toScreen(web.x + web.w / 2, web.y + web.h / 2));
+  const close = await drawnTexts(f.toScreen(web.x + web.w / 2, web.y + web.h / 2), 14);
+  ok(near.some((t) => /^web/.test(t)) && close.includes('web01'),
+     `a device in a rack half a tile wide is named, and whole close up  (${near.filter((t) => /^web/.test(t))}; ${close.filter((t) => /^web/.test(t))})`);
 }, { url: '?layout=examples/tiles.dc&view=plan' });
 
 // facing= (DV-023): from above, each rack's front is a bar on the edge its

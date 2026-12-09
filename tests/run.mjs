@@ -41,6 +41,7 @@ import {
   readingText, offScale, tailIsOdd, NORMAL_BEYOND_2SD, receivedFlow,
 } from '../js/results.js';
 import { drawnAs, layout, padOf, PLAN_PITCH, planSize, RACK_W, scaleBar, tileAisles, U_PX, wallsOf } from '../js/layout.js';
+import { fitIn, pageBox, standingAt, standsText } from '../js/stand.js';
 import { routesBetween } from '../js/paths.js';
 import { elementsOnLines, lineAt, selectedLines } from '../js/lines.js';
 import {
@@ -1583,7 +1584,7 @@ const segsOf = (cache, net) => {
       '  rack r u=42 grid=C4',
     ]);
     eq(bad.warnings, [
-      'line 4: rack "twice" is on tile A1 in room "H" (layout=tiles), and rack "ok" (line 3) already is -- one rack per tile, so "twice" is drawn beside the grid',
+      'line 4: rack "twice" is on tile A1 in room "H" (layout=tiles), and rack "ok" (line 3) already stands there -- racks and devices may share a tile, but not overlap, and it fits nowhere in its tiles, so "twice" is drawn beside the grid',
       'line 5: rack "none[1..3]" in room "H" (layout=tiles) has no grid= -- drawn beside the grid',
       'line 6: rack "half": grid=B is not a floor tile -- write its row letters and then its tile number, such as grid=R154 -- drawn beside the grid',
       'line 7: rack "word": grid=AB2: its row AB is not a row of tiles -- write one letter, or one letter repeated (A to Z, then AA to ZZ, AAA ...) -- drawn beside the grid',
@@ -1867,7 +1868,7 @@ const segsOf = (cache, net) => {
 
   // One rack per tile, across the two names.
   const twice = tileRoom(['rack r u=42 front_grid=R154', 'rack s u=42 grid=R154']);
-  eq(twice.warnings, ['line 4: rack "s" is on tile R154 in room "H" (layout=tiles), and rack "r" (line 3) already is -- one rack per tile, so "s" is drawn beside the grid'],
+  eq(twice.warnings, ['line 4: rack "s" is on tile R154 in room "H" (layout=tiles), and rack "r" (line 3) already stands there -- racks and devices may share a tile, but not overlap, and it fits nowhere in its tiles, so "s" is drawn beside the grid'],
      'a rack by grid= on a tile already taken is reported');
 
   // Racks only, and only in a tile room.
@@ -2362,8 +2363,10 @@ const segsOf = (cache, net) => {
   const modelled = parseLayout(['model deep-rack footprint=1x2', 'dc D', '  room H layout=tiles', '    rack r u=42 grid=A1 model=deep-rack'].join('\n'));
   eq([modelled.warnings, sp(spanOf(modelled, 'D/H/r'))], [[], [1, 2, 1, 2]], 'a model line can give a rack model its footprint');
 
-  // One rack per tile counts every tile a footprint covers: the first listed
-  // keeps them all, and an overlap is reported once, naming both and the tile.
+  // Racks may share a tile only where they fit (DV-041): a footprint of
+  // whole tiles fills them, so nothing else fits there. The first listed
+  // keeps them all, and an overlap is reported once, naming both racks and
+  // the tiles the later one covers.
   const clash = tileRoom([
     'rack a grid=A1 footprint=2x2',       // A1 A2 B1 B2
     'rack b grid=B2',                      // on a tile a covers
@@ -2375,15 +2378,15 @@ const segsOf = (cache, net) => {
     'rack h grid=A3 footprint=2x1',       // A3, then A4, where g is
   ]);
   eq(clash.warnings, [
-    'line 4: rack "b" is on tile B2 in room "H" (layout=tiles), and rack "a" (line 3) already covers it -- one rack per tile, so "b" is drawn beside the grid',
-    'line 5: rack "c" is on tile A1 in room "H" (layout=tiles), and rack "a" (line 3) already is -- one rack per tile, so "c" is drawn beside the grid',
-    'line 8: rack "f" covers tile D2 in room "H" (layout=tiles), and rack "e" (line 7) already covers it -- one rack per tile, so "f" is drawn beside the grid',
-    'line 10: rack "h" covers tile A4 in room "H" (layout=tiles), and rack "g" (line 9) already is -- one rack per tile, so "h" is drawn beside the grid',
-  ], 'every overlap reported once, on the later rack\'s line, naming both racks and the first tile they share');
+    'line 4: rack "b" is on tile B2 in room "H" (layout=tiles), and rack "a" (line 3) already stands there -- racks and devices may share a tile, but not overlap, and it fits nowhere in its tiles, so "b" is drawn beside the grid',
+    'line 5: rack "c" covers tiles A1 to B2 from tile A1 in room "H" (layout=tiles), and rack "a" (line 3) already stands there -- racks and devices may share a tile, but not overlap, and it fits nowhere in its tiles, so "c" is drawn beside the grid',
+    'line 8: rack "f" covers tiles C2 to E2 from tile C2 in room "H" (layout=tiles), and rack "e" (line 7) already stands there -- racks and devices may share a tile, but not overlap, and it fits nowhere in its tiles, so "f" is drawn beside the grid',
+    'line 10: rack "h" covers tiles A3 to A4 from tile A3 in room "H" (layout=tiles), and rack "g" (line 9) already stands there -- racks and devices may share a tile, but not overlap, and it fits nowhere in its tiles, so "h" is drawn beside the grid',
+  ], 'every overlap reported once, on the later rack\'s line, naming both racks and the tiles the later one covers');
   eq(['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'].map((k) => !!clash.byKey.get(`D/H/${k}`).tile), [true, false, false, true, true, false, true, false],
      'the first listed keeps its tiles; the later rack has none, and is drawn beside the grid');
-  const owner = (letters, n) => clash.byKey.get('D/H').tiles.taken.get(tileRowNumber(letters) * (TILE_COL_MAX + 1) + n);
-  eq([['A', 1], ['A', 2], ['B', 1], ['B', 2], ['C', 2], ['A', 3], ['D', 3]].map(([r, n]) => owner(r, n) && owner(r, n).id),
+  const owner = (letters, n) => standingAt(clash.byKey.get('D/H').tiles, tileRowNumber(letters), n).map((el) => el.id).join(' ') || null;
+  eq([['A', 1], ['A', 2], ['B', 1], ['B', 2], ['C', 2], ['A', 3], ['D', 3]].map(([r, n]) => owner(r, n)),
      ['a', 'a', 'a', 'a', null, null, 'e'], 'a rack drawn beside the grid takes none of its tiles');
 
   // From above: the rack covers its tiles, drawn as big as it is.
@@ -2396,7 +2399,17 @@ const segsOf = (cache, net) => {
   const frontGrid = { ...hall.byKey.get('D/H').tileView.grid };
   const bare = tileRoom(['rack a grid=A1', 'rack b grid=A2', 'rack c grid=A3', 'rack d grid=A5', 'rack z grid=C7']);
   layout(bare.root);
-  eq(front, allBoxes(bare), 'from the front a hall with tile= and footprints draws exactly as one without');
+  // From the front each rack is as wide as it really stands along its line
+  // (DV-041): one tile across, exactly as without a footprint; c and d wider.
+  const fronts = JSON.parse(front);
+  const bares = JSON.parse(allBoxes(bare));
+  const pick = (list, k) => list.find(([key]) => key === `D/H/${k}`)[1];
+  eq(['a', 'b', 'z'].map((k) => pick(fronts, k)), ['a', 'b', 'z'].map((k) => pick(bares, k)),
+     'from the front a rack one tile across in a hall with tile= and footprints draws exactly as one without');
+  const pitch = hall.byKey.get('D/H').tileView.grid.colPitch;
+  eq([round(pick(fronts, 'c').w), pick(fronts, 'd').w, pick(fronts, 'c').x, pick(fronts, 'd').x],
+     [round((800 / 600) * pitch - (pitch - RACK_W)), 2 * pitch - (pitch - RACK_W), pick(bares, 'c').x, pick(bares, 'd').x],
+     'and one wider than a tile as wide as it is, 800 mm a third wider, 2x1 two tiles less the gap, from its own tile');
   eq([frontGrid.rows, frontGrid.cols, hall.byKey.get('D/H').tileView.scale], [3, 7, null], 'its grid as big as its racks\' own tiles, and no scale bar');
 
   plan(hall);
@@ -2690,11 +2703,11 @@ const segsOf = (cache, net) => {
      'one down the page fills the gap between the columns of racks');
   ok(froom.y + fdown.box.y <= tbox('a1').y && froom.y + fdown.box.y + fdown.box.h >= tbox('b3').y + tbox('b3').h,
      'and is as tall as the lines of racks along it');
-  // From the front a rack stands on its own tile, so a footprint reaching past
-  // the racks' last line and column makes the front's grid smaller than the
-  // plan's. The aisle stays between the racks either side, as wide as their
-  // own tiles, from every corner -- including those that count from the far
-  // end of the grid. Both face the aisle in row B, and c's tile is its front
+  // From the front a rack stands in the line of its own tile, as wide as it
+  // is along it (DV-041), so a footprint reaching past the racks' last line
+  // makes the front's grid shorter than the plan's. The aisle stays between
+  // the racks either side, as wide as their footprints along the line, from
+  // every corner -- including those that count from the far end of the grid. Both face the aisle in row B, and c's tile is its front
   // left (DV-033), so it covers C1 to D2 from every corner: from the top,
   // facing up the page, its front left is on the right; from the bottom,
   // facing down, on the left.
@@ -2712,9 +2725,9 @@ const segsOf = (cache, net) => {
     const c = m2.byKey.get('D/H/c').cover;
     const from = r2.y + fa.box.y;
     const to = from + fa.box.h;
-    eq([m2.warnings, [c.r0, c.c0, c.r1, c.c1], `${fa.lines.join('')}:${fa.kind}`, r2.x + fa.box.x, fa.box.w, pa.box.w > 1.5 * RACK_W],
-       [[], [3, 1, 4, 2], 'B:cold', ra.x, RACK_W, true],
-       `from ${s}, a footprint two tiles across leaves the aisle from the front as wide as the racks' own tiles (from above, as wide as the footprint)`);
+    eq([m2.warnings, [c.r0, c.c0, c.r1, c.c1], `${fa.lines.join('')}:${fa.kind}`, r2.x + fa.box.x, fa.box.w, rc.w, pa.box.w > 1.5 * RACK_W],
+       [[], [3, 1, 4, 2], 'B:cold', Math.min(ra.x, rc.x), rc.w, 2 * (RACK_W + 7) - 7, true],
+       `from ${s}, a footprint two tiles across is two tiles wide from the front, and the aisle as wide as it, as from above`);
     ok(from >= upper.y + upper.h && to <= lower.y && from - (upper.y + upper.h) < 40 && lower.y - to < 40,
        `and fills the gap between the racks either side  (${s}: aisle ${from}..${to}, racks end ${upper.y + upper.h} and start ${lower.y})`);
   }
@@ -2741,7 +2754,7 @@ const segsOf = (cache, net) => {
          `from ${s}, with an extent= and a CRAH past the racks, the aisle from the front is ${line}, ${pa.kind} as from above`);
       if (line === 'D') {
         const [upper, lower] = r0.y < r1.y ? [r0, r1] : [r1, r0];
-        ok(x0 === r0.x && fa.box.w === RACK_W && y0 >= upper.y + upper.h && y1 <= lower.y
+        ok(x0 === Math.min(r0.x, r1.x) && x1 === Math.max(r0.x + r0.w, r1.x + r1.w) && y0 >= upper.y + upper.h && y1 <= lower.y
            && y0 - (upper.y + upper.h) < 40 && lower.y - y1 < 40,
            `and lies between the racks either side, under them alone  (${s}: aisle ${x0},${y0}..${y1}, racks at x ${r0.x}, end ${upper.y + upper.h} and start ${lower.y})`);
       } else {
@@ -2964,9 +2977,9 @@ const segsOf = (cache, net) => {
   // Every check of the tile uses the tile it was moved to.
   const clash = tileRoom(['rack a grid=A1', 'rack b grid=B1 shift=north', 'rack c grid=C3 footprint=2x1', 'rack d grid=D2 shift=north footprint=2x1']);
   eq(clash.warnings, [
-    'line 4: rack "b" is on tile A1 (moved there from B1 by shift=) in room "H" (layout=tiles), and rack "a" (line 3) already is -- one rack per tile, so "b" is drawn beside the grid',
-    'line 6: rack "d" covers tile C3 (from its tile C2, moved there from D2 by shift=) in room "H" (layout=tiles), and rack "c" (line 5) already is -- one rack per tile, so "d" is drawn beside the grid',
-  ], 'one rack per tile counts the tiles it was moved to, and says where from');
+    'line 4: rack "b" is on tile A1 (moved there from B1 by shift=) in room "H" (layout=tiles), and rack "a" (line 3) already stands there -- racks and devices may share a tile, but not overlap, and it fits nowhere in its tiles, so "b" is drawn beside the grid',
+    'line 6: rack "d" covers tiles C2 to C3 from tile C2 (moved there from D2 by shift=) in room "H" (layout=tiles), and rack "c" (line 5) already stands there -- racks and devices may share a tile, but not overlap, and it fits nowhere in its tiles, so "d" is drawn beside the grid',
+  ], 'what may share a tile is worked out from the tiles it was moved to, and says where from');
   const floor = tileRoom(['rack a grid=C1 shift=north'], 'room H layout=tiles columns=B1');
   ok(floor.warnings.length === 1 && /tile B1\b/.test(floor.warnings[0]) && /column/.test(floor.warnings[0]),
      `and so do the floor's checks: moved onto a column  (${JSON.stringify(floor.warnings)})`);
@@ -3205,8 +3218,10 @@ const segsOf = (cache, net) => {
     eq(wrong, [], `from ${s}: every facing and flush=, from above and on paper, against the edges its back or front and its left or right side say, covering the same tiles`);
   }
 
-  // flush= left, back or not at all draws exactly what DV-033 drew; and from
-  // the front, and the aisles between rows, nothing moves for any flush=.
+  // flush= left, back or not at all draws exactly what DV-033 drew; and the
+  // aisles between rows do not move for any flush=. From the front a rack
+  // moves along its line as it does from above (DV-041), and its end is
+  // across the page, so front or back moves nothing there.
   const hallOf = (n, s) => parseLayout(['dc D', `  room H layout=tiles tile=600mm extent=A1..H8${n ? ` flush=${n}` : ''}`,
     `    row R facing=south footprint=800x1000mm${s ? ` flush=${s}` : ''}`, '      rack r1 grid=B1', '      rack r2 grid=B3',
     '    row T facing=north footprint=800x1000mm', '      rack t1 grid=E1', '      rack t2 grid=E3'].join('\n'));
@@ -3219,8 +3234,8 @@ const segsOf = (cache, net) => {
      [true, true, true, true], 'left, back or both draw from above what no flush= draws');
   eq(['right', 'front', 'front-right'].map((n) => boxesOf(hallOf(n, null), true) === boxesOf(asIs, true)), [false, false, false],
      'and right or front do not');
-  eq(['right', 'front', 'front-right'].map((n) => boxesOf(hallOf(n, null), false) === boxesOf(asIs, false)), [true, true, true],
-     'from the front, a rack stands on its own tile whatever its flush=');
+  eq(['right', 'front', 'front-right'].map((n) => boxesOf(hallOf(n, null), false) === boxesOf(asIs, false)), [false, true, false],
+     'from the front, a rack moves along its line for flush=right, and not for flush=front');
   const aisles = (m) => JSON.stringify(tileAisles(m.byKey.get('D/H').tiles));
   eq(aisles(hallOf('front-right', 'left')), aisles(asIs), 'and the aisle between the rows is the same');
 
@@ -3229,7 +3244,7 @@ const segsOf = (cache, net) => {
     '    row A facing=south footprint=800x1000mm flush=left', '      rack a1 grid=B1', '      rack a2 grid=B3 flush=back-right',
     '    row B facing=north footprint=800x1000mm', '      rack b1 grid=E2', '      rack b2 grid=E4 flush=up',
     '  room G layout=tiles tile=600mm', '    rack g1 grid=B1 facing=south footprint=800x1000mm', '    rack g2 grid=B5 facing=south'].join('\n'));
-  eq(tree.warnings, ['line 8: "b2": flush=up is not left, right, front or back, or one of left and right with one of front and back, as flush=front-right -- ignored, as if it were not written'],
+  eq(tree.warnings, ['line 8: "b2": flush=up is not left, right, magnetic, front or back, or one of left, right and magnetic with one of front and back, as flush=front-right -- ignored, as if it were not written'],
      'flush= on a dc, a room, a row and a rack parse clean; a value that cannot be read is reported, once, on its line');
   const halves = (k) => {
     const f = tree.byKey.get(k).flush;
@@ -3273,7 +3288,7 @@ const segsOf = (cache, net) => {
   ok(DETAIL_REFUSED.has('flush'), 'flush= is among what a details line may not set');
   const withModel = parseLayout(['model deep u=42 footprint=800x1000mm flush=front-right', 'model odd u=42 flush=sideways', 'dc D', '  room H layout=tiles tile=600mm',
     '    rack m1 model=deep grid=B1 facing=south', '    rack m2 model=deep grid=B4 facing=south flush=left'].join('\n'));
-  eq(withModel.warnings, ['line 2: model "odd": flush=sideways is not left, right, front or back, or one of left and right with one of front and back, as flush=front-right -- ignored, as if it were not written'],
+  eq(withModel.warnings, ['line 2: model "odd": flush=sideways is not left, right, magnetic, front or back, or one of left, right and magnetic with one of front and back, as flush=front-right -- ignored, as if it were not written'],
      'a model line\'s flush= is checked on its own line');
   eq(['m1', 'm2'].map((k) => { const f = withModel.byKey.get(`D/H/${k}`).flush; return [f.side, f.depth]; }), [['right', 'front'], ['left', null]],
      'and a rack that names the model takes it, as its own; one whose line gives its own flush= takes none of the model\'s, as for any value a model gives');
@@ -3487,6 +3502,280 @@ const segsOf = (cache, net) => {
   ok(size(across, 'xm')[0] > size(across, 'xm')[1], 'which is wider across the page than it is deep');
 }
 
+// ---------------------------- racks that share a tile, and flush=magnetic (DV-041)
+// Racks may share a tile where their outlines fit: what may not happen is two
+// outlines overlapping, and the rack listed first keeps its place. Each stands
+// as far towards the side and the end flush= names as it fits, against the
+// edge of its tiles or a rack placed before it -- the rack, where the two are
+// one line. flush=magnetic moves a rack along its sides towards the racks
+// beside it, found by their tiles, so the order they are listed in does not
+// matter. The plan view, the front view and Export plan all read the one
+// place it was given (el.spot), so they cannot disagree.
+{
+  const tileRoom = (lines, room = 'room H layout=tiles tile=600mm') => parseLayout(['dc D', `  ${room}`, ...lines.map((l) => `    ${l}`)].join('\n'));
+  const mm = (tiles) => Math.round(tiles * 600 * 1000) / 1000;
+  const get = (m, key) => m.byKey.get(`D/H/${key}`);
+  // Where it stands on the page, in mm from the corner of tile 0: [x, y, w, h].
+  const onPage = (m, key) => {
+    const el = get(m, key);
+    if (!el.cover) return null;
+    const { flipX, flipY } = m.byKey.get('D/H').tiles;
+    const b = pageBox(el.cover, flipX, flipY);
+    return [mm(b.x0 + el.spot.x), mm(b.y0 + el.spot.y), mm(el.spot.w), mm(el.spot.h)];
+  };
+  const says = (m, key) => standsText(get(m, key));
+
+  // fitIn, on its own: the nearest place to the corner asked for, clear of
+  // what is there, its depth (`first`) settled before its side.
+  const tile = { x0: 0, y0: 0, x1: 1, y1: 1 };
+  const halfLeft = { x0: 0, y0: 0, x1: 0.5, y1: 1 };
+  const backBand = { x0: 0, y0: 0, x1: 1, y1: 0.25 };
+  eq([fitIn(tile, 0.5, 1, []), fitIn(tile, 0.5, 1, [], { right: true }), fitIn(tile, 0.5, 1, [halfLeft]), fitIn(tile, 0.5, 1, [halfLeft], { right: true }),
+    fitIn(tile, 0.6, 1, [halfLeft]), fitIn(tile, 0.5, 0.5, [backBand]), fitIn(tile, 0.5, 0.5, [backBand], { bottom: true }), fitIn(tile, 2, 1, [])],
+  [{ x: 0, y: 0 }, { x: 0.5, y: 0 }, { x: 0.5, y: 0 }, { x: 0.5, y: 0 }, null, { x: 0, y: 0.25 }, { x: 0, y: 0.5 }, null],
+     'fitIn: towards the corner asked for, beside what is there, against it, or nowhere');
+
+  // The 800 mm row: four racks 800 mm wide on 600 mm tiles, three of them
+  // over four tiles, the fourth on tiles of its own after a gap. Each covers
+  // two tiles along the line, and shares one with its neighbour.
+  const LINE = [10, 11, 12, 14];
+  const row800 = (facing, start, flush, order) => {
+    const down = facing === 'east' || facing === 'west';   // the line runs down the page
+    const grid = (n) => (down ? `${tileRowLetters(n)}18` : `R${n}`);
+    return tileRoom([`row R facing=${facing} footprint=800x1070mm flush=${flush}`,
+      ...order.map((i) => `  rack r${i} u=42 grid=${grid(LINE[i - 1])}`)], `room H layout=tiles tile=600mm tile_start=${start}`);
+  };
+  // For each rack, in mm: how far its edge towards r1 is from the edge of
+  // r1's tiles on the side away from the rest, and how far its back is from
+  // the back of its tiles; its length along the line and its depth. Null for
+  // a rack that fits nowhere.
+  const alongRow = (m, facing) => [1, 2, 3, 4].map((i) => {
+    const el = get(m, `R/r${i}`);
+    if (!el.cover) return null;
+    if (!get(m, 'R/r1').cover || !get(m, 'R/r4').cover) return 'r1 or r4 fits nowhere, so there is nothing to measure from';
+    const { flipX, flipY } = m.byKey.get('D/H').tiles;
+    const down = facing === 'east' || facing === 'west';
+    const [a, d] = down ? ['y', 'x'] : ['x', 'y'];
+    const first = pageBox(get(m, 'R/r1').cover, flipX, flipY);
+    const last = pageBox(get(m, 'R/r4').cover, flipX, flipY);
+    const onwards = last[`${a}0`] > first[`${a}0`];   // r4 is further down or across the page than r1
+    const b = pageBox(el.cover, flipX, flipY);
+    const at = { x: b.x0 + el.spot.x, y: b.y0 + el.spot.y };
+    const len = { x: el.spot.w, y: el.spot.h };
+    const along = onwards ? at[a] - first[`${a}0`] : first[`${a}1`] - (at[a] + len[a]);
+    const backHigh = facing === 'north' || facing === 'west';
+    const back = backHigh ? b[`${d}1`] - (at[d] + len[d]) : at[d] - b[`${d}0`];
+    return [mm(along), mm(back), mm(len[a]), mm(len[d])];
+  });
+  // The side that moves a rack towards r1: towards the low end of the page's
+  // line, or the high end where tile_start= runs the numbers (or the letters)
+  // backwards.
+  const LOW_SIDE = { south: 'left', north: 'right', east: 'right', west: 'left' };
+  for (const start of TILE_STARTS) {
+    for (const facing of FACINGS) {
+      const down = facing === 'east' || facing === 'west';
+      const m0 = row800(facing, start, 'left', [1]);
+      const flipped = down ? m0.byKey.get('D/H').tiles.flipY : m0.byKey.get('D/H').tiles.flipX;
+      const toR1 = flipped ? (LOW_SIDE[facing] === 'left' ? 'right' : 'left') : LOW_SIDE[facing];
+      const s = `tile_start=${start}, facing ${facing}, flush=${toR1}`;
+      const inOrder = row800(facing, start, toR1, [1, 2, 3, 4]);
+      eq([inOrder.warnings, alongRow(inOrder, facing)], [[], [[0, 0, 800, 1070], [800, 0, 800, 1070], [1600, 0, 800, 1070], [2400, 0, 800, 1070]]],
+         `${s}: the 800 mm row listed from r1 stands end to end, 800 mm apart to the millimetre, its backs on one line`);
+      eq(says(inOrder, 'R/r4'), `its back against the edge of its tiles · its ${toR1} side against rack r3`,
+         `${s}: r4's side is on the edge of its tiles and against r3 at once, and it is r3 that is named`);
+      const reversed = row800(facing, start, toR1, [4, 3, 2, 1]);
+      eq([reversed.warnings.length, /rack "r2" .* rack "r3" \(line 5\) already stands there/.test(reversed.warnings[0]), alongRow(reversed, facing)],
+         [1, true, [[0, 0, 800, 1070], null, [1200, 0, 800, 1070], [2400, 0, 800, 1070]]],
+         `${s}: listed the other way, r3 keeps its place on its own tiles first, so r2 fits nowhere and is reported, naming r3`);
+      const magnetic = [[1, 2, 3, 4], [4, 3, 2, 1], [2, 4, 1, 3]].map((order) => {
+        const m = row800(facing, start, 'magnetic', order);
+        return [m.warnings, alongRow(m, facing)];
+      });
+      eq(magnetic, [0, 1, 2].map(() => [[], [[0, 0, 800, 1070], [800, 0, 800, 1070], [1600, 0, 800, 1070], [2400, 0, 800, 1070]]]),
+         `tile_start=${start}, facing ${facing}: with flush=magnetic the row closes up end to end whatever order its racks are listed in`);
+    }
+  }
+
+  // Two racks half a tile wide share one tile, side by side; a third fits
+  // nowhere, is reported once, and is drawn beside the grid.
+  const halves = tileRoom(['rack a u=42 grid=A1 facing=south footprint=300x600mm', 'rack b u=42 grid=A1 facing=south footprint=300x600mm',
+    'rack c u=42 grid=A1 facing=south footprint=300x600mm']);
+  eq([halves.warnings, ['a', 'b', 'c'].map((k) => onPage(halves, k))], [[
+    'line 5: rack "c" is on tile A1 in room "H" (layout=tiles), and rack "a" (line 3) and rack "b" (line 4) already stand there -- racks and devices may share a tile, but not overlap, and it fits nowhere in its tiles, so "c" is drawn beside the grid',
+  ], [[600, 600, 300, 600], [900, 600, 300, 600], null]], 'two half-tile racks share tile A1, side by side; a third is reported, naming both, and stands on no tile');
+  eq(standingAt(halves.byKey.get('D/H').tiles, 1, 1).map((el) => el.id), ['a', 'b'], 'and tile A1 holds the two, in the order they were placed');
+  layout(halves.root);
+  layout(halves.root, undefined, { plan: true });
+  eq(halves.warnings.length, 1, 'and laying it out, either view, reports nothing more');
+  ok(get(halves, 'c').box && !get(halves, 'c').tile, 'c is drawn, beside the grid');
+
+  // Each flush= value, every facing: against the edge of its tiles, against
+  // a rack at its side, and against a rack at its end.
+  const VALUES = ['left', 'right', 'front', 'back', 'front-left', 'front-right', 'back-left', 'back-right'];
+  for (const facing of FACINGS) {
+    for (const v of VALUES) {
+      const f = flushOf(facing, false, false, readFlush(v));
+      const end = v.includes('front') ? 'front' : 'back';
+      const side = v.includes('right') ? 'right' : 'left';
+      const down = facing === 'east' || facing === 'west';
+      const [sideAxis, endAxis] = down ? ['y', 'x'] : ['x', 'y'];
+      const high = { x: f.right, y: f.bottom };
+      const s = `facing ${facing}, flush=${v}`;
+      const alone = tileRoom([`rack x u=42 grid=B2 facing=${facing} footprint=250x250mm flush=${v}`]);
+      const spot = (m) => { const el = get(m, 'x'); return { x: mm(el.spot.x), y: mm(el.spot.y) }; };
+      eq([alone.warnings, spot(alone), says(alone, 'x')], [[], { x: high.x ? 350 : 0, y: high.y ? 350 : 0 },
+        `its ${end} against the edge of its tiles · its ${side} side against the edge of its tiles`], `${s}: alone, in the corner of its tile flush= names`);
+      const bySide = tileRoom([`rack w u=42 grid=B2 facing=${facing} footprint=250x250mm flush=${v}`, `rack x u=42 grid=B2 facing=${facing} footprint=250x250mm flush=${v}`]);
+      eq([bySide.warnings, spot(bySide)[sideAxis], spot(bySide)[endAxis], says(bySide, 'x')],
+        [[], high[sideAxis] ? 100 : 250, high[endAxis] ? 350 : 0, `its ${end} against the edge of its tiles · its ${side} side against rack w`],
+        `${s}: after a rack in that corner, beside it on the same tile, its ${end} still on the edge`);
+      const byEnd = tileRoom([`rack w u=42 grid=B2 facing=${facing} footprint=600x250mm flush=${v}`, `rack x u=42 grid=B2 facing=${facing} footprint=250x250mm flush=${v}`]);
+      eq([byEnd.warnings, spot(byEnd)[endAxis], says(byEnd, 'x')], [[], high[endAxis] ? 100 : 250, `its ${end} against rack w · its ${side} side against the edge of its tiles`],
+        `${s}: after a rack across the whole tile at that end, against it`);
+    }
+  }
+  // Where the edge of its tiles and a rack are one line, it is the rack.
+  const oneLine = tileRoom(['rack w u=42 grid=A1', 'rack z u=42 grid=A3', 'rack v u=42 grid=A5',
+    'rack x u=42 grid=A2 facing=south footprint=300x300mm flush=left', 'rack y u=42 grid=A4 facing=south footprint=300x300mm flush=right',
+    'rack u u=42 grid=B5 facing=south footprint=300x300mm']);
+  eq([oneLine.warnings, ['x', 'y', 'u'].map((k) => says(oneLine, k))], [[], [
+    'its back against the edge of its tiles · its left side against rack w',
+    'its back against the edge of its tiles · its right side against rack v',
+    'its back against rack v · its left side against the edge of its tiles',
+  ]], 'a rack on the edge of its tiles where a rack on the next tile stands is against that rack, at its side or its end');
+  eq(['w', 'z', 'v'].map((k) => says(oneLine, k)), [null, null, null], 'a whole-tile rack that does not face has nothing to say');
+
+  // flush=magnetic, for the sides only.
+  const mag = (lines, facing = 'south') => tileRoom(lines.map((l) => (l.startsWith('rack x') ? `${l} facing=${facing} footprint=300x600mm flush=magnetic` : l)));
+  const none = mag(['rack x u=42 grid=A2']);
+  eq([none.warnings, onPage(none, 'x'), says(none, 'x')], [[], [1350, 600, 300, 600],
+    'its back against the edge of its tiles · its sides magnetic: nothing beside it, so centred in its tiles'], 'magnetic with nothing beside it: centred in its tiles');
+  const one = mag(['rack w u=42 grid=A1', 'rack x u=42 grid=A2']);
+  eq([one.warnings, onPage(one, 'x'), says(one, 'x')], [[], [1200, 600, 300, 600],
+    'its back against the edge of its tiles · its sides magnetic: towards rack w on its left, its left side against rack w'], 'magnetic with one rack beside it: against it');
+  const oneLater = mag(['rack x u=42 grid=A2', 'rack w u=42 grid=A3']);
+  eq([oneLater.warnings, onPage(oneLater, 'x'), says(oneLater, 'x')], [[], [1500, 600, 300, 600],
+    'its back against the edge of its tiles · its sides magnetic: towards rack w on its right, its right side against rack w'],
+     'and towards it even when it is listed after: which way is found by the tiles, not the order of the file');
+  const north = mag(['rack w u=42 grid=A1', 'rack x u=42 grid=A2'], 'north');
+  eq([onPage(north, 'x'), says(north, 'x')], [[1200, 600, 300, 600],
+    'its back against the edge of its tiles · its sides magnetic: towards rack w on its right, its right side against rack w'], 'facing north, the same rack is on its right');
+  const two = mag(['rack w u=42 grid=A1', 'rack z u=42 grid=A3', 'rack x u=42 grid=A2']);
+  eq([two.warnings, onPage(two, 'x'), says(two, 'x')], [[], [1350, 600, 300, 600],
+    'its back against the edge of its tiles · its sides magnetic: centred between rack w on its left and rack z on its right'], 'magnetic between two racks: centred between them');
+  const pair = (order) => {
+    const lines = { a: 'rack a u=42 grid=A1 facing=south footprint=300x600mm flush=magnetic', b: 'rack b u=42 grid=A2 facing=south footprint=300x600mm flush=magnetic' };
+    const m = tileRoom(order.map((k) => lines[k]));
+    return [m.warnings, onPage(m, 'a'), onPage(m, 'b'), says(m, 'a'), says(m, 'b')];
+  };
+  eq([pair(['a', 'b']), pair(['b', 'a'])], [0, 1].map(() => [[], [900, 600, 300, 600], [1200, 600, 300, 600],
+    'its back against the edge of its tiles · its sides magnetic: towards rack b on its right, its right side against rack b',
+    'its back against the edge of its tiles · its sides magnetic: towards rack a on its left, its left side against rack a']),
+     'two magnetic racks on neighbouring tiles meet at the line between them, listed in either order');
+  const misplaced = tileRoom(['rack x u=42 grid=A1 facing=south footprint=300x600mm flush=left-magnetic',
+    'rack y u=42 grid=A3 facing=south footprint=300x600mm flush=front-magnetic', 'rack z u=42 grid=A5 facing=south footprint=300x300mm flush=magnetic-back-magnetic']);
+  eq([misplaced.warnings, onPage(misplaced, 'x'), onPage(misplaced, 'y'), !!get(misplaced, 'x').magnetic, !!get(misplaced, 'y').magnetic], [[
+    'line 3: "x": flush=left-magnetic: magnetic goes with a rack\'s sides only, and left already names them, so it cannot be its front or back -- ignored: left is used',
+    'line 5: "z": flush=magnetic-back-magnetic: magnetic goes with a rack\'s sides only, and magnetic already names them, so it cannot be its front or back -- ignored: magnetic and back are used',
+  ], [600, 600, 300, 600], [1950, 600, 300, 600], false, true],
+     'magnetic beside left or right, or twice, is reported and passed over, the rest used; front-magnetic is magnetic sides and the front');
+  const inherited = tileRoom(['row R facing=south footprint=300x300mm flush=magnetic', '  rack a u=42 grid=A1', '  rack b u=42 grid=A2 flush=front']);
+  eq([inherited.warnings, !!get(inherited, 'R/a').magnetic, onPage(inherited, 'R/a'), !!get(inherited, 'R/b').magnetic, onPage(inherited, 'R/b')],
+    [[], true, [900, 600, 300, 300], true, [1200, 900, 300, 300]],
+     'flush=magnetic on a row is every rack\'s in it; a rack\'s own flush=front keeps the magnetic sides it inherits');
+
+  // A device on the floor shares a tile as a rack does.
+  const crah = tileRoom(['node CRAH1 role=crah grid=A1 footprint=300x600mm', 'rack r u=42 grid=A1 facing=south footprint=300x600mm']);
+  eq([crah.warnings, onPage(crah, 'CRAH1'), onPage(crah, 'r'), says(crah, 'r'), standingAt(crah.byKey.get('D/H').tiles, 1, 1).map((el) => el.id)],
+    [[], [600, 600, 300, 600], [900, 600, 300, 600], 'its back against the edge of its tiles · its left side against node CRAH1', ['CRAH1', 'r']],
+     'a CRAH half a tile wide and a rack share its tile, the rack beside it');
+
+  // From the front: racks at their real widths and places along the line.
+  const TILE_PITCH = RACK_W + 7;   // one tile along a line, from the front
+  const front = (m, keys) => {
+    layout(m.root);
+    return keys.map((k) => get(m, k).box);
+  };
+  const row = front(row800('south', 'top-left', 'left', [1, 2, 3, 4]), ['R/r1', 'R/r2', 'R/r3', 'R/r4']);
+  const wide = (800 / 600) * TILE_PITCH - 7;
+  eq(row.map((b) => Math.round(b.w * 1e6) / 1e6), [1, 2, 3, 4].map(() => Math.round(wide * 1e6) / 1e6), 'from the front, each rack of the 800 mm row is 800 mm wide');
+  eq(row.slice(1).map((b, i) => Math.round((b.x - (row[i].x + row[i].w)) * 1e6) / 1e6), [7, 7, 7], 'and they stand end to end, as racks one tile wide do');
+  eq(row.map((b) => b.y), [row[0].y, row[0].y, row[0].y, row[0].y], 'on one line');
+  const planRow = row800('south', 'top-left', 'left', [1, 2, 3, 4]);
+  layout(planRow.root, undefined, { plan: true });
+  const above = ['R/r1', 'R/r2', 'R/r3', 'R/r4'].map((k) => get(planRow, k).box);
+  eq(above.map((b, i) => Math.round(((b.x - above[0].x) / PLAN_PITCH - (row[i].x - row[0].x) / TILE_PITCH) * 1e9) / 1e9), [0, 0, 0, 0],
+     'and from the front each stands as far along the line as it does from above');
+  const halfFront = front(tileRoom(['rack a u=42 grid=A1 facing=south footprint=300x600mm', 'rack b u=42 grid=A1 facing=south footprint=300x600mm']), ['a', 'b']);
+  eq([halfFront.map((b) => b.w), halfFront[1].x - halfFront[0].x], [[TILE_PITCH / 2 - 7, TILE_PITCH / 2 - 7], TILE_PITCH / 2],
+     'two half-tile racks on one tile, from the front: half a tile apart, each as wide as half a tile');
+  const whole = front(tileRoom(['rack p1 u=42 grid=A1', 'rack p2 u=42 grid=A2 facing=south', 'rack p3 u=42 grid=A3 facing=north flush=right']), ['p1', 'p2', 'p3']);
+  eq([whole.map((b) => b.w), whole[1].x - whole[0].x, whole[2].x - whole[1].x], [[RACK_W, RACK_W, RACK_W], TILE_PITCH, TILE_PITCH],
+     'racks a tile wide, from the front, exactly as they always were: RACK_W wide, a tile apart');
+
+  // Export plan puts every rack and device where the plan view does.
+  const samePlace = (m) => {
+    layout(m.root, undefined, { plan: true });
+    const paper = floorPlan(m, { date: '2026-12-09' });
+    const drawn = new Map();
+    for (const sheet of paper.sheets) {
+      for (const item of sheet.items) {
+        if (item.t !== 'poly' || !item.key || !item.fill) continue;
+        const xs = item.pts.map((p) => p[0]);
+        const ys = item.pts.map((p) => p[1]);
+        drawn.set(item.key, { x: Math.min(...xs), y: Math.min(...ys), w: Math.max(...xs) - Math.min(...xs), h: Math.max(...ys) - Math.min(...ys) });
+      }
+    }
+    const bad = [];
+    let n = 0;
+    for (const room of tileRooms(m)) {
+      const T = room.tiles.mm;
+      const on = m.all.filter((el) => el.cover && el.box && drawn.has(el.key) && el.key.startsWith(`${room.key}/`));
+      if (!on.length) continue;
+      const [p0, b0] = [drawn.get(on[0].key), on[0].box];
+      for (const el of on) {
+        const p = drawn.get(el.key);
+        const b = el.box;
+        const r = (v) => Math.round(v * 1e6) / 1e6;
+        const fromPaper = [r((p.x - p0.x) / T), r((p.y - p0.y) / T), r(p.w / T), r(p.h / T)];
+        const fromPlan = [r((b.x - b0.x) / PLAN_PITCH), r((b.y - b0.y) / PLAN_PITCH), r((b.w + PLAN_PITCH - RACK_W) / PLAN_PITCH), r((b.h + PLAN_PITCH - RACK_W) / PLAN_PITCH)];
+        n++;
+        if (JSON.stringify(fromPaper) !== JSON.stringify(fromPlan)) bad.push([el.key, fromPaper, fromPlan]);
+      }
+    }
+    return [n, bad];
+  };
+  const everything = tileRoom(['node CRAH1 role=crah grid=A1 footprint=300x600mm', 'rack r u=42 grid=A1 facing=south footprint=300x600mm',
+    'row R facing=south footprint=800x1070mm', ...LINE.map((n, i) => `  rack r${i + 1} u=42 grid=R${n}`),
+    'row M facing=north footprint=300x600mm flush=magnetic', '  rack m1 u=42 grid=E1', '  rack m2 u=42 grid=E2', '  rack m3 u=42 grid=E4']);
+  eq(samePlace(everything), [9, []], 'Export plan puts each rack and device that shares a tile, an 800 mm rack and a magnetic one exactly where the plan view does');
+  const tilesExample = parseLayout(readFileSync(join(root, 'examples/tiles.dc'), 'utf8'));
+  const [n, bad] = samePlace(tilesExample);
+  ok(n > 20 && !bad.length, `and every rack and device of examples/tiles.dc (${n} of them; ${JSON.stringify(bad.slice(0, 3))})`);
+
+  // Every example stands every rack where main did: in the corner of its
+  // tiles flushOf names, and nothing is reported that was not before. (A
+  // rack that shares a tile is new; no example has one.)
+  for (const file of readdirSync(join(root, 'examples'), { recursive: true }).filter((f) => f.endsWith('.dc')).sort()) {
+    const m = parseLayout(readFileSync(join(root, 'examples', file), 'utf8'));
+    const moved = [];
+    for (const room of tileRooms(m)) {
+      const { flipX, flipY } = room.tiles;
+      for (const el of m.all.filter((x) => x.cover && x.key.startsWith(`${room.key}/`))) {
+        const f = el.kind === 'rack' ? flushOf(el.facing, flipX, flipY, el.flush) : flushOf(null, flipX, flipY);
+        const cols = el.cover.c1 - el.cover.c0 + 1;
+        const rows = el.cover.r1 - el.cover.r0 + 1;
+        const w = el.span ? el.span.w : 1;
+        const h = el.span ? el.span.d : 1;
+        const was = { x: f.right ? cols - w : 0, y: f.bottom ? rows - h : 0, w, h };
+        const r = (v) => Math.round(v * 1e9) / 1e9;
+        if (JSON.stringify([r(el.spot.x), r(el.spot.y), r(el.spot.w), r(el.spot.h)]) !== JSON.stringify([r(was.x), r(was.y), r(was.w), r(was.h)])) moved.push(el.key);
+      }
+    }
+    eq([moved, m.warnings.filter((w) => /already stands? there|magnetic/.test(w))], [[], []], `examples/${file}: every rack and device stands where it did on main`);
+  }
+}
+
 // ---------------------------------- the floor itself, and what stands on it (DV-024)
 // A layout=tiles room's line can say what its floor is: extent=, how big (one
 // rectangle of tiles), outline=, its shape where that is not a rectangle (the
@@ -3582,8 +3871,8 @@ const segsOf = (cache, net) => {
   eq(kit.warnings, [
     'line 4: "n": grid= and front_grid= stand a rack, or a device outside any rack, at its tile, and this node is in rack "r", which stands on the floor for it -- ignored',
     'line 4: "n": footprint= is the floor a rack, or a device outside any rack, covers, and this node is in rack "r", which stands on the floor for it -- ignored',
-    'line 5: node "c" is on tile A1 in room "H" (layout=tiles), and rack "r" (line 3) already is -- one rack or device per tile, so "c" is drawn beside the grid',
-    'line 7: rack "s" is on tile C2 in room "H" (layout=tiles), and node "d" (line 6) already covers it -- one rack or device per tile, so "s" is drawn beside the grid',
+    'line 5: node "c" is on tile A1 in room "H" (layout=tiles), and rack "r" (line 3) already stands there -- racks and devices may share a tile, but not overlap, and it fits nowhere in its tiles, so "c" is drawn beside the grid',
+    'line 7: rack "s" is on tile C2 in room "H" (layout=tiles), and node "d" (line 6) already stands there -- racks and devices may share a tile, but not overlap, and it fits nowhere in its tiles, so "s" is drawn beside the grid',
     'line 8: node "e": grid=D is not a floor tile -- write its row letters and then its tile number, such as grid=R154 -- drawn beside the grid',
     'line 9: node "f" in room "H" (layout=tiles) has no grid= -- drawn beside the grid',
   ], 'a node in a rack is placed by its rack; one on a tile already taken, or with half a tile, is reported');

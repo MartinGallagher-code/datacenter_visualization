@@ -23,6 +23,7 @@ import { bindProblem, MTUS, RUN_LABELS, RUN_TOOLS, runScript, runTar, scriptName
 import { foldAll, foldRuns, makeFold, pane, setNote } from './fold.js';
 import { anchorText, facingOf, shiftText, tileRowLetters } from './parse.js';
 import { lineText, runText, trayFloor, trayRun } from './trays.js';
+import { standsText } from './stand.js';
 import { colourSource, GROUP_COLORS, GROUP_KINDS, groupFill, isDevice } from './groups.js';
 
 // The formatters live with formatGbps in traffic.js, where modules that need
@@ -4053,11 +4054,20 @@ export function renderInspector(state, host, actions) {
   if (node.kind === 'rack' && node.cover && node.span && node.flush) {
     const f = node.flush;
     const lines = [...new Set([f.depthFrom, f.sideFrom].filter((p) => p && p !== node))];
-    const parts = node.facing ? [`its ${f.depth || 'back'} and its ${f.side || 'left'} side on the edges of its tiles`] : [];
+    const sides = f.side === 'magnetic' ? 'its sides magnetic' : `its ${f.side || 'left'} side`;
+    const parts = node.facing ? [`its ${f.depth || 'back'} and ${sides}`] : [];
     for (const p of lines) parts.push(`flush=${p.attrs.flush} from ${p.kind} ${p.name}`);
     if (!node.facing) parts.push('not used: it has no facing=, so it stands at the corner nearest tile A1');
     structural.append(el('dt', null, 'flush'));
     structural.append(el('dd', null, parts.join(' · ')));
+  }
+  // What it stands against in those tiles (DV-041): the edge of its tiles
+  // or the rack it stopped at, at its end and its side -- or, with its sides
+  // magnetic, the racks beside it it moved towards.
+  const stands = node.cover ? standsText(node) : null;
+  if (stands) {
+    structural.append(el('dt', null, 'stands'));
+    structural.append(el('dd', null, stands));
   }
   // A cable tray round the walls (DV-032): which line of tiles it runs on,
   // how wide it is, overhead or under the floor, and how long it is round
