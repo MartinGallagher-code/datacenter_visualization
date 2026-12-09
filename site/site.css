@@ -1,0 +1,665 @@
+/*
+SPDX-License-Identifier: GPL-3.0-or-later
+SPDX-FileCopyrightText: 2026 Martin J. Gallagher
+
+The project site's one stylesheet. The page is laid out as a drawing sheet:
+a ruled border with zone numbers along the top and letters down the side, a
+drafting grid under it, balloons on the pictures, and a title block where a
+drawing keeps one. Light is drafting vellum marked up in red pencil; dark is
+a blueprint marked up in yellow. System fonts only: nothing is fetched.
+*/
+
+:root {
+  --paper: #f2efe6;
+  --paper-2: #e8e3d4;
+  --paper-3: #fbfaf5;
+  --ink: #1c1f23;
+  --ink-2: #4d535b;
+  --rule: #24313f;
+  --grid-minor: rgba(36, 74, 110, 0.065);
+  --grid-major: rgba(36, 74, 110, 0.12);
+  --mark: #c2361f;
+  --mark-ink: #ffffff;
+  --link: #8a2a17;
+  --code-bg: rgba(36, 49, 63, 0.06);
+  --shadow: 0 1px 0 rgba(28, 31, 35, 0.25);
+
+  --f-letter: "Bahnschrift", "DIN Alternate", "DIN 2014", "D-DIN", "Arial Narrow", "Roboto Condensed", "Helvetica Neue", Arial, sans-serif;
+  --f-text: Charter, "Bitstream Charter", "Sitka Text", Cambria, "Iowan Old Style", "Palatino Linotype", Georgia, serif;
+  --f-mono: ui-monospace, "SF Mono", "Cascadia Mono", "JetBrains Mono", Menlo, Consolas, "DejaVu Sans Mono", "Liberation Mono", monospace;
+
+  --gutter: 2.25rem;
+  color-scheme: light dark;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --paper: #0f2238;
+    --paper-2: #14304d;
+    --paper-3: #0c1c2f;
+    --ink: #e6edf5;
+    --ink-2: #a8bacd;
+    --rule: #c9d7e6;
+    --grid-minor: rgba(196, 219, 245, 0.055);
+    --grid-major: rgba(196, 219, 245, 0.1);
+    --mark: #ffc94d;
+    --mark-ink: #0f2238;
+    --link: #ffd77a;
+    --code-bg: rgba(201, 215, 230, 0.07);
+    --shadow: 0 1px 0 rgba(0, 0, 0, 0.5);
+  }
+}
+
+* { box-sizing: border-box; }
+
+html {
+  background: var(--paper);
+  /* The drafting grid: 5 mm squares and a heavier line every 25. */
+  background-image:
+    linear-gradient(var(--grid-major) 1px, transparent 1px),
+    linear-gradient(90deg, var(--grid-major) 1px, transparent 1px),
+    linear-gradient(var(--grid-minor) 1px, transparent 1px),
+    linear-gradient(90deg, var(--grid-minor) 1px, transparent 1px);
+  background-size: 100px 100px, 100px 100px, 20px 20px, 20px 20px;
+  background-position: -1px -1px;
+  color: var(--ink);
+  font: 17px/1.55 var(--f-text);
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+  scroll-padding-top: 1rem;
+}
+
+body { margin: 0; padding: 1.25rem; }
+
+a { color: var(--link); text-decoration-thickness: 1px; text-underline-offset: 0.18em; }
+a:hover { text-decoration-thickness: 2px; }
+
+/* Focus is drawn as the viewer draws a highlighted element: a dashed box. */
+:focus-visible {
+  outline: 2px dashed var(--mark);
+  outline-offset: 3px;
+}
+
+code, kbd, pre { font-family: var(--f-mono); font-size: 0.86em; }
+code { background: var(--code-bg); padding: 0.05em 0.3em; border-radius: 2px; }
+pre code { background: none; padding: 0; }
+kbd {
+  border: 1px solid var(--rule);
+  border-bottom-width: 2px;
+  border-radius: 3px;
+  padding: 0 0.35em;
+  font-size: 0.8em;
+}
+
+.sr {
+  position: absolute; width: 1px; height: 1px; overflow: hidden;
+  clip: rect(0 0 0 0); clip-path: inset(50%); white-space: nowrap;
+}
+
+.skip {
+  position: absolute; left: 1.5rem; top: -4rem; z-index: 10;
+  background: var(--mark); color: var(--mark-ink);
+  padding: 0.5rem 0.9rem; font: 600 0.9rem var(--f-letter); text-decoration: none;
+}
+.skip:focus { top: 1.5rem; }
+
+/* ------------------------------------------------------------ the sheet */
+
+.sheet {
+  max-width: 1360px;
+  margin: 0 auto;
+  border: 2px solid var(--rule);
+  outline: 1px solid var(--rule);
+  outline-offset: 5px;
+  background: color-mix(in srgb, var(--paper) 55%, transparent);
+  position: relative;
+}
+
+.zones {
+  display: grid;
+  grid-template-columns: repeat(8, 1fr);
+  margin: 0 var(--gutter);
+  font: 0.7rem/1 var(--f-letter);
+  color: var(--ink-2);
+  letter-spacing: 0.08em;
+}
+.zones span {
+  text-align: center;
+  padding: 0.35rem 0;
+  border-left: 1px solid var(--rule);
+}
+.zones span:last-child { border-right: 1px solid var(--rule); }
+.zones.top { border-bottom: 1px solid var(--rule); }
+.zones.bottom { border-top: 1px solid var(--rule); }
+
+/* Each section is a zone, lettered down the left edge as a sheet is. */
+[data-zone] {
+  position: relative;
+  padding: 2.5rem var(--gutter) 2.5rem calc(var(--gutter) + 1.75rem);
+  border-top: 1px solid color-mix(in srgb, var(--rule) 35%, transparent);
+}
+[data-zone]::before {
+  content: attr(data-zone);
+  position: absolute;
+  left: 0; top: 0; bottom: 0;
+  width: 1.75rem;
+  border-right: 1px solid var(--rule);
+  display: flex; align-items: center; justify-content: center;
+  font: 0.7rem/1 var(--f-letter);
+  color: var(--ink-2);
+}
+
+/* ------------------------------------------------------------ lettering */
+
+h1, h2, h3, .label, .kicker, .tab, th, .titleblock dt, .masthead, .btn, .zones {
+  font-family: var(--f-letter);
+}
+
+h1 {
+  font-weight: 600;
+  font-size: clamp(2.2rem, 3.7vw, 3.35rem);
+  line-height: 1;
+  letter-spacing: -0.012em;
+  margin: 0.2rem 0 1rem;
+  max-width: 12ch;
+}
+
+h2 {
+  font-weight: 600;
+  font-size: 1.45rem;
+  letter-spacing: 0.01em;
+  margin: 0 0 0.4rem;
+}
+
+.label, .kicker {
+  text-transform: uppercase;
+  letter-spacing: 0.14em;
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: var(--ink-2);
+  margin: 0 0 0.6rem;
+}
+.kicker { color: var(--mark); }
+
+.lead { font-size: 1.2rem; line-height: 1.45; margin: 0 0 0.9rem; }
+
+.section-head {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 2.2fr);
+  gap: 0.5rem 2.5rem;
+  align-items: baseline;
+  margin-bottom: 1.6rem;
+}
+.section-head p { margin: 0; color: var(--ink-2); max-width: 62ch; }
+/* A heading underlined twice, as a drawing underlines a view's title. */
+.section-head h2 {
+  display: inline-block;
+  padding-bottom: 0.25rem;
+  border-bottom: 3px double var(--rule);
+  justify-self: start;
+}
+
+/* ------------------------------------------------------------ masthead */
+
+.masthead {
+  display: flex;
+  align-items: center;
+  gap: 1.5rem;
+  padding: 0.7rem var(--gutter) 0.7rem calc(var(--gutter) + 1.75rem);
+  font-size: 0.86rem;
+  flex-wrap: wrap;
+}
+.mark {
+  display: inline-flex; align-items: center; gap: 0.55rem;
+  color: var(--ink); text-decoration: none;
+  font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase;
+}
+.mark svg { width: 34px; height: 24px; fill: none; stroke: var(--ink); stroke-width: 1.6; }
+.masthead nav { display: flex; gap: 1.1rem; flex-wrap: wrap; margin-right: auto; }
+.masthead nav a { color: var(--ink); text-decoration: none; letter-spacing: 0.04em; }
+.masthead nav a:hover { text-decoration: underline; }
+.stamp {
+  margin: 0;
+  border: 1.5px solid var(--mark);
+  color: var(--mark);
+  padding: 0.15rem 0.55rem;
+  font-size: 0.75rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  transform: rotate(-1.5deg);
+}
+.stamp b { font-family: var(--f-mono); font-weight: 600; text-transform: none; letter-spacing: 0; }
+.stamp span:not(:first-child) { margin-left: 0.4rem; }
+
+/* ------------------------------------------------------------ zone A */
+
+.hero {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr);
+  grid-template-rows: auto 1fr;
+  grid-template-areas: "text fig" "text parts";
+  gap: 0 3rem;
+  padding-top: 2.2rem;
+}
+.hero-text { grid-area: text; }
+.hero-fig { grid-area: fig; margin: 0.4rem 0 0; align-self: start; }
+.parts { grid-area: parts; align-self: start; }
+.hero-text > .aside { margin: 0; font-size: 0.98rem; color: var(--ink-2); }
+
+.notes {
+  border-top: 1px solid var(--rule);
+  margin-top: 1.4rem;
+  padding-top: 0.9rem;
+}
+.notes ol { margin: 0; padding: 0; list-style: none; counter-reset: note; }
+.notes li { counter-increment: note; position: relative; padding-left: 2rem; margin-bottom: 1rem; }
+.notes li::before {
+  content: counter(note) ".";
+  position: absolute; left: 0; top: 0;
+  font: 600 1rem/1.55 var(--f-letter);
+}
+.notes p { margin: 0 0 0.4rem; font-size: 0.96rem; }
+
+pre {
+  margin: 0;
+  overflow-x: auto;
+  line-height: 1.5;
+  tab-size: 2;
+}
+.cmd {
+  position: relative;
+  background: var(--paper-3);
+  border: 1px solid var(--rule);
+  border-left-width: 4px;
+  padding: 0.6rem 0.8rem;
+  /* A command wraps rather than scroll: all of it is seen, and copied whole. */
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 0.8rem;
+  box-shadow: var(--shadow);
+}
+.cmd .copy {
+  /* Bottom right, beside the shortest line of each block, not over the longest. */
+  position: absolute; bottom: 0.3rem; right: 0.3rem;
+  font: 600 0.68rem/1 var(--f-letter);
+  letter-spacing: 0.1em; text-transform: uppercase;
+  background: var(--paper); color: var(--ink-2);
+  border: 1px solid color-mix(in srgb, var(--rule) 50%, transparent);
+  padding: 0.3rem 0.45rem; cursor: pointer;
+}
+.cmd .copy:hover { color: var(--ink); border-color: var(--rule); }
+
+.go { margin: 1.4rem 0 0; display: flex; gap: 1rem 1.2rem; align-items: center; flex-wrap: wrap; }
+.btn {
+  display: inline-block;
+  background: var(--mark);
+  color: var(--mark-ink);
+  text-decoration: none;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  padding: 0.7rem 1.1rem;
+  border: 2px solid var(--mark);
+  box-shadow: 3px 3px 0 var(--rule);
+  transition: transform 80ms, box-shadow 80ms;
+}
+.btn:hover { transform: translate(1px, 1px); box-shadow: 2px 2px 0 var(--rule); text-decoration: none; }
+.btn:active { transform: translate(3px, 3px); box-shadow: none; }
+.more { font-family: var(--f-letter); font-size: 0.95rem; }
+
+/* The numbered parts of View 1: a parts list, as on an assembly drawing. */
+.parts {
+  list-style: none;
+  margin: 1.1rem 0 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(15rem, 1fr));
+  gap: 0.35rem 1.6rem;
+  font-size: 0.9rem;
+  line-height: 1.45;
+}
+.parts li { position: relative; padding-left: 2.1rem; }
+.parts li::before, .b {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 1.45rem; height: 1.45rem;
+  border: 1.5px solid var(--mark);
+  border-radius: 50%;
+  color: var(--mark);
+  font: 700 0.75rem/1 var(--f-letter);
+  background: var(--paper);
+}
+.parts li::before {
+  content: attr(data-part);
+  position: absolute; left: 0; top: 0.05rem;
+}
+.b { width: 1.25rem; height: 1.25rem; font-size: 0.68rem; vertical-align: 0.1em; margin-right: 0.1rem; }
+.parts b { font-family: var(--f-letter); font-weight: 600; }
+
+/* ------------------------------------------------------------ plates */
+
+.plate {
+  margin: 0;
+  position: relative;
+  border: 1px solid var(--rule);
+  background: var(--paper-3);
+  padding: 0.5rem;
+  box-shadow: var(--shadow);
+}
+.plate .tab {
+  position: absolute;
+  top: -0.75rem; left: 0.9rem;
+  margin: 0;
+  background: var(--paper);
+  border: 1px solid var(--rule);
+  padding: 0.18rem 0.55rem;
+  font-size: 0.68rem;
+  font-weight: 600;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--ink);
+  z-index: 2;
+}
+.plate .tab code { background: none; padding: 0; text-transform: none; letter-spacing: 0; font-size: 1em; }
+.plate figcaption {
+  padding: 0.6rem 0.25rem 0.15rem;
+  font-size: 0.9rem;
+  color: var(--ink-2);
+  line-height: 1.5;
+}
+
+.shot { position: relative; line-height: 0; }
+.shot img, .sheetfig img, .frames img {
+  display: block;
+  width: 100%;
+  height: auto;
+  border: 1px solid color-mix(in srgb, var(--rule) 55%, transparent);
+  background: var(--paper-2);
+}
+
+/* Balloons: drawn in the picture's own pixels, so they scale with it. */
+.balloons {
+  position: absolute; inset: 0;
+  width: 100%; height: 100%;
+  pointer-events: none;
+  overflow: hidden;
+}
+.balloons line { stroke: var(--mark); stroke-width: 2.2; }
+.balloons circle { fill: var(--paper); stroke: var(--mark); stroke-width: 2.6; }
+.balloons circle.dot { fill: var(--mark); stroke: none; }
+.balloons text {
+  fill: var(--mark);
+  font: 700 17px var(--f-letter);
+  text-anchor: middle;
+  dominant-baseline: central;
+}
+
+/* ------------------------------------------------------------ zone B */
+
+.table-wrap { overflow-x: auto; }
+table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.93rem;
+  background: var(--paper-3);
+}
+caption {
+  text-align: left;
+  font: 600 0.72rem var(--f-letter);
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--ink-2);
+  padding-bottom: 0.5rem;
+}
+th, td {
+  border: 1px solid var(--rule);
+  padding: 0.55rem 0.75rem;
+  text-align: left;
+  vertical-align: top;
+}
+thead th {
+  font-size: 0.72rem;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  font-weight: 600;
+  background: var(--paper-2);
+}
+.register td:nth-child(2) { white-space: nowrap; font-family: var(--f-letter); }
+.register td:nth-child(2) a { font-weight: 600; }
+td.no { font: 600 0.85rem var(--f-mono); color: var(--ink-2); width: 3rem; }
+.num { text-align: right; font-family: var(--f-mono); font-size: 0.85rem; white-space: nowrap; }
+tr.heavy td { background: repeating-linear-gradient(-45deg, transparent 0 9px, color-mix(in srgb, var(--mark) 9%, transparent) 9px 10px); }
+tbody tr:hover td { background-color: color-mix(in srgb, var(--paper-2) 60%, transparent); }
+
+/* ------------------------------------------------------------ zone C */
+
+.pair {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr);
+  gap: 2.5rem;
+  align-items: start;
+}
+.listing pre {
+  padding: 0.9rem 0.8rem 0.6rem;
+  font-size: 0.76rem;
+  line-height: 1.55;
+  max-height: 36rem;
+  background: var(--paper);
+  border: 1px solid color-mix(in srgb, var(--rule) 40%, transparent);
+}
+
+/* Dimension lines: |<--- 45 lines --->| over |<----- 255,679 elements ----->|. */
+.dims { margin: 3rem 0 0; max-width: 58rem; }
+.dim {
+  position: relative;
+  height: 2.6rem;
+  margin: 0.3rem 0 0.6rem;
+  border-left: 1.5px solid var(--ink);
+  border-right: 1.5px solid var(--ink);
+}
+.dim::before {
+  content: "";
+  position: absolute; left: 0; right: 0; top: 50%;
+  border-top: 1.5px solid var(--ink);
+}
+.dim::after {
+  content: "";
+  position: absolute; inset: calc(50% - 5px) 0 auto 0; height: 10px;
+  background:
+    linear-gradient(to bottom right, transparent 49%, var(--ink) 50%) left top / 12px 5px no-repeat,
+    linear-gradient(to top right, transparent 49%, var(--ink) 50%) left bottom / 12px 5px no-repeat,
+    linear-gradient(to bottom left, transparent 49%, var(--ink) 50%) right top / 12px 5px no-repeat,
+    linear-gradient(to top left, transparent 49%, var(--ink) 50%) right bottom / 12px 5px no-repeat;
+}
+.dim span {
+  position: absolute; left: 50%; top: 50%;
+  transform: translate(-50%, -50%);
+  background: var(--paper);
+  padding: 0 0.6rem;
+  font: 600 0.9rem var(--f-mono);
+  white-space: nowrap;
+  z-index: 1;
+}
+.dim.short { width: 13%; min-width: 7.5rem; }
+.dim.long { width: 100%; }
+.dim.long span { color: var(--mark); }
+.nts { margin: 0; font: italic 0.85rem var(--f-text); color: var(--ink-2); }
+
+.read-on { margin: 2rem 0 0; color: var(--ink-2); }
+
+/* ------------------------------------------------------------ zone D */
+
+.views { display: grid; gap: 2.5rem; }
+.views .section-head { margin-bottom: 0; }
+.views .pair { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+.sheetfig .sheetlink { display: block; background: #fff; }
+.sheetfig img { background: #fff; border-color: color-mix(in srgb, var(--rule) 55%, transparent); }
+
+/* ------------------------------------------------------------ zone E */
+
+/* The lines typed, beside the frames they make; the line shown is marked. */
+.flipbook {
+  display: grid;
+  grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.6fr);
+  grid-template-areas: "script frames" "script controls" "cap cap";
+  gap: 0 1.6rem;
+  align-items: start;
+}
+.flipbook .script { grid-area: script; }
+.flipbook .frames { grid-area: frames; }
+.flipbook .controls { grid-area: controls; }
+.flipbook figcaption { grid-area: cap; }
+.script {
+  list-style: none;
+  counter-reset: line;
+  margin: 0.6rem 0 0;
+  padding: 0.7rem 0 0.7rem;
+  background: var(--paper);
+  border: 1px solid color-mix(in srgb, var(--rule) 40%, transparent);
+  font: 0.76rem/1.4 var(--f-mono);
+  overflow-x: auto;
+}
+.script li { counter-increment: line; display: flex; }
+.script li::before {
+  content: counter(line);
+  flex: 0 0 2.2rem;
+  text-align: right;
+  padding-right: 0.7rem;
+  color: var(--ink-2);
+  opacity: 0.7;
+}
+.script code, .script button {
+  background: none;
+  border: 0;
+  padding: 0.12rem 0.4rem;
+  margin: 0;
+  font: inherit;
+  color: inherit;
+  white-space: pre;
+  text-align: left;
+  flex: 1;
+  border-left: 3px solid transparent;
+}
+.script button { cursor: pointer; }
+.script button:hover { background: var(--code-bg); }
+.script li.on button { border-left-color: var(--mark); background: var(--code-bg); font-weight: 600; }
+.script li.ahead button { opacity: 0.45; }
+.flipbook .frames { display: grid; margin-top: 0.6rem; }
+.flipbook .frame { grid-area: 1 / 1; }
+.flipbook.live .frame { visibility: hidden; }
+.flipbook.live .frame.on { visibility: visible; }
+.controls {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.6rem 0.25rem 0;
+  flex-wrap: wrap;
+}
+.controls button {
+  font: 600 0.8rem/1 var(--f-letter);
+  letter-spacing: 0.06em;
+  background: var(--paper);
+  color: var(--ink);
+  border: 1px solid var(--rule);
+  padding: 0.45rem 0.7rem;
+  min-width: 2.4rem;
+  cursor: pointer;
+}
+.controls .play { min-width: 4.6rem; text-transform: uppercase; }
+.controls button:hover { background: var(--paper-2); }
+.controls .scrub { flex: 1 1 10rem; display: flex; }
+.controls input[type="range"] { width: 100%; accent-color: var(--mark); }
+.controls output {
+  flex: 1 1 100%;
+  font: 0.82rem var(--f-mono);
+  color: var(--ink-2);
+  white-space: pre;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.controls output b { color: var(--mark); font-weight: 600; }
+
+/* ------------------------------------------------------------ zone F */
+
+.sheet-foot {
+  display: grid;
+  grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr);
+  gap: 2.5rem;
+  align-items: end;
+}
+.revisions table { font-size: 0.85rem; }
+.revisions th[scope="row"] { font-family: var(--f-mono); font-weight: 600; white-space: nowrap; }
+.revisions td:nth-child(2) { font-family: var(--f-mono); white-space: nowrap; font-size: 0.8rem; }
+.revisions .tkt { font: 600 0.75rem var(--f-mono); color: var(--ink-2); }
+.revisions .all { font-size: 0.88rem; margin: 0.6rem 0 0; }
+
+.titleblock {
+  margin: 0;
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  border: 2px solid var(--rule);
+  background: var(--paper-3);
+}
+.titleblock > div {
+  border: 1px solid var(--rule);
+  padding: 0.3rem 0.55rem 0.4rem;
+  min-width: 0;
+}
+.titleblock .tb-project, .titleblock .tb-title, .titleblock .tb-wide { grid-column: 1 / -1; }
+.titleblock dt {
+  font-size: 0.6rem;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--ink-2);
+}
+.titleblock dd { margin: 0; font: 600 0.95rem/1.3 var(--f-letter); overflow-wrap: anywhere; }
+.titleblock .tb-project dd { font-size: 1.3rem; letter-spacing: 0.02em; text-transform: uppercase; }
+.titleblock dd a { color: inherit; font-family: var(--f-mono); font-size: 0.9em; }
+
+.colophon {
+  grid-column: 1 / -1;
+  margin: 0;
+  font-size: 0.85rem;
+  color: var(--ink-2);
+  max-width: 75ch;
+}
+
+/* ------------------------------------------------------------ narrower */
+
+@media (max-width: 1080px) {
+  .hero { grid-template-columns: minmax(0, 1fr); grid-template-rows: none; grid-template-areas: "text" "fig" "parts"; }
+  .hero-fig { margin-top: 2.2rem; }
+  h1 { max-width: none; }
+  .pair, .views .pair, .flipbook { grid-template-columns: minmax(0, 1fr); gap: 2.4rem; }
+  .flipbook { gap: 0; grid-template-areas: "script" "frames" "controls" "cap"; }
+  .sheet-foot { grid-template-columns: minmax(0, 1fr); }
+  .section-head { grid-template-columns: minmax(0, 1fr); }
+}
+
+@media (max-width: 640px) {
+  html { font-size: 16px; }
+  body { padding: 0.5rem; }
+  :root { --gutter: 0.85rem; }
+  [data-zone] { padding: 2rem var(--gutter) 2rem calc(var(--gutter) + 1.1rem); }
+  [data-zone]::before { width: 1.1rem; font-size: 0.6rem; }
+  .masthead { padding-left: calc(var(--gutter) + 1.1rem); gap: 0.7rem 1rem; }
+  .masthead nav { gap: 0.4rem 0.9rem; }
+  .stamp { transform: none; }
+  .zones span:nth-child(even) { color: transparent; }
+  .lead { font-size: 1.08rem; }
+  .cmd { font-size: 0.78rem; }
+  .register td:nth-child(2) { white-space: normal; }
+  /* The counts would push the table past the screen, and its caption with
+     it; the ones that matter are drawn again under "Ranges do the work". */
+  .register .num { display: none; }
+  th, td { padding: 0.5rem 0.55rem; }
+  .titleblock { grid-template-columns: repeat(2, 1fr); }
+  .balloons text { font-size: 22px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .btn, .btn:hover, .btn:active { transition: none; transform: none; }
+}
+
+@media print {
+  html { background: #fff; }
+  .skip, .controls, .masthead nav { display: none; }
+}
