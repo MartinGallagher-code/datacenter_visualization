@@ -25,7 +25,7 @@ it and a nine-line layout written from nothing, frame by frame. It is built
 from `site/` and published by `.github/workflows/pages.yml` on every push to
 `main`, with its pictures retaken each time.
 
-Current version **3.2.0** — see [CHANGELOG.md](CHANGELOG.md). One number
+Current version **3.3.0** — see [CHANGELOG.md](CHANGELOG.md). One number
 covers the viewer, the file formats and the tools; the formats are the
 compatibility promise, so a file that loads today loads on every later 3.x
 ([how a release is cut](docs/releasing.md)). 2.0.0 changed one thing from

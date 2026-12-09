@@ -12,6 +12,46 @@ command-line tools**. A file that loads today loads on every later 1.x. The
 JavaScript modules are internal: they are read, forked and patched freely, but
 their shapes are not a promise.
 
+## 3.3.0 — 2026-12-09
+
+DV-044, first round: **a mock-up of the viewer's new look, for the owner to
+judge before the full restyle is built.** This version is on a draft pull
+request and is not meant to be merged as it stands. The viewer takes on the
+project site's drawing sheet: a blueprint marked up in yellow in dark, and
+drafting vellum marked up in red pencil in light. What every colour means
+(the overlay ramps and the pass, warn and fail verdicts) is unchanged, and
+so are the drawings Export plan makes.
+
+- **The look:** new colours for both themes, in `css/app.css` and the
+  canvas's `THEMES` in `js/render.js`, and the site's DIN-like lettering and
+  monospace stacks (local fonts only, nothing fetched). Section headings are
+  lettered, the fold arrows are in the mark-up colour, and checkboxes are
+  drawn as switches.
+- **The top bar:** the layout's name as a title block; the filter as one
+  wide field with its count beside the text, never over it, and its `/` key;
+  Front and Plan as the two halves of a switch; Fit, Light or dark and
+  Restart as icon buttons; Edit layout and Load files as the two main
+  buttons; hide non-matching, values, tiles and Export plan in a View menu.
+- **The empty sheet:** what the viewer is, where files go, and "Open an
+  example": the seven gallery layouts and the scale test, each a link that
+  opens it as a shared address would (`js/examples.js`). It goes as soon as a
+  layout loads, and while the editor is open.
+- **The canvas:** a drafting grid behind the floor that pans and zooms with
+  it; racks and floor devices big enough on screen drawn with rounded
+  corners, a soft shadow and a lit top edge, their readings still flat in
+  their ramp's colour; every box edged in the sheet's rule colour; aisles
+  outlined as panels; the selection ringed with a soft glow, in white on the
+  blueprint and in ink on vellum, apart from the mark-up colour.
+- **Names from above** fit their tiles: the part of a name that tells it from
+  the others in its room (`P150_56` among `AI_HC_42_…`), sized to the tile,
+  instead of a large name cut to `AI_H…`.
+
+Still to come in DV-044, after the owner's verdict on the mock-up: the
+browser suite's tests of the top bar and the theme brought up to date one by
+one, the contrast, overlay-legibility and nothing-fetched tests, timings on
+`mega.dc` before and after, keyboard focus checked on every new control, the
+README's "The viewer" section, and the site's captions.
+
 ## 3.2.0 — 2026-12-09
 
 DV-043: a gallery of realistic sample layouts, from a hyperscale hall down to

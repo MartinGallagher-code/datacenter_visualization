@@ -19,20 +19,33 @@ import { distanceTo, piecesOf, routeCables } from './route.js';
 import { cableFigure } from './traffic.js';
 
 // The two looks. THEME is whichever is in force, filled in place by
-// setTheme, so every draw reads the current one.
+// setTheme, so every draw reads the current one. Since DV-044 they are the
+// project site's drawing sheet, as css/app.css is: dark a blueprint, light
+// drafting vellum, each with its drafting grid. What a colour MEANS is not
+// here -- the overlay ramps and the verdicts are js/palette.js's, and they
+// are drawn as they always were.
 const THEMES = {
   dark: {
-    bg: '#0d1117',
+    bg: '#0f2238',
+    // The drafting grid behind the floor: a line every minor step, a
+    // heavier one every fifth, as the site's sheet has.
+    gridMinor: 'rgba(196,219,245,0.055)',
+    gridMajor: 'rgba(196,219,245,0.11)',
     // The edge marker for a reading the colour ramp could not reach.
     offScale: '#f0f6fc',
-    containerFill: 'rgba(255,255,255,0.022)',
-    containerStroke: 'rgba(255,255,255,0.10)',
-    labelBand: 'rgba(255,255,255,0.05)',
-    leafFill: '#2b3240',
-    leafStroke: 'rgba(0,0,0,0.45)',
-    ink: '#c9d1d9',
-    inkDim: '#8b949e',
-    selected: '#f5d442',
+    containerFill: 'rgba(201,215,230,0.025)',
+    containerStroke: 'rgba(201,215,230,0.22)',
+    labelBand: 'rgba(201,215,230,0.07)',
+    leafFill: '#1d3858',
+    // Every box is edged in the sheet's rule colour, so a box reads whatever
+    // its fill -- a ramp's darkest stop is close to the blueprint itself.
+    leafStroke: 'rgba(201,215,230,0.30)',
+    ink: '#e6edf5',
+    inkDim: '#a8bacd',
+    // The selection is drawn in white with a soft glow, apart from the
+    // yellow the page marks things up in and from every reading's colour.
+    selected: '#ffffff',
+    selectedGlow: 'rgba(255,255,255,0.32)',
     picked: '#ff6bd5',
     // What the editor's line makes (DV-036): a dashed outline over a wash,
     // kept apart from the selection, the picks and the hover by its dashes
@@ -40,30 +53,36 @@ const THEMES = {
     // reads on whatever colour an overlay gives the box under it.
     lit: '#22d3ee',
     litFill: 'rgba(34,211,238,0.16)',
-    hover: 'rgba(255,255,255,0.55)',
+    hover: 'rgba(230,237,245,0.5)',
     hoverCable: '#ffffff',
     gaugeTrack: 'rgba(0,0,0,0.55)',
     // A figure printed on a cable: light on a dark tab, over whatever runs under it.
-    cableLabelBg: 'rgba(13,17,23,0.82)',
+    cableLabelBg: 'rgba(12,28,47,0.85)',
     cableLabelInk: '#f0f6fc',
-    match: '#4fa3ff',
-    emptyFill: 'rgba(255,255,255,0.04)',
+    match: '#6cb6ff',
+    emptyFill: 'rgba(201,215,230,0.04)',
+    // A rack or a floor device big enough on screen to have them (DV-044):
+    // its shadow on the sheet, and the light along its top edge.
+    shadow: 'rgba(2,9,20,0.55)',
+    edgeLit: 'rgba(255,255,255,0.18)',
     // The tiles of a hall seen from above (DV-021), under its racks.
-    tileLine: 'rgba(255,255,255,0.07)',
+    tileLine: 'rgba(201,215,230,0.10)',
     // From above (DV-023): the bar on a rack's front edge; and its aisles,
     // from either side (DV-026), kept faint (DV-030): a hint of blue or red
     // under the racks, named in a softened ink, so an aisle reads as hot or
     // cold without outweighing the racks either side of it.
-    front: '#e6edf3',
-    coldFill: 'rgba(79,163,255,0.085)',
-    coldInk: 'rgba(121,192,255,0.65)',
-    hotFill: 'rgba(255,123,114,0.085)',
-    hotInk: 'rgba(255,161,152,0.65)',
+    front: '#e6edf5',
+    coldFill: 'rgba(79,163,255,0.10)',
+    coldInk: 'rgba(150,205,255,0.75)',
+    coldLine: 'rgba(121,192,255,0.32)',
+    hotFill: 'rgba(255,123,114,0.10)',
+    hotInk: 'rgba(255,175,166,0.75)',
+    hotLine: 'rgba(255,161,152,0.32)',
     // The floor itself (DV-024): its walls, the building's columns, its
     // doors, and the tiles kept clear.
-    wall: 'rgba(230,237,243,0.62)',
-    column: '#6e7681',
-    columnLine: 'rgba(13,17,23,0.55)',
+    wall: 'rgba(230,237,245,0.75)',
+    column: '#5f7694',
+    columnLine: 'rgba(15,34,56,0.6)',
     doorFill: 'rgba(63,185,80,0.16)',
     door: '#3fb950',
     nogoFill: 'rgba(255,166,87,0.07)',
@@ -78,35 +97,43 @@ const THEMES = {
     tingeBand: 0.32,
   },
   light: {
-    bg: '#f6f8fa',
-    offScale: '#1f2328',
-    containerFill: 'rgba(0,0,0,0.025)',
-    containerStroke: 'rgba(0,0,0,0.16)',
-    labelBand: 'rgba(0,0,0,0.05)',
-    leafFill: '#d0d7de',
-    leafStroke: 'rgba(0,0,0,0.30)',
-    ink: '#1f2328',
-    inkDim: '#59636e',
-    selected: '#bf8700',
+    bg: '#f2efe6',
+    gridMinor: 'rgba(36,74,110,0.065)',
+    gridMajor: 'rgba(36,74,110,0.13)',
+    offScale: '#1c1f23',
+    containerFill: 'rgba(36,49,63,0.025)',
+    containerStroke: 'rgba(36,49,63,0.30)',
+    labelBand: 'rgba(36,49,63,0.06)',
+    leafFill: '#e2dccb',
+    leafStroke: 'rgba(36,49,63,0.45)',
+    ink: '#1c1f23',
+    inkDim: '#4d535b',
+    // In ink, never the red pencil: red on this sheet means a failure.
+    selected: '#14202e',
+    selectedGlow: 'rgba(20,32,46,0.22)',
     picked: '#d6249f',
     lit: '#0e7490',
     litFill: 'rgba(14,116,144,0.14)',
-    hover: 'rgba(0,0,0,0.55)',
+    hover: 'rgba(36,49,63,0.5)',
     hoverCable: '#000000',
     gaugeTrack: 'rgba(0,0,0,0.15)',
-    cableLabelBg: 'rgba(255,255,255,0.88)',
-    cableLabelInk: '#1f2328',
+    cableLabelBg: 'rgba(253,252,248,0.9)',
+    cableLabelInk: '#1c1f23',
     match: '#0969da',
-    emptyFill: 'rgba(0,0,0,0.04)',
-    tileLine: 'rgba(0,0,0,0.09)',
-    front: '#1f2328',
-    coldFill: 'rgba(9,105,218,0.07)',
-    coldInk: 'rgba(5,80,174,0.65)',
-    hotFill: 'rgba(207,34,46,0.07)',
-    hotInk: 'rgba(164,14,38,0.65)',
-    wall: 'rgba(31,35,40,0.62)',
-    column: '#8c959f',
-    columnLine: 'rgba(246,248,250,0.7)',
+    emptyFill: 'rgba(36,49,63,0.04)',
+    shadow: 'rgba(80,66,36,0.24)',
+    edgeLit: 'rgba(255,255,255,0.7)',
+    tileLine: 'rgba(36,74,110,0.15)',
+    front: '#24313f',
+    coldFill: 'rgba(9,105,218,0.08)',
+    coldInk: 'rgba(5,80,174,0.72)',
+    coldLine: 'rgba(9,105,218,0.30)',
+    hotFill: 'rgba(194,54,31,0.08)',
+    hotInk: 'rgba(150,30,20,0.72)',
+    hotLine: 'rgba(194,54,31,0.30)',
+    wall: 'rgba(36,49,63,0.78)',
+    column: '#8f8b7e',
+    columnLine: 'rgba(242,239,230,0.7)',
     doorFill: 'rgba(26,127,55,0.12)',
     door: '#1a7f37',
     nogoFill: 'rgba(188,76,0,0.06)',
@@ -138,18 +165,32 @@ const MAX_ENDPOINT_MARKS = 4000;
 
 const KIND_TINTS = {
   dark: {
-    dc: 'rgba(79,163,255,0.05)',
-    room: 'rgba(79,163,255,0.04)',
-    row: 'rgba(255,255,255,0.03)',
-    rack: 'rgba(255,255,255,0.05)',
+    dc: 'rgba(201,215,230,0.03)',
+    room: 'rgba(201,215,230,0.03)',
+    row: 'rgba(201,215,230,0.03)',
+    rack: 'rgba(201,215,230,0.05)',
   },
   light: {
-    dc: 'rgba(9,105,218,0.05)',
-    room: 'rgba(9,105,218,0.04)',
-    row: 'rgba(0,0,0,0.03)',
-    rack: 'rgba(0,0,0,0.045)',
+    dc: 'rgba(36,49,63,0.025)',
+    room: 'rgba(36,49,63,0.025)',
+    row: 'rgba(36,49,63,0.03)',
+    rack: 'rgba(36,49,63,0.045)',
   },
 };
+
+// The lettering on the canvas: the page's DIN-like stack (DV-044), local
+// fonts only.
+const LETTER = '"Bahnschrift", "DIN Alternate", "DIN 2014", "D-DIN", "Arial Narrow", "Roboto Condensed", "Helvetica Neue", Arial, sans-serif';
+
+// A rack, or a device standing on the floor, at least this many pixels
+// across on screen is drawn with depth (DV-044): rounded corners, a shadow
+// and a lit top edge. Below it, a flat box as before, so a quarter of a
+// million elements at a glance pay nothing for it.
+const DEPTH_PX = 24;
+
+// A name written on a floor device seen from above (DV-044) is a note on the
+// plan, no larger than this on screen, and sized to the tile it is on.
+const PLAN_NAME_MAX = 15;
 const KIND_TINT = { ...KIND_TINTS.dark };
 
 /** The look the canvas draws in: 'dark' or 'light'. */
@@ -350,6 +391,7 @@ export class Renderer {
     ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
     ctx.fillStyle = THEME.bg;
     ctx.fillRect(0, 0, w, h);
+    this.drawSheetGrid(w, h);
     ctx.setTransform(this.dpr * scale, 0, 0, this.dpr * scale,
       -this.camera.x * scale * this.dpr, -this.camera.y * scale * this.dpr);
 
@@ -381,6 +423,69 @@ export class Renderer {
     this.drawEndpoints();
     this.drawCableLabels();
     this.drawSelection();
+  }
+
+  /**
+   * The drafting grid behind the floor (DV-044), as the site's sheet has
+   * one: a minor line every step and a heavier one every fifth, fixed to
+   * the floor so it pans and zooms with it. The step is a power of five of
+   * a fifth of a rack's width, whichever is 12 to 60 pixels on screen, and
+   * the minor lines fade in as they open out, so a zoom never jumps. A
+   * hundred or two lines a frame, whatever the size of the layout.
+   */
+  drawSheetGrid(w, h) {
+    const ctx = this.ctx;
+    const { x, y, scale } = this.camera;
+    let cell = RACK_W / 5;
+    while (cell * scale < 12) cell *= 5;
+    while (cell * scale >= 60) cell /= 5;
+    const step = cell * scale;
+    const lines = (from, size, along, major) => {
+      ctx.beginPath();
+      for (let i = Math.floor(from / cell); ; i++) {
+        const at = Math.round((i * cell - from) * scale) + 0.5;
+        if (at > size) break;
+        if ((((i % 5) + 5) % 5 === 0) !== major) continue;
+        if (along === 'x') { ctx.moveTo(at, 0); ctx.lineTo(at, h); } else { ctx.moveTo(0, at); ctx.lineTo(w, at); }
+      }
+      ctx.stroke();
+    };
+    ctx.lineWidth = 1;
+    ctx.globalAlpha = Math.min(1, Math.max(0, (step - 12) / 18));
+    ctx.strokeStyle = THEME.gridMinor;
+    lines(x, w, 'x', false);
+    lines(y, h, 'y', false);
+    ctx.globalAlpha = 1;
+    ctx.strokeStyle = THEME.gridMajor;
+    lines(x, w, 'x', true);
+    lines(y, h, 'y', true);
+  }
+
+  /**
+   * Depth for a box big enough on screen to show it (DV-044): a soft shadow
+   * on the sheet under it, from three offset fills rather than a blur, which
+   * a canvas does slowly. Drawn before the box, so the box covers its own.
+   */
+  drawShadow(b, r) {
+    const ctx = this.ctx;
+    const px = 1 / this.camera.scale;
+    const was = ctx.globalAlpha;
+    ctx.fillStyle = THEME.shadow;
+    for (const [d, a] of [[4.5, 0.22], [2.5, 0.3], [1, 0.45]]) {
+      ctx.globalAlpha = was * a;
+      ctx.beginPath();
+      ctx.roundRect(b.x + d * px * 0.4, b.y + d * px, b.w, b.h, r);
+      ctx.fill();
+    }
+    ctx.globalAlpha = was;
+  }
+
+  /** The light along a deep box's top edge (DV-044), over whatever fills it. */
+  drawEdgeLit(b) {
+    const ctx = this.ctx;
+    const px = 1 / this.camera.scale;
+    ctx.fillStyle = THEME.edgeLit;
+    ctx.fillRect(b.x + px, b.y + px * 0.5, b.w - 2 * px, px * 1.2);
   }
 
   intersects(b) {
@@ -433,8 +538,29 @@ export class Renderer {
         const namePx = Math.min(TEXT_MAX, Math.max(7, sh * 0.28));
         nameH = Math.min(b.h * 0.5, (namePx * 1.5) / scale);
       }
+      // A rack or a floor device standing on its own (DV-044) is drawn with
+      // depth once it is big enough: its shadow, its corners rounded, and a
+      // lit top edge. What fills it -- a reading's colour above all -- is
+      // painted flat inside, as ever; the depth is all at its edges.
+      const deep = sw >= DEPTH_PX && sh >= DEPTH_PX && (el.footprint || el.kind === 'rack');
+      const r = deep ? Math.min(4 / scale, Math.min(b.w, b.h) * 0.12) : 0;
+      if (deep) {
+        if (!dim) this.drawShadow(b, r);
+        this.ctx.save();
+        this.ctx.beginPath();
+        this.ctx.roundRect(b.x, b.y, b.w, b.h, r);
+        this.ctx.clip();
+      }
       this.paintSlices(el, b.x, b.y + nameH, b.w, b.h - nameH, sw, sh - nameH * scale, true);
-      if (sh > 3 && sw > 3) {
+      if (deep) {
+        this.drawEdgeLit(b);
+        this.ctx.restore();
+        this.ctx.strokeStyle = THEME.leafStroke;
+        this.ctx.lineWidth = 1 / scale;
+        this.ctx.beginPath();
+        this.ctx.roundRect(b.x, b.y, b.w, b.h, r);
+        this.ctx.stroke();
+      } else if (sh > 3 && sw > 3) {
         this.ctx.strokeStyle = THEME.leafStroke;
         this.ctx.lineWidth = 0.6 / scale;
         this.ctx.strokeRect(b.x, b.y, b.w, b.h);
@@ -442,6 +568,19 @@ export class Renderer {
       if (el.footprint && el.facing) this.drawFront(el.facing, b, sw, sh);
       this.drawLeafName(el, b, sw, sh, this.groupFill(el));
     } else {
+      // A rack from the front (DV-044): its shadow, and its frame rounded,
+      // once it is big enough to show them; its devices draw over it flat.
+      const deep = el.kind === 'rack' && sw >= DEPTH_PX && sh >= DEPTH_PX;
+      if (deep) {
+        const r = Math.min(4 / scale, Math.min(b.w, b.h) * 0.12);
+        if (!dim) this.drawShadow(b, r);
+        // The sheet under the shadow first, so the rack's own faint tint is
+        // over paper and not over its shadow.
+        this.ctx.fillStyle = THEME.bg;
+        this.ctx.beginPath();
+        this.ctx.roundRect(b.x, b.y, b.w, b.h, r);
+        this.ctx.fill();
+      }
       this.ctx.fillStyle = KIND_TINT[el.kind] || THEME.containerFill;
       this.ctx.fillRect(b.x, b.y, b.w, b.h);
       // Colour by (DV-031): a row takes a faint tinge of the group most of
@@ -512,7 +651,7 @@ export class Renderer {
     const px = Math.min(TEXT_MAX, Math.min(short, RACK_W) * scale * 0.3);
     if (px < 7) return;
     const ctx = this.ctx;
-    ctx.font = `${px / scale}px ui-sans-serif, system-ui, -apple-system, Segoe UI, sans-serif`;
+    ctx.font = `${px / scale}px ${LETTER}`;
     const text = this.fitText(label.text, long * 0.92);
     if (!text) return;
     ctx.save();
@@ -586,6 +725,11 @@ export class Renderer {
     const cold = aisle.kind === 'cold';
     ctx.fillStyle = cold ? THEME.coldFill : THEME.hotFill;
     ctx.fillRect(b.x, b.y, b.w, b.h);
+    // Its edge, in its own colour (DV-044): an aisle reads as a panel on
+    // the floor, a contained one most of all.
+    ctx.strokeStyle = cold ? THEME.coldLine : THEME.hotLine;
+    ctx.lineWidth = 1 / scale;
+    ctx.strokeRect(b.x, b.y, b.w, b.h);
     if (aisle.labelled) return;   // a label of the file's own names it (DV-034)
     const n = aisle.name;
     const across = aisle.along === 'x';
@@ -593,7 +737,7 @@ export class Renderer {
     // aisle leaves it, and no larger than they are.
     const px = floorNamePx((across ? n.h : n.w) * scale);
     if (px < 7) return;
-    ctx.font = `${px / scale}px ui-sans-serif, system-ui, -apple-system, Segoe UI, sans-serif`;
+    ctx.font = `${px / scale}px ${LETTER}`;
     const text = this.fitText(`${cold ? 'cold' : 'hot'} aisle`, (across ? n.w : n.h) * 0.9);
     if (!text) return;
     ctx.fillStyle = cold ? THEME.coldInk : THEME.hotInk;
@@ -633,7 +777,7 @@ export class Renderer {
     ctx.strokeRect(x, y, bar.w, bar.h);
     const px = Math.min(TEXT_MAX, bar.textH * scale * 0.8);
     if (px < 6) return;
-    ctx.font = `${px / scale}px ui-sans-serif, system-ui, -apple-system, Segoe UI, sans-serif`;
+    ctx.font = `${px / scale}px ${LETTER}`;
     const textY = y + bar.h + bar.textH / 2;
     ctx.textAlign = 'left';
     ctx.fillText('0', x, textY);
@@ -657,7 +801,7 @@ export class Renderer {
   drawFloorMarks(room, floor, trays = null) {
     const scale = this.camera.scale;
     const ctx = this.ctx;
-    const font = (px) => `${px / scale}px ui-sans-serif, system-ui, -apple-system, Segoe UI, sans-serif`;
+    const font = (px) => `${px / scale}px ${LETTER}`;
     const at = (b) => ({ x: room.box.x + b.x, y: room.box.y + b.y, w: b.w, h: b.h });
     // A word in the middle of a box, once there is room to read it.
     const name = (text, b, ink) => {
@@ -796,7 +940,7 @@ export class Renderer {
       const across = l.y0 === l.y1;
       const px = Math.min(TEXT_MAX, band.width * scale * 0.6);
       if (px >= 7) {
-        ctx.font = `${px / scale}px ui-sans-serif, system-ui, -apple-system, Segoe UI, sans-serif`;
+        ctx.font = `${px / scale}px ${LETTER}`;
         const text = this.fitText(`${el.name} · ${el.tray.width.text}`, (across ? l.x1 - l.x0 : l.y1 - l.y0) * 0.9);
         if (text) {
           ctx.fillStyle = color;
@@ -869,7 +1013,7 @@ export class Renderer {
     const ctx = this.ctx;
     const scale = this.camera.scale;
     const v = this.view;
-    const font = (px) => `${px / scale}px ui-sans-serif, system-ui, -apple-system, Segoe UI, sans-serif`;
+    const font = (px) => `${px / scale}px ${LETTER}`;
     const gx = room.box.x + grid.x;
     const gy = room.box.y + grid.y;
     ctx.fillStyle = THEME.inkDim;
@@ -944,7 +1088,7 @@ export class Renderer {
     const ctx = this.ctx;
     const scale = this.camera.scale;
     const px = Math.min(TEXT_MAX, Math.max(7, sh * (collapsed ? 0.28 : 0.6)));
-    ctx.font = `${px / scale}px ui-sans-serif, system-ui, sans-serif`;
+    ctx.font = `${px / scale}px ${LETTER}`;
     // On a group's colour (DV-031) the ink is whichever of dark and light
     // reads on it; without one, the theme's own, as it always was.
     ctx.fillStyle = overlaysShown ? 'rgba(255,255,255,0.95)' : fill ? this.inkOn(fill) : THEME.ink;
@@ -955,7 +1099,11 @@ export class Renderer {
     // Its label (DV-034) in the dimmer ink -- but on a group's colour that
     // grey all but vanishes, so there it takes the name's ink, which reads.
     const labelInk = overlaysShown ? 'rgba(255,255,255,0.75)' : fill ? this.inkOn(fill) : THEME.inkDim;
-    if (el.label && collapsed) {
+    // From above, with no readings over it, a rack or a floor device is named
+    // as the plan names it (DV-044), whatever is inside it.
+    if (el.footprint && !el.label && !overlaysShown) {
+      this.drawPlanName(el, b, sh);
+    } else if (el.label && collapsed) {
       const pad = 2.5 / scale;
       const name = `${el.name} [+${countDescendants(el)}]`;
       const top = b.y + (px * 0.75) / scale;
@@ -977,7 +1125,7 @@ export class Renderer {
       // after it, on the one.
       const twoPx = Math.min(TEXT_MAX, sh * 0.34);
       if (twoPx >= 7) {
-        ctx.font = `${twoPx / scale}px ui-sans-serif, system-ui, sans-serif`;
+        ctx.font = `${twoPx / scale}px ${LETTER}`;
         ctx.textAlign = 'center';
         const step = (twoPx * 0.62) / scale;
         ctx.fillText(this.fitText(el.name, b.w * 0.94), b.x + b.w / 2, b.y + b.h / 2 - step);
@@ -996,6 +1144,42 @@ export class Renderer {
       ctx.fillText(this.fitText(el.name, b.w * 0.94), b.x + b.w / 2, b.y + b.h / 2);
     }
     ctx.shadowBlur = 0;
+  }
+
+  /**
+   * A floor device's name from above (DV-044): the part of it that tells it
+   * from the others in its room (AI_HC_42_P150_56 among AI_HC_42_... is
+   * P150_56), at a size its tile can hold, no larger than a note on the plan.
+   * Only where even that will not fit at a readable size is it shortened
+   * further, to the shortest end of it that is still unique, and only then
+   * cut short. The full name is the inspector's and the tooltip's.
+   */
+  drawPlanName(el, b, sh) {
+    const ctx = this.ctx;
+    const scale = this.camera.scale;
+    const short = planNames(el);
+    const room = b.w * 0.86;
+    const fit = (text) => {
+      let px = Math.min(PLAN_NAME_MAX, sh * 0.3);
+      ctx.font = `600 ${px / scale}px ${LETTER}`;
+      const wide = ctx.measureText(text).width;
+      if (wide > room) px *= room / wide;
+      return px;
+    };
+    let text = short.name;
+    let px = fit(text);
+    if (px < 7 && short.tail !== text) {
+      text = short.tail;
+      px = fit(text);
+    }
+    if (px < 7) {
+      px = 7;
+      text = this.fitText(text, room);
+    }
+    if (!text) return;
+    ctx.font = `600 ${px / scale}px ${LETTER}`;
+    ctx.textAlign = 'center';
+    ctx.fillText(text, b.x + b.w / 2, b.y + b.h / 2);
   }
 
   /**
@@ -1135,7 +1319,7 @@ export class Renderer {
     // The band holds the name at ~0.72 of its height on its own; sharing it
     // with readings, the name steps back so both stay legible.
     const px = Math.min(TEXT_MAX, Math.max(7, sh * (overlaid ? 0.58 : 0.72)));
-    ctx.font = `${px / scale}px ui-sans-serif, system-ui, -apple-system, Segoe UI, sans-serif`;
+    ctx.font = `${px / scale}px ${LETTER}`;
     ctx.textAlign = 'left';
     ctx.fillStyle = overlaid ? 'rgba(255,255,255,0.92)' : THEME.ink;
 
@@ -1363,7 +1547,7 @@ export class Renderer {
     ctx.save();
     ctx.setLineDash([]);
     ctx.globalAlpha = 1;
-    ctx.font = `${px}px ui-sans-serif, system-ui, sans-serif`;
+    ctx.font = `${px}px ${LETTER}`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     const placed = [];
@@ -2074,7 +2258,7 @@ export class Renderer {
       ctx.lineWidth = 2.5 / scale;
       outline(el);
       const px = 11 / scale;
-      ctx.font = `bold ${px}px ui-sans-serif, system-ui, sans-serif`;
+      ctx.font = `bold ${px}px ${LETTER}`;
       const label = String(i + 1);
       const w = ctx.measureText(label).width + 6 / scale;
       ctx.fillStyle = THEME.picked;
@@ -2089,12 +2273,79 @@ export class Renderer {
     ]) {
       const el = this.standIn(which);
       if (!el || !el.box || !this.intersects(el.box)) continue;
+      // The selection is ringed with a soft glow (DV-044), drawn outside
+      // the box as wide, faint strokes under the line itself.
+      if (which === this.state.selected) {
+        ctx.setLineDash([]);
+        ctx.strokeStyle = THEME.selectedGlow;
+        for (const [wide, a] of [[10, 0.35], [6, 0.6]]) {
+          ctx.globalAlpha = a;
+          ctx.lineWidth = wide / scale;
+          outline(el);
+        }
+        ctx.globalAlpha = 1;
+      }
       ctx.strokeStyle = color;
       ctx.lineWidth = width / scale;
       ctx.setLineDash([]);
       outline(el);
     }
   }
+}
+
+// ------------------------------------------------------------ plan names
+// What each floor device in a room is called on the plan (DV-044): its name
+// less the leading parts it shares with another name in the room, kept to at
+// least its last part; and, for a tile too small even for that, the shortest
+// end of its name no other in the room ends with. Worked out once per room,
+// the first time one of its devices is drawn from above.
+
+const PLAN_NAMES = new WeakMap();
+const SPLIT = /(?<=[_\-.\s/:])/;
+
+function planNames(el) {
+  let room = el.parent;
+  while (room && room.kind !== 'room' && room.parent) room = room.parent;
+  if (!room) return { name: el.name, tail: el.name };
+  let names = PLAN_NAMES.get(room);
+  if (!names) {
+    names = new Map();
+    const all = [];
+    const walk = (node) => {
+      for (const c of node.children || []) {
+        if (c.footprint || c.kind === 'rack') all.push(c);
+        else walk(c);
+      }
+    };
+    walk(room);
+    const prefixes = new Map();
+    const tails = new Map();
+    const parts = all.map((e) => String(e.name).split(SPLIT));
+    for (const p of parts) {
+      for (let k = 1; k < p.length; k++) {
+        const pre = p.slice(0, k).join('');
+        prefixes.set(pre, (prefixes.get(pre) || 0) + 1);
+        const tail = p.slice(p.length - k).join('');
+        tails.set(tail, (tails.get(tail) || 0) + 1);
+      }
+    }
+    all.forEach((e, i) => {
+      const p = parts[i];
+      let cut = 0;
+      for (let k = p.length - 1; k >= 1; k--) {
+        if ((prefixes.get(p.slice(0, k).join('')) || 0) > 1) { cut = k; break; }
+      }
+      const name = p.slice(cut).join('').replace(/^[_\-.\s/:]+/, '') || e.name;
+      let tail = name;
+      for (let k = 1; k < p.length - cut; k++) {
+        const t = p.slice(p.length - k).join('');
+        if ((tails.get(t) || 0) === 1) { tail = t; break; }
+      }
+      names.set(e, { name, tail });
+    });
+    PLAN_NAMES.set(room, names);
+  }
+  return names.get(el) || { name: el.name, tail: el.name };
 }
 
 const LOD_RECURSE = 9;   // stop descending once a container is this many px wide

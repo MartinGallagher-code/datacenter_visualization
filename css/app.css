@@ -3,83 +3,110 @@
  * SPDX-FileCopyrightText: 2026 Martin J. Gallagher
  */
 
+/*
+ * The look (DV-044) is the project site's drawing sheet, in both themes:
+ * dark is a blueprint marked up in yellow, light is drafting vellum marked
+ * up in red pencil. The canvas is the sheet itself (--paper, with a drafting
+ * grid that js/render.js draws to match); the panels are the margin round
+ * it, a step deeper in dark and a step brighter in light. The canvas takes
+ * the same colours from THEMES in js/render.js. System fonts only: the
+ * lettering is the site's DIN-like stack, every value the monospace one, and
+ * nothing is fetched.
+ */
 :root {
-  --bg: #0d1117;
+  --bg: #091524;
   /* A box over the floor plan or the editor: the hover tooltip and the
-     completions. Near-black here, white in the light look -- their text
-     is --ink, which turns dark there, so neither may hard-code its own. */
-  --tip-bg: #0b0f16f2;
-  --pop-bg: #0b0f16;
-  --pop-shadow: 0 6px 18px rgba(0, 0, 0, 0.5);
-  --panel: #12171f;
-  --panel-2: #171d27;
-  --line: #232b36;
-  --ink: #c9d1d9;
-  --ink-dim: #8b949e;
-  --accent: #4fa3ff;
-  /* Section headers: a quiet steel blue, so a panel's sections can be found at a glance. */
-  --head: #86b3df;
-  --warn: #d29922;
-  /* Surfaces, and what is drawn on them: one set for each look. */
-  --line-strong: #3a4553;
-  --hover: #1c2330;
-  --hover-2: #1e2531;
-  --sel: #1f3350;
+     completions. Their text is --ink, which turns dark in the light look,
+     so neither may hard-code its own. */
+  --tip-bg: #0a1a2cf2;
+  --pop-bg: #0b1b2e;
+  --pop-shadow: 0 10px 28px rgba(2, 8, 16, 0.6);
+  --panel: #0c1c2f;
+  --panel-2: #112640;
+  --line: #203852;
+  --ink: #e6edf5;
+  --ink-dim: #a8bacd;
+  --accent: #ffc94d;
+  /* Section headers: the sheet's rule colour, lettered, so a panel's
+     sections can be found at a glance without shouting over the readings. */
+  --head: #c9d7e6;
+  --warn: #e3a72f;
+  --line-strong: #36557a;
+  --hover: #13294a;
+  --hover-2: #173052;
+  --sel: #1d3b63;
   /* What the editor's line makes (DV-036): the floor plan's highlight colour. */
   --lit: #22d3ee;
   --lit-bg: rgba(34, 211, 238, 0.13);
-  --field: #0f141c;
-  --ink-faint: #6b7484;
-  --accent-ink: #8cc4ff;
-  --tag-bg: #1d2836;
-  --tag-line: #2b3a4d;
-  --tag-dim-bg: #191f28;
-  --tag-dim-line: #2a323d;
-  --warn-bg: #241d0e;
-  --warn-line: #4a3a12;
-  --warn-ink: #e0c06a;
+  --field: #0a1828;
+  --ink-faint: #8a9db3;
+  --accent-ink: #ffd77a;
+  --tag-bg: #15304f;
+  --tag-ink: #ffd77a;
+  --tag-line: #27486e;
+  --tag-dim-bg: #0f2238;
+  --tag-dim-line: #203852;
+  --warn-bg: #2a2310;
+  --warn-line: #5a4614;
+  --warn-ink: #f0c86a;
   --bad-bg: #2a1517;
   --bad-line: #5a2a2a;
   --bad-line-hi: #8a3a3a;
   --bad-ink: #f0a0a0;
   --bad-ink-hi: #ffbdbd;
+  --bad: #f85149;
   --ok-line: #2b5c4b;
   --ok-ink: #4dd4ac;
   --ok-green: #3fb950;
-  --overlay-bg: #12171ff2;
+  --overlay-bg: #0c1c2ff2;
   --chip: #ffffff10;
   --row-hover: #ffffff0a;
-  --veil: rgba(13, 17, 23, 0.85);
+  --veil: rgba(9, 21, 36, 0.86);
+  /* The sheet: the canvas's ground and its drafting grid, the rule the
+     borders of a title block are drawn in, and the mark-up colour. */
+  --paper: #0f2238;
+  --rule: #c9d7e6;
+  --grid-minor: rgba(196, 219, 245, 0.055);
+  --grid-major: rgba(196, 219, 245, 0.1);
+  --mark: #ffc94d;
+  --mark-ink: #0f2238;
+  --press: rgba(201, 215, 230, 0.55);
+  /* A switch that is on, and a ticked box. */
+  --on: #ffc94d;
+  --on-ink: #0f2238;
+  --radius: 6px;
+  --f-letter: "Bahnschrift", "DIN Alternate", "DIN 2014", "D-DIN", "Arial Narrow", "Roboto Condensed", "Helvetica Neue", Arial, sans-serif;
+  --mono: ui-monospace, "SF Mono", "Cascadia Mono", "JetBrains Mono", Menlo, Consolas, "DejaVu Sans Mono", "Liberation Mono", monospace;
   color-scheme: dark;
-  --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 }
 
-/* The light look: the same names, for a bright room or a printout. The
-   canvas takes its own set from js/render.js. */
+/* The light look: the same names, for a bright room or a printout. */
 :root[data-theme="light"] {
-  --bg: #f6f8fa;
-  --panel: #ffffff;
-  --panel-2: #f3f5f7;
-  --line: #d0d7de;
-  --ink: #1f2328;
-  --ink-dim: #59636e;
-  --accent: #0969da;
-  --head: #2f5f93;
+  --bg: #e4dfcf;
+  --panel: #f8f6ef;
+  --panel-2: #efebdf;
+  --line: #dcd5c3;
+  --ink: #1c1f23;
+  --ink-dim: #4d535b;
+  --accent: #c2361f;
+  --head: #24313f;
   --warn: #9a6700;
-  --line-strong: #aab4bf;
-  --hover: #eef1f4;
-  --hover-2: #e6eaee;
-  --sel: #ddeaf8;
+  --line-strong: #b3aa92;
+  --hover: #eee9dc;
+  --hover-2: #e8e2d2;
+  --sel: #e1e6ec;
   --lit: #0e7490;
   --lit-bg: rgba(14, 116, 144, 0.12);
-  --field: #eef1f4;
-  --ink-faint: #6e7781;
-  --accent-ink: #0969da;
-  --tag-bg: #ddeaf8;
-  --tag-line: #b6cfee;
-  --tag-dim-bg: #f0f2f4;
-  --tag-dim-line: #d8dee4;
-  --warn-bg: #fff8e5;
+  --field: #fdfcf8;
+  --ink-faint: #62676d;
+  --accent-ink: #8a2a17;
+  /* Tags and slugs in navy ink: red on this sheet means a failure. */
+  --tag-bg: #e9edf1;
+  --tag-ink: #1f3a57;
+  --tag-line: #c9d3dc;
+  --tag-dim-bg: #f2efe6;
+  --tag-dim-line: #dcd5c3;
+  --warn-bg: #fff6df;
   --warn-line: #e8d29a;
   --warn-ink: #7d5400;
   --bad-bg: #ffebe9;
@@ -87,16 +114,27 @@
   --bad-line-hi: #e0827d;
   --bad-ink: #b42318;
   --bad-ink-hi: #8e1b12;
+  --bad: #cf222e;
   --ok-line: #9fd8c4;
   --ok-ink: #1a7f64;
   --ok-green: #1a7f37;
-  --overlay-bg: #fffffff2;
+  --overlay-bg: #f8f6eff2;
   --chip: #0000000d;
   --row-hover: #00000008;
-  --veil: rgba(246, 248, 250, 0.9);
-  --tip-bg: #fffffff7;
-  --pop-bg: #ffffff;
-  --pop-shadow: 0 6px 18px rgba(31, 35, 40, 0.18);
+  --veil: rgba(242, 239, 230, 0.9);
+  --tip-bg: #fdfcf8f7;
+  --pop-bg: #fdfcf8;
+  --pop-shadow: 0 10px 28px rgba(60, 50, 30, 0.2);
+  --paper: #f2efe6;
+  --rule: #24313f;
+  --grid-minor: rgba(36, 74, 110, 0.065);
+  --grid-major: rgba(36, 74, 110, 0.12);
+  --mark: #c2361f;
+  --mark-ink: #ffffff;
+  --press: rgba(36, 49, 63, 0.55);
+  /* On is ink, not the red pencil: red on this sheet means a failure. */
+  --on: #24313f;
+  --on-ink: #f8f6ef;
   color-scheme: light;
 }
 
@@ -107,7 +145,8 @@ html, body {
   margin: 0;
   background: var(--bg);
   color: var(--ink);
-  font: 13px/1.45 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  font: 13px/1.45 var(--f-letter);
+  font-variant-numeric: tabular-nums;
   overflow: hidden;
 }
 
@@ -116,53 +155,191 @@ button, input, select {
   color: inherit;
   background: var(--panel-2);
   border: 1px solid var(--line);
-  border-radius: 5px;
-  padding: 4px 8px;
+  border-radius: var(--radius);
+  padding: 4px 9px;
 }
-button { cursor: pointer; }
+button { cursor: pointer; transition: background-color 0.12s, border-color 0.12s, color 0.12s; }
 button:hover { border-color: var(--line-strong); background: var(--hover-2); }
 button:active { transform: translateY(1px); }
-input[type="checkbox"] { accent-color: var(--accent); }
+input[type="checkbox"], input[type="range"] { accent-color: var(--on); }
+/* Focus is drawn as the site draws it, and as the canvas draws a highlighted
+   element: a dashed box, in the mark-up colour. Only for the keyboard. */
+:focus-visible { outline: 2px dashed var(--mark); outline-offset: 2px; }
+input:focus-visible, select:focus-visible { outline-offset: 1px; }
+.sr {
+  position: absolute; width: 1px; height: 1px; overflow: hidden;
+  clip: rect(0 0 0 0); clip-path: inset(50%); white-space: nowrap;
+}
+svg.i { width: 16px; height: 16px; flex: none; display: block; fill: none; stroke: currentColor;
+        stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+
+/* A switch: the checkbox, drawn as a track and a knob. Still a checkbox to
+   the keyboard, a screen reader and every test that ticks one. */
+.chk > input[type="checkbox"] {
+  appearance: none; -webkit-appearance: none;
+  position: relative; flex: none;
+  width: 26px; height: 15px; margin: 0; padding: 0;
+  border-radius: 8px; border: 1px solid var(--line-strong);
+  background: var(--field); cursor: pointer;
+  transition: background-color 0.15s, border-color 0.15s;
+}
+.chk > input[type="checkbox"]::after {
+  content: ''; position: absolute; top: 2px; left: 2px;
+  width: 9px; height: 9px; border-radius: 50%;
+  background: var(--ink-dim); transition: transform 0.15s, background-color 0.15s;
+}
+.chk > input[type="checkbox"]:checked { background: var(--on); border-color: var(--on); }
+.chk > input[type="checkbox"]:checked::after { transform: translateX(11px); background: var(--on-ink); }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { transition: none !important; animation: none !important; }
+}
 
 /* ------------------------------------------------------------------ topbar */
 
 #topbar {
+  position: relative;
   display: flex;
   align-items: center;
-  gap: 14px;
-  height: 46px;
+  gap: 10px;
+  height: 54px;
   padding: 0 12px;
   background: var(--panel);
   border-bottom: 1px solid var(--line);
 }
 
-.brand { display: flex; align-items: center; gap: 8px; font-weight: 600; white-space: nowrap; }
-.logo {
-  width: 13px; height: 13px; border-radius: 3px;
-  background: linear-gradient(135deg, var(--accent), var(--ok-ink));
+/* The brand as a drawing's title block: the mark, the layout's name, and
+   what this is under it, in a ruled box. */
+.brand {
+  display: flex; align-items: center; gap: 9px;
+  min-width: 0; max-width: 300px; flex: 0 1 auto;
+  padding: 0 12px 0 2px; height: 38px;
+  border-right: 1px solid var(--line);
+}
+.logo { width: 26px; height: 26px; flex: none; color: var(--mark); }
+.logo svg { width: 100%; height: 100%; display: block; }
+.brand-text { display: flex; flex-direction: column; min-width: 0; line-height: 1.15; }
+#title { font-weight: 600; font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.brand-sub {
+  font-size: 9.5px; letter-spacing: 0.16em; text-transform: uppercase;
+  color: var(--ink-dim); white-space: nowrap;
 }
 
-.filterwrap { position: relative; flex: 1; max-width: 720px; }
-#filter { width: 100%; font-family: var(--mono); font-size: 12px; padding: 5px 88px 5px 9px; }
-#filter:focus { outline: none; border-color: var(--accent); }
+/* The filter: one field, its icon, what it matched and its key, side by
+   side -- the count sits beside the text, never over it. */
+.filterwrap {
+  display: flex; align-items: center; gap: 8px;
+  flex: 1 1 340px; min-width: 180px; max-width: 640px; height: 34px;
+  padding: 0 6px 0 10px;
+  background: var(--field);
+  border: 1px solid var(--line); border-radius: var(--radius);
+  color: var(--ink-dim);
+  transition: border-color 0.12s, box-shadow 0.12s;
+}
+.filterwrap:focus-within {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 20%, transparent);
+}
+#filter {
+  flex: 1; min-width: 0; height: 100%;
+  padding: 0; border: none; background: none; outline: none;
+  font-family: var(--mono); font-size: 12px; color: var(--ink);
+  text-overflow: ellipsis;
+}
+#filter::placeholder { color: var(--ink-faint); }
 .count {
-  position: absolute; right: 8px; top: 50%; transform: translateY(-50%);
-  font-family: var(--mono); font-size: 11px; color: var(--ink-dim); pointer-events: none;
+  flex: none; font-family: var(--mono); font-size: 11px; color: var(--ink-dim);
+  white-space: nowrap; pointer-events: none;
 }
+.count:empty { display: none; }
+.keycap {
+  flex: none; min-width: 20px; padding: 1px 5px; text-align: center;
+  font: 11px/1.3 var(--mono); color: var(--ink-faint);
+  border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 4px;
+}
+.filterwrap:focus-within .keycap { display: none; }
 
-.topactions { display: flex; align-items: center; gap: 10px; margin-left: auto; }
-/* Plan view (DV-028) and the tiles switch (DV-039): not there at all in a
-   layout with no layout=tiles room -- and Plan view not while tiling is off. */
+.topactions { display: flex; align-items: center; gap: 6px; margin-left: auto; flex: none; }
+.topactions .sep { width: 1px; height: 24px; background: var(--line); margin: 0 4px; }
+.topactions > button, .menu > button { height: 34px; display: inline-flex; align-items: center; gap: 7px; white-space: nowrap; }
+.icon-btn { width: 34px; padding: 0; justify-content: center; color: var(--ink-dim); }
+.icon-btn:hover { color: var(--ink); }
+
+/* The two buttons that put something on the sheet. Load files in the
+   mark-up colour, with the site's offset shadow; Edit layout outlined. */
+.primary {
+  background: var(--mark); color: var(--mark-ink); border-color: var(--mark);
+  font-weight: 600; letter-spacing: 0.02em;
+  box-shadow: 2px 2px 0 var(--press);
+}
+.primary:hover { background: var(--mark); border-color: var(--mark); filter: brightness(1.06); }
+.primary:active { transform: translate(2px, 2px); box-shadow: none; }
+.secondary { border-color: color-mix(in srgb, var(--mark) 55%, var(--line)); color: var(--ink); font-weight: 600; }
+.secondary:hover { border-color: var(--mark); }
+
+/* Front or Plan (DV-028): one button, drawn as the two halves of a switch,
+   the view in force lit. */
 #btn-plan[hidden], #opt-tiles-wrap[hidden] { display: none; }
+#btn-plan.seg {
+  display: inline-flex; align-items: stretch; gap: 2px;
+  height: 34px; padding: 2px;
+  background: var(--field); border-color: var(--line);
+}
+#btn-plan.seg > span {
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 0 10px; border-radius: 4px; color: var(--ink-dim);
+}
+#btn-plan.seg[aria-pressed="false"] > .seg-front,
+#btn-plan.seg[aria-pressed="true"] > .seg-plan {
+  background: var(--sel); color: var(--ink);
+  box-shadow: inset 0 -2px 0 var(--mark);
+}
+#btn-plan.seg:hover { background: var(--field); }
+#btn-plan.seg:active { transform: none; }
+#btn-plan.seg[hidden] { display: none; }
+
+/* The view menu: the switches that change how the sheet is drawn, and
+   Export plan, out of the bar until they are wanted. */
+.menu { position: relative; }
+.menu-pop {
+  position: absolute; top: calc(100% + 8px); right: 0; z-index: 30;
+  width: 270px; padding: 6px;
+  background: var(--pop-bg); border: 1px solid var(--line-strong); border-radius: 8px;
+  box-shadow: var(--pop-shadow);
+}
+.menu-pop[hidden] { display: none; }
+.menu-pop .chk {
+  justify-content: space-between; flex-direction: row-reverse;
+  padding: 7px 8px; border-radius: 5px; color: var(--ink);
+}
+.menu-pop .chk:hover { background: var(--hover); }
+.menu-pop hr { border: none; border-top: 1px solid var(--line); margin: 6px 2px; }
+.menu-label {
+  padding: 4px 8px 2px; font-size: 9.5px; letter-spacing: 0.14em; text-transform: uppercase; color: var(--ink-faint);
+}
+.menu-pop select { width: 100%; height: 32px; margin-top: 2px; }
 /* Export plan (DV-025): a menu that looks like the buttons beside it. */
 #btn-export { cursor: pointer; }
 #btn-export:hover:not(:disabled) { border-color: var(--line-strong); background: var(--hover-2); }
 #btn-export:disabled { color: var(--ink-faint); cursor: default; }
-.chk { display: flex; align-items: center; gap: 5px; color: var(--ink-dim); white-space: nowrap; cursor: pointer; }
+.chk { display: flex; align-items: center; gap: 7px; color: var(--ink-dim); white-space: nowrap; cursor: pointer; }
+
+/* A narrower window: the two big buttons keep their icons and lose their
+   words, then the brand and the view switch draw in. Each still has its
+   name in its title and, for a screen reader, its label. */
+@media (max-width: 1240px) {
+  .topactions .btn-label { display: none; }
+  #btn-edit, #btn-load { width: 38px; padding: 0; justify-content: center; }
+}
+@media (max-width: 1100px) {
+  .brand { max-width: 180px; }
+  .brand-sub { display: none; }
+  #btn-plan.seg > span { padding: 0 8px; font-size: 0; gap: 0; }
+}
 
 /* ------------------------------------------------------------------- stage */
 
-#stage { display: flex; height: calc(100% - 46px); }
+#stage { display: flex; height: calc(100% - 54px); }
 
 .panel {
   width: 268px;
@@ -229,12 +406,12 @@ input[type="checkbox"] { accent-color: var(--accent); }
               text-transform: none; letter-spacing: 0; font-weight: 400; color: var(--ink); }
 .head-tools button { font-size: 11px; padding: 1px 7px; }
 .head-tools .chk { font-size: 11px; }
-.head-tools button.active { border-color: #4fa3ff; color: var(--accent-ink); }
+.head-tools button.active { border-color: var(--accent); color: var(--accent-ink); }
 /* A section drawn by its renderer, with nothing to say, is not there. */
 .block.pane:empty { display: none; }
 /* A long panel keeps the title of the section in view while it scrolls. */
 .panel .block > h2 { position: sticky; top: 0; z-index: 2; background: var(--panel);
-                     margin: -10px -11px 8px; padding: 10px 11px 2px; }
+                     margin: -12px -14px 9px; padding: 12px 14px 3px; }
 .panel .block.off > h2 { margin-bottom: -2px; padding-bottom: 0; }
 .block h2:hover { color: var(--ink); }
 
@@ -273,7 +450,7 @@ input[type="checkbox"] { accent-color: var(--accent); }
 /* A drag anywhere must not select panel text on the way past. */
 body.resizing { cursor: col-resize; user-select: none; }
 
-.block { padding: 10px 11px; border-bottom: 1px solid var(--line); }
+.block { padding: 12px 14px; border-bottom: 1px solid var(--line); }
 /* A collapsed section keeps only its heading, so the panel stays navigable. */
 .block.off > *:not(h2) { display: none; }
 .block h2 {
@@ -282,13 +459,16 @@ body.resizing { cursor: col-resize; user-select: none; }
   gap: 4px;
   cursor: pointer;
   user-select: none;
-  margin: 0 0 8px;
+  margin: 0 0 9px;
   font-size: 10.5px;
-  letter-spacing: 0.09em;
+  letter-spacing: 0.15em;
   text-transform: uppercase;
   color: var(--head);
   font-weight: 600;
 }
+/* A section's fold arrow in the mark-up colour: the one touch of it a panel
+   of folded sections carries. */
+.block > h2.fold-head::before { color: var(--mark); }
 .hint { text-transform: none; letter-spacing: 0; color: var(--ink-faint); font-weight: 400; }
 .muted { color: var(--ink-dim); }
 
@@ -535,7 +715,7 @@ button.danger:hover { color: var(--bad-ink-hi); border-color: var(--bad-line-hi)
   background: none; border: none; border-radius: 4px;
 }
 .overlay-head .overlay-x:nth-child(4) { margin-left: auto; }  /* no slice chip present */
-.overlay-x:hover { color: #f85149; background: var(--bad-bg); }
+.overlay-x:hover { color: var(--bad); background: var(--bad-bg); }
 .overlay-clear {
   width: 100%; margin-top: 2px; font-size: 11.5px; color: var(--ink-dim);
 }
@@ -550,7 +730,7 @@ button.danger:hover { color: var(--bad-ink-hi); border-color: var(--bad-line-hi)
 .overlay-slug {
   justify-self: start;
   font-family: var(--mono); font-size: 11px;
-  color: var(--accent);
+  color: var(--tag-ink);
   background: var(--field); border: 1px solid var(--line); border-radius: 3px;
   padding: 1px 6px; cursor: pointer;
   max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
@@ -597,7 +777,7 @@ button.danger:hover { color: var(--bad-ink-hi); border-color: var(--bad-line-hi)
 .tags { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 8px; }
 .tag {
   font-family: var(--mono); font-size: 10px; padding: 1px 6px; border-radius: 9px;
-  background: var(--tag-bg); border: 1px solid var(--tag-line); color: var(--accent-ink); cursor: pointer;
+  background: var(--tag-bg); border: 1px solid var(--tag-line); color: var(--tag-ink); cursor: pointer;
 }
 .tag.inherited { background: var(--tag-dim-bg); border-color: var(--tag-dim-line); color: var(--ink-faint); }
 .kv { display: grid; grid-template-columns: auto 1fr; gap: 2px 8px; font-family: var(--mono); font-size: 11px; }
@@ -657,7 +837,7 @@ button.danger:hover { color: var(--bad-ink-hi); border-color: var(--bad-line-hi)
 .notice-chip[hidden] { display: none; }
 
 .notices {
-  position: absolute; top: 46px; right: 12px; z-index: 8;
+  position: absolute; top: 54px; right: 12px; z-index: 8;
   width: min(560px, calc(100vw - 24px));
   max-height: 60vh; overflow: auto;
   padding: 8px 10px 10px;
@@ -914,7 +1094,7 @@ body.resizing-rows { cursor: row-resize; user-select: none; }
 .headline-nets { margin-top: 4px; font-size: 11px; }
 .headline-net { display: flex; justify-content: space-between; gap: 8px; }
 .headline-net span:last-child { font-family: var(--mono); white-space: nowrap; }
-.cable-summary .bad, .cable-load .bad { color: #f85149; }
+.cable-summary .bad, .cable-load .bad { color: var(--bad); }
 .load-title { font-size: 11px; color: var(--ink-dim); margin: 6px 0 2px; }
 .load-list { margin: 2px 0 6px; }
 .load-row { display: flex; align-items: center; gap: 6px; padding: 1px 0; font-family: var(--mono);
@@ -943,7 +1123,7 @@ body.resizing-rows { cursor: row-resize; user-select: none; }
 /* --------------------------------------------------------- load generator */
 
 .load-gen { font-size: 12px; }
-.load-gen .bad { color: #f85149; }
+.load-gen .bad { color: var(--bad); }
 .load-gen > .muted { font-size: 11px; margin: 4px 0; }
 .gen-row { display: flex; align-items: center; gap: 5px; margin: 4px 0; flex-wrap: wrap; font-size: 11.5px; }
 .gen-row select, .gen-row button, .gen-row input { font-size: 11.5px; }
@@ -957,14 +1137,14 @@ body.resizing-rows { cursor: row-resize; user-select: none; }
 .list-more { margin: 0 0 6px; }
 .list-more button { font-size: 11px; padding: 2px 8px; }
 .gen-row .gen-count { font-size: 10.5px; white-space: nowrap; }
-.gen-row .gen-count.bad { color: #f85149; }
+.gen-row .gen-count.bad { color: var(--bad); }
 .gen-row .gen-split { flex: 1; min-width: 0; }
 .gen-row input.gen-split-key { width: 90px; padding: 1px 4px; font-family: var(--mono); }
 .gen-split-rules { width: 100%; box-sizing: border-box; font-family: var(--mono); font-size: 11px; margin: 2px 0 4px; }
 .gen-split-why { font-size: 10.5px; margin: 0 0 4px; }
 .gen-within { display: inline-flex; align-items: center; gap: 2px; }
 .gen-areas button.gen-area { min-width: 26px; }
-.gen-areas button.gen-area.active { border-color: #4fa3ff; color: var(--accent-ink); }
+.gen-areas button.gen-area.active { border-color: var(--accent); color: var(--accent-ink); }
 .gen-areas input.gen-area-name { width: 80px; padding: 1px 4px; font-family: var(--mono); }
 .gen-areas-why { font-size: 10.5px; margin: 0 0 4px; }
 
@@ -974,7 +1154,7 @@ body.resizing-rows { cursor: row-resize; user-select: none; }
 .finding-group { display: flex; align-items: center; gap: 6px; margin-top: 6px; font-size: 11.5px; }
 .finding-group .dot { width: 9px; height: 9px; border-radius: 2px; flex: none; }
 .finding-note { font-size: 10.5px; margin: 1px 0 0 15px; }
-.finding-note.bad, .finding-lines .bad { color: #f85149; }
+.finding-note.bad, .finding-lines .bad { color: var(--bad); }
 .finding-hosts { margin: 3px 0 0 15px; }
 .pick.finding-critical { border-color: #ff4d4d88; background: #ff4d4d1f; }
 .pick.finding-warn { border-color: #f0b42988; background: #f0b4291a; }
@@ -987,7 +1167,7 @@ body.resizing-rows { cursor: row-resize; user-select: none; }
 .gen-row input.burst-length { width: 56px; }
 .size-picks { display: inline-flex; gap: 3px; margin-left: 4px; }
 .size-picks button { font-size: 10.5px; padding: 1px 5px; }
-.size-picks button.active { border-color: #4fa3ff; color: var(--accent-ink); }
+.size-picks button.active { border-color: var(--accent); color: var(--accent-ink); }
 .explain-box { margin-top: 8px; }
 .takeouts { margin-top: 8px; }
 .run-files { margin-top: 8px; }
@@ -995,15 +1175,15 @@ body.resizing-rows { cursor: row-resize; user-select: none; }
 .compare .compare-tolerance { width: 4em; }
 .compare .compare-measured, .compare .compare-against { max-width: 14em; }
 .compare .compare-flow, .compare .compare-suspect { font-size: 11px; margin: 2px 0; }
-.compare .compare-flow.bad { color: #f85149; }
+.compare .compare-flow.bad { color: var(--bad); }
 .compare .compare-flow.over { color: #d29922; }
 .compare .compare-flow .pick, .compare .compare-suspect .pick { cursor: pointer; }
 .compare .compare-good { font-size: 11px; color: var(--ok-green); margin: 4px 0; }
-.compare .load-title.bad { color: #f85149; }
+.compare .load-title.bad { color: var(--bad); }
 .compare .compare-ceiling { color: var(--warn); font-size: 11px; margin: 4px 0; }
 .run-files .run-seconds { width: 5em; }
 .run-files .run-notes { font-size: 11px; margin: 4px 0; }
-.run-files .run-why { font-size: 11px; color: #f85149; margin: 4px 0; }
+.run-files .run-why { font-size: 11px; color: var(--bad); margin: 4px 0; }
 .run-files .run-commands { font-size: 10.5px; white-space: pre-wrap; word-break: break-all; margin: 4px 0;
   padding: 6px; background: rgba(127, 127, 127, 0.12); border-radius: 4px; user-select: text; }
 /* One line a kind: how many, of which, among what -- the filter takes
@@ -1014,3 +1194,86 @@ body.resizing-rows { cursor: row-resize; user-select: none; }
 .takeouts .takeout-unit { flex: none; padding-left: 4px; padding-right: 2px; }
 .takeouts .takeout-among { flex: 1; min-width: 3em; width: auto; }
 .picks-list .random-out { font-style: italic; }
+
+/* ---------------------------------------------------------------- welcome
+   The empty sheet (DV-044): what the viewer is, where files go, and the
+   examples to open, laid over the canvas's drafting grid until a layout
+   arrives -- and out of the way while the editor is open, which is where a
+   layout is being written. */
+
+#welcome {
+  position: absolute; inset: 0 0 26px 0; z-index: 3;
+  display: flex; align-items: center; justify-content: center;
+  padding: 24px; overflow: auto;
+}
+#welcome[hidden] { display: none; }
+#canvaswrap:has(#editor:not([hidden])) #welcome { display: none; }
+
+.welcome-sheet {
+  width: min(820px, 100%);
+  background: color-mix(in srgb, var(--panel) 92%, transparent);
+  border: 2px solid var(--rule);
+  outline: 1px solid var(--rule); outline-offset: 4px;
+  box-shadow: var(--pop-shadow);
+}
+.welcome-main { padding: 26px 30px 22px; }
+.welcome-kicker {
+  margin: 0 0 8px; font-size: 10.5px; letter-spacing: 0.18em; text-transform: uppercase;
+  color: var(--accent-ink); font-weight: 600;
+}
+.welcome-sheet h1 {
+  margin: 0 0 8px; font-size: 27px; line-height: 1.12; font-weight: 600; letter-spacing: -0.005em;
+}
+.welcome-lede { margin: 0 0 18px; max-width: 60ch; color: var(--ink-dim); font-size: 13.5px; line-height: 1.5; }
+.welcome-lede code, .welcome-drop code { font-family: var(--mono); font-size: 0.92em; color: var(--ink); }
+
+.welcome-drop {
+  display: flex; align-items: center; gap: 14px; flex-wrap: wrap;
+  padding: 14px 16px;
+  border: 1.5px dashed color-mix(in srgb, var(--mark) 70%, var(--line));
+  border-radius: var(--radius);
+  background: color-mix(in srgb, var(--mark) 6%, transparent);
+}
+.welcome-drop .i { width: 24px; height: 24px; color: var(--mark); }
+.welcome-drop-text { flex: 1; min-width: 200px; color: var(--ink-dim); }
+.welcome-drop-text b { display: block; color: var(--ink); font-weight: 600; }
+.welcome-drop button { height: 34px; display: inline-flex; align-items: center; gap: 7px; }
+
+.welcome-examples { padding: 16px 30px 22px; border-top: 1px solid var(--line); }
+.welcome-examples h2 {
+  margin: 0 0 10px; font-size: 10.5px; letter-spacing: 0.15em; text-transform: uppercase;
+  color: var(--head); font-weight: 600;
+}
+.examples { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 8px; }
+.example {
+  display: grid; grid-template-columns: auto 1fr; gap: 1px 9px; align-items: start;
+  height: 100%; padding: 9px 10px;
+  color: var(--ink); text-decoration: none;
+  background: var(--panel-2); border: 1px solid var(--line); border-radius: var(--radius);
+  transition: border-color 0.12s, background-color 0.12s, transform 0.12s;
+}
+.example:hover { border-color: var(--mark); background: var(--hover-2); }
+.example:hover .example-n { background: var(--mark); color: var(--mark-ink); border-color: var(--mark); }
+/* The number in a balloon, as the parts of an assembly drawing are. */
+.example-n {
+  grid-row: span 3;
+  width: 22px; height: 22px; border-radius: 50%;
+  display: inline-flex; align-items: center; justify-content: center;
+  border: 1.5px solid var(--rule); font-size: 11px; font-weight: 600; color: var(--ink);
+  transition: background-color 0.12s, color 0.12s;
+}
+.example-name { font-weight: 600; font-size: 13px; line-height: 1.25; }
+.example-what { color: var(--ink-dim); font-size: 11.5px; line-height: 1.35; }
+.example-size { font-size: 11px; color: var(--ink-faint); margin-top: 3px; white-space: nowrap; }
+.example-res { margin-left: 6px; padding: 0 5px; border: 1px solid var(--line-strong); border-radius: 3px; font-size: 10px; letter-spacing: 0.04em; color: var(--ink-dim); }
+
+/* The title block along the foot of the sheet. */
+.welcome-foot {
+  display: grid; grid-template-columns: 1.4fr 1fr 1fr 1fr;
+  border-top: 2px solid var(--rule);
+  font-size: 10.5px;
+}
+.welcome-foot > dl { margin: 0; padding: 6px 10px; border-left: 1px solid var(--rule); min-width: 0; }
+.welcome-foot > dl:first-child { border-left: none; }
+.welcome-foot dt { font-size: 9px; letter-spacing: 0.14em; text-transform: uppercase; color: var(--ink-faint); }
+.welcome-foot dd { margin: 1px 0 0; font-family: var(--mono); color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
