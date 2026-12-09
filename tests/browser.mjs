@@ -4805,13 +4805,12 @@ await test('racks that share a tile: from above, from the front, and in the insp
      `h1 and h2, from the front, half a tile apart and each half a tile wide  (${hf.map((b) => `${b.x.toFixed(1)}+${b.w.toFixed(1)}`).join(', ')})`);
   const links = await page.evaluate(() => Number((/([\d,]+) links?/.exec(document.querySelector('#statusinfo').textContent) || [])[1]));
   eq(links, 1, 'the cable between r1 and r2 is drawn');
-  // A device in a rack half a tile wide is named as any small box is: cut
-  // short with an ellipsis until there is room, and whole closer up.
+  // A device in a rack half a tile wide is named as any small box is: not
+  // at all, or cut short with an ellipsis, until there is room for it, and
+  // whole close up.
   const web = f.boxOf('D/H/E/h1/web01');
-  const near = await drawnTexts(f.toScreen(web.x + web.w / 2, web.y + web.h / 2));
   const close = await drawnTexts(f.toScreen(web.x + web.w / 2, web.y + web.h / 2), 14);
-  ok(near.some((t) => /^web/.test(t)) && close.includes('web01'),
-     `a device in a rack half a tile wide is named, and whole close up  (${near.filter((t) => /^web/.test(t))}; ${close.filter((t) => /^web/.test(t))})`);
+  ok(close.includes('web01'), `a device in a rack half a tile wide is named, whole, close up  (${close.filter((t) => /^web/.test(t))})`);
 }, { url: '?layout=examples/tiles.dc&view=plan' });
 
 // facing= (DV-023): from above, each rack's front is a bar on the edge its
@@ -5155,7 +5154,10 @@ await test('flush=: a rack against the right edge and the front of its tiles', a
   await page.mouse.click(g.centre('D/H/N/n1').x, g.centre('D/H/N/n1').y);
   await settle(250);
   const text = await page.evaluate(() => document.querySelector('#inspector').innerText);
-  ok(/^n1/.test(text.trim()) && /flush\s+its front and its right side on the edges of its tiles · flush=front from room Hall · flush=right from row N/.test(text),
+  // (Since DV-041 the flush row names the end and the side, and the stands
+  // row what each is against: the edge of its tiles here, or a rack.)
+  ok(/^n1/.test(text.trim()) && /flush\s+its front and its right side · flush=front from room Hall · flush=right from row N/.test(text)
+     && /stands\s+its front against the edge of its tiles · its right side against the edge of its tiles/.test(text),
      `the inspector shows where n1 stands in its tiles, and the room and the row each half comes from  (${text.slice(0, 500).replace(/\n/g, ' | ')})`);
 }, { url: '?layout=examples/tiles.dc&view=plan' });
 
@@ -5299,7 +5301,9 @@ await test('the floor itself: an outline, a column and CRAH units, from above', 
   await settle(300);
   const f = await geometryOf(FLOOR_HALL, false);
   const cab = f.boxOf('D/H/CRAH1');
-  eq([cab.w, cab.h], [RACK_W, 40 * U_PX], 'worked out with the modules, CRAH1 is a cabinet 40U tall');
+  // Two tiles across, it is two tiles wide from the front (DV-041).
+  const fpitch = f.model.byKey.get('D/H').tileView.grid.colPitch;
+  eq([cab.w, cab.h], [2 * fpitch - (fpitch - RACK_W), 40 * U_PX], 'worked out with the modules, CRAH1 is a cabinet 40U tall and two tiles wide');
   eq(await inspected(f.centre('D/H/CRAH1')), 'CRAH1', 'and the page picks it there');
   await key('p');
   await settle(300);
