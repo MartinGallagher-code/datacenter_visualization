@@ -21,7 +21,7 @@ import {
 } from './traffic.js';
 import { bindProblem, MTUS, RUN_LABELS, RUN_TOOLS, runScript, runTar, scriptName, tarball, tarName } from './runfiles.js';
 import { foldAll, foldRuns, makeFold, pane, setNote } from './fold.js';
-import { facingOf, shiftText, tileRowLetters } from './parse.js';
+import { anchorText, facingOf, shiftText, tileRowLetters } from './parse.js';
 import { lineText, runText, trayFloor, trayRun } from './trays.js';
 import { colourSource, GROUP_COLORS, GROUP_KINDS, groupFill, isDevice } from './groups.js';
 
@@ -4015,22 +4015,33 @@ export function renderInspector(state, host, actions) {
     structural.append(el('dt', null, 'floor'));
     structural.append(el('dd', null, parts.join(' · ')));
   }
-  // Where shift= moved it (DV-027): the tile it is drawn on, then the one its
-  // line gives -- an inventory's, as written -- and what moved it there.
+  // Where shift= moved it (DV-027): the tile its line gives, where it is now,
+  // then as the line has it -- an inventory's, as written -- and what moved
+  // it there. Where anchor= makes that tile a corner other than the rack's
+  // front-left (DV-040), it is that corner, as its line gives it.
   if (node.tile && node.tileGiven) {
     const tile = ({ row, col }) => `${tileRowLetters(row)}${col}`;
     const by = node.tileShift.from.map((p) => (p === node ? 'its own shift=' : `${p.kind} ${p.name}`)).join(' and ');
+    const now = node.anchor && node.anchor.tile ? node.anchor.tile : node.tile;
     structural.append(el('dt', null, 'tile'));
-    structural.append(el('dd', null, `${tile(node.tile)} · ${tile(node.tileGiven)} on its line, moved ${shiftText(node.tileShift)} by ${by}`));
+    structural.append(el('dd', null, `${tile(now)} · ${tile(node.tileGiven)} on its line, moved ${shiftText(node.tileShift)} by ${by}`));
   }
   // The tiles a footprint covers (DV-033): for a rack that says which way it
   // faces, from its front-left tile; and the line it takes the footprint
   // from, when that is not its own (its own is among its attributes above).
+  // Where anchor= names another corner (DV-040): the tile its line gives,
+  // which corner it is, and the line anchor= is from when not its own -- or
+  // that a rack with no face cannot use it.
   if (node.cover && node.span) {
     const { r0, c0, r1, c1 } = node.cover;
     const name = (r, c) => `${tileRowLetters(r)}${c}`;
     const parts = [`${name(r0, c0)} to ${name(r1, c1)}`];
     if (node.kind === 'rack' && node.facing) parts.push(`its front-left tile ${name(node.tile.row, node.tile.col)}`);
+    const a = node.kind === 'rack' ? node.anchor : null;
+    const key = node.attrs.grid !== undefined ? 'grid' : 'front_grid';
+    if (a && a.tile) parts.push(`its ${anchorText(a)} tile ${name(a.tile.row, a.tile.col)} from its ${key}=`);
+    if (a && a.from !== node) parts.push(`anchor=${a.from.attrs.anchor} from ${a.from.kind} ${a.from.name}`);
+    if (a && !a.tile) parts.push(`anchor= not used: it has no facing=, so its ${key}= is the corner nearest tile A1`);
     const from = node.spanFrom;
     if (from && from !== node) parts.push(`footprint=${from.attrs.footprint} from ${from.kind} ${from.name}`);
     structural.append(el('dt', null, 'covers'));

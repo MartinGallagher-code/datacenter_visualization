@@ -15,7 +15,7 @@
 // layout= takes, the corners tile_start= takes, the sides facing= names, the
 // sides and ends flush= names and the levels a tray's level= takes: the
 // parser's own lists, so the two cannot drift.
-import { DETAIL_REFUSED, FACINGS, FLUSH_DEPTHS, FLUSH_SIDES, LAYOUTS, TILE_STARTS, TRAY_LEVELS } from './parse.js';
+import { ANCHORS, DETAIL_REFUSED, FACINGS, FLUSH_DEPTHS, FLUSH_SIDES, LAYOUTS, TILE_STARTS, TRAY_LEVELS } from './parse.js';
 
 const KINDS = [
   ['dc', 'the root'],
@@ -58,14 +58,14 @@ const ELEMENT_KEYS = [
   ['busy=', 'the share of a server’s CPU other work takes, off its cpugbps= or its cores=: busy=20%'],
   ['model=', 'a device defined by a model line: its settings and tags are this one’s too'],
   ['addr=', 'the address the load tools reach a server at, when its name does not resolve: addr=10.1.{rack}.{id}'],
-  ['layout=', 'tiles, on a room line or a line above rooms (the dc’s, for the whole site): each rack stands at its floor tile, from its tile_row= and tile_col=; rows turns it off for one room'],
+  ['layout=', 'tiles, on a room line or a line above rooms (the dc’s, for the whole site): each rack stands at its floor tile, from its grid=; rows turns it off for one room'],
   ['tile_start=', 'where tile A1 is in a layout=tiles room: top-left (the default), top-right, bottom-left or bottom-right; beside layout=tiles above rooms, for every room beneath'],
-  ['tile_row=', 'the row of floor tiles a rack stands on, in letters: A to Z, then AA, BB … ZZ, then AAA'],
-  ['tile_col=', 'the tile a rack stands on along its row, a whole number: tile_col=154'],
-  ['grid=', 'the floor tile a rack, or a device outside any rack, stands on, as one value: grid=R154 is tile_row=R tile_col=154'],
+  ['grid=', 'the floor tile a rack, or a device outside any rack, stands on: its row letters (A to Z, then AA … ZZ, AAA), then its tile number along the row, as grid=R154'],
+  ['front_grid=', 'another name for grid=, the same setting: front_grid=R154 -- a rack’s front-left tile, or the corner anchor= names'],
   ['tile=', 'how big a floor tile is, on a layout=tiles room line (or beside layout=tiles above rooms): tile=600mm, 60cm, 0.6m, 24in or 2ft -- the plan view is drawn to it'],
-  ['footprint=', 'the floor a rack (or a device outside any rack) covers in a layout=tiles room, across then deep: footprint=1x2 tiles, or footprint=600x1200mm; on a row or room, every rack’s in it that gives none'],
+  ['footprint=', 'the floor a rack (or a device outside any rack) covers in a layout=tiles room, wide then deep seen from its face: footprint=1x2 tiles, 2.25x1 (part of a tile), or footprint=600x1200mm; on a row or room, every rack’s in it that gives none'],
   ['facing=', 'which way a rack’s front is from above: north, south, east or west (up, down, right, left on the page); on a row, every rack in it'],
+  ['anchor=', 'which corner of a facing rack its grid= tile is, seen from its face: front-left (the default, NetBox’s), front-right, back-left or back-right; on a row, room or dc, every rack beneath'],
   ['flush=', 'which side and end of a facing rack smaller than its tiles stand on their edges, seen from its face: left (the default) or right, back (the default) or front, or one of each, as flush=front-right; on a row, room or dc, every rack beneath, each half its own'],
   ['shift=', 'moves every rack and device beneath it in a layout=tiles room by whole tiles: shift=north, shift=west:2, shift=north,west -- for an inventory whose tiles are a whole tile or more off'],
   ['extent=', 'how big a layout=tiles room is, as two corner tiles: extent=A1..Z40 -- drawn that big, walls round it, whatever stands in it'],
@@ -286,7 +286,7 @@ export function suggestionsFor(text, caret) {
       if (key) {
         options = valueOptions(key, {
           dir: DIRS, align: ALIGNS, spread: SPREADS, layout: LAYOUTS, tile_start: TILE_STARTS,
-          tile: TILE_SIZES, footprint: FOOTPRINTS, facing: FACINGS, flush: FLUSHES, shift: SHIFTS,
+          tile: TILE_SIZES, footprint: FOOTPRINTS, facing: FACINGS, flush: FLUSHES, anchor: ANCHORS, shift: SHIFTS,
           perimeter: PERIMETERS, width: TRAY_WIDTHS, level: TRAY_LEVELS,
           seq: [...h.kinds], ...(h.models.size ? { model: [...h.models] } : {}),
         }, h);
@@ -467,22 +467,25 @@ const REFERENCE = [
     ['room DH1 spread=yes', 'each row as wide as the room, its racks spaced evenly from edge to edge; inherited by all beneath'],
     ['spread=no', 'not this one or anything beneath it (spread=yes further down turns it on again)', true],
   ]],
-  ['Floor tiles', 'A room with layout=tiles stands each rack, and each device outside a rack, at its floor tile; empty tiles and empty rows of tiles are gaps. None of these inherit but facing= and flush=, a row’s footprint= is its racks’, shift= adds up from the room down, and layout=tiles, tile_start= and tile= on a line above rooms reach every room beneath it.', [
+  ['Floor tiles', 'A room with layout=tiles stands each rack, and each device outside a rack, at its floor tile; empty tiles and empty rows of tiles are gaps. None of these inherit but facing=, flush= and anchor=, a row’s footprint= is its racks’, shift= adds up from the room down, and layout=tiles, tile_start= and tile= on a line above rooms reach every room beneath it.', [
     ['room HC42 layout=tiles', 'racks by floor tile: the room is as big as its outermost racks'],
     ['dc B42 layout=tiles tile_start=bottom-right tile=600mm', 'every room in the site a tile room, A1 bottom right, 600 mm tiles: on the dc line, or any line above rooms; a room’s own wins'],
     ['room OFFICE layout=rows', 'not this room: drawn as its file lists it, though a line above it says layout=tiles'],
-    ['rack AI_HC_42_R154_73 u=48 tile_row=R tile_col=154', 'on tile R154: row R down the side, tile 154 along the top'],
-    ['rack AI_HC_42_R154_73 u=48 grid=R154', 'the same tile as one value: its row letters, then its tile number'],
+    ['rack AI_HC_42_R154_73 u=48 grid=R154', 'on tile R154: row R down the side, tile 154 along the top -- its row letters, then its tile number'],
+    ['front_grid=R154', 'another name for grid=, read exactly as it is', true],
     ['room HC42 layout=tiles tile_start=bottom-right', 'tile A1 in the bottom right corner (top-left unless it says)'],
     ['tile_start=top-right', 'or top-left, bottom-left, bottom-right', true],
-    ['tile_row=AA', 'after Z: AA, BB … ZZ, then AAA', true],
+    ['grid=AA7', 'after row Z: AA, BB … ZZ, then AAA', true],
     ['room HC42 layout=tiles tile=600mm', 'tiles 600 mm across: the plan view is drawn to scale, with a scale bar under the room'],
     ['tile=24in', 'or in mm, cm, m or ft: 600mm, 60cm, 0.6m, 2ft', true],
     ['rack AI_HC_42_Q157_68 u=48 grid=Q157 footprint=1x2', 'one tile across and two deep: from above it covers Q157 and R157'],
     ['footprint=800x1200mm', 'or its real size, rounded up to whole tiles and drawn as big as it is', true],
+    ['footprint=2.25x1', 'or part of a tile: three tiles covered, drawn 2.25 wide; wide then deep seen from its face, so a rack facing east or west is wide along the letters', true],
     ['row R facing=south footprint=600x1070mm', 'every rack in row R 600 x 1070 mm: facing, each stands at its front-left tile (NetBox’s) and runs back from it, its back flush with the far edge of its tiles'],
     ['row R facing=south', 'every rack in row R has its front to the south -- the bottom edge from above, drawn as a bar'],
     ['facing=north', 'or south, east, west -- up, down, right, left on the page; a rack’s own wins over its row’s', true],
+    ['row R facing=south footprint=2x2 anchor=back-right', 'grid= names each rack’s back-right tile, seen from its face, not its front-left: grid=Q155 covers Q154 to R155'],
+    ['anchor=front-right', 'or front-left (the default), back-left, back-right; on a row, room or dc, every rack beneath; a rack’s own wins', true],
     ['row R facing=south footprint=800x1000mm flush=right', 'each rack in row R against the right edge of its tiles, seen from its face, the floor it leaves on its left; its back still on the far edge'],
     ['flush=front-right', 'or left, right, front, back, or one of each: its front on the near edge instead of its back; each half inherits on its own, from the rack’s line up', true],
     ['row T facing=north', 'facing row R across an empty row of tiles: that row is a cold aisle (backs both to it: a hot one)'],
