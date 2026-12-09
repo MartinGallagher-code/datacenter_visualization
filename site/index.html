@@ -1,0 +1,326 @@
+<!doctype html>
+<!--
+SPDX-License-Identifier: GPL-3.0-or-later
+SPDX-FileCopyrightText: 2026 Martin J. Gallagher
+
+The project site's front page. site/build.mjs fills in each field in double braces from the
+repository when the site is published: nothing here is a number typed in.
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Datacenter Layout Viewer — one text file, the whole floor</title>
+<meta name="description" content="A static, dependency-free floor-plan viewer for datacenters. One plain-text file describes rooms, rows, racks, servers and networks; a second paints test results over it. Runs in the browser, with nothing installed.">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 16 16%22><rect x=%22.5%22 y=%22.5%22 width=%2215%22 height=%2215%22 fill=%22%23f2efe6%22 stroke=%22%231c1f23%22/><path d=%22M.5 11.5h15M8.5 11.5v4M3 3h3v6H3zM7 3h3v6H7z%22 fill=%22none%22 stroke=%22%231c1f23%22/><circle cx=%2213%22 cy=%224%22 r=%222%22 fill=%22%23c2361f%22/></svg>">
+<link rel="stylesheet" href="site.css">
+</head>
+<body>
+<a class="skip" href="#demos">Skip to the live examples</a>
+
+<div class="sheet">
+  <div class="zones top" aria-hidden="true"><span>1</span><span>2</span><span>3</span><span>4</span><span>5</span><span>6</span><span>7</span><span>8</span></div>
+
+  <header class="masthead">
+    <a class="mark" href="./" aria-label="Datacenter Layout Viewer, this page">
+      <svg viewBox="0 0 40 28" aria-hidden="true" focusable="false"><rect x="1" y="1" width="38" height="26"/><path d="M1 20h38M26 20v7M6 5h6v11H6zM14 5h6v11h-6zM28 5h6v11h-6z"/></svg>
+      <span>dcviz</span>
+    </a>
+    <nav aria-label="Project">
+      <a href="viewer/">Viewer</a>
+      <a href="https://github.com/MartinGallagher-code/datacenter_visualization#datacenter-layout-viewer">README</a>
+      <a href="https://github.com/MartinGallagher-code/datacenter_visualization/blob/main/CHANGELOG.md">Changelog</a>
+      <a href="https://pypi.org/project/datacenter-layout-viewer/">PyPI</a>
+      <a href="https://github.com/MartinGallagher-code/datacenter_visualization">Source</a>
+    </nav>
+    <p class="stamp" title="The revision is the project's version; the drawing number is the commit this page was built from">
+      <span>Rev</span> <b>{{version}}</b> <span>Dwg</span> <b>{{commit}}</b>
+    </p>
+  </header>
+
+  <main id="main">
+
+    <!-- ===================================================== zone A -->
+    <section class="hero" data-zone="A" aria-labelledby="what">
+      <div class="hero-text">
+        <p class="kicker">General arrangement &middot; sheet 1 of 1</p>
+        <h1 id="what">Datacenter Layout Viewer</h1>
+        <p class="lead">One plain-text file describes the whole datacenter &mdash;
+          rooms, rows, racks, servers and the networks between them. A second
+          paints test results over it, as many overlays as you like.</p>
+        <p class="aside">Static files: no build step, no dependencies, nothing server-side.
+          So the viewer on this site is the real one, running in your browser.</p>
+
+        <div class="notes" aria-labelledby="run-it">
+          <h2 id="run-it" class="label">Notes &mdash; to run it yourself</h2>
+          <ol>
+            <li>
+              <p>Install it, and get the server and the tools with it:</p>
+              <pre class="cmd"><code>pip install datacenter-layout-viewer
+dcviz serve</code></pre>
+            </li>
+            <li>
+              <p>Or clone it. A clone is already the whole app; any static server will do:</p>
+              <pre class="cmd"><code>git clone https://github.com/MartinGallagher-code/datacenter_visualization
+cd datacenter_visualization
+python3 -m http.server 8000</code></pre>
+            </li>
+          </ol>
+        </div>
+
+        <p class="go">
+          <a class="btn" href="viewer/?layout=examples/small.dc&amp;results=examples/small-results.tsv">Open the viewer on an example</a>
+          <a class="more" href="#demos">or pick one of six</a>
+        </p>
+      </div>
+
+      <figure class="plate hero-fig">
+        <p class="tab">View 1</p>
+        <div class="shot">
+          {{hero front The viewer with examples/small.dc and its results loaded: the filter bar along the top, the structure tree on the left, two data halls and a meet-me room drawn rack by rack in the middle with inlet temperatures painted over the racks in green through red, and the overlays and networks panels on the right.}}
+          {{callouts front}}
+        </div>
+        <figcaption><code>small.dc</code> with <code>small-results.tsv</code>, from the front:
+          1,157 elements, and <em>Inlet temp</em> painted over the racks, green to red.</figcaption>
+      </figure>
+
+      <ol class="parts" aria-label="The parts numbered on View 1">
+        <li data-part="1"><b>Filter</b> &mdash; <code>+gpu kind:rack temp_c&gt;70</code>. What matches stays bright; the rest dims, or goes.</li>
+        <li data-part="2"><b>Structure</b> &mdash; every element in the file, as a tree. Click one to find it on the plan.</li>
+        <li data-part="3"><b>Floor plan</b> &mdash; drawn from the file: rooms, rows, racks, every device in them, and the cables between.</li>
+        <li data-part="4"><b>Overlays</b> &mdash; one per metric in the results. Any number at once, each with its own palette and range.</li>
+        <li data-part="5"><b>Networks</b> &mdash; each network's cables, shown or hidden on their own.</li>
+        <li data-part="6"><b>Status bar</b> &mdash; what is loaded, what is drawn, and the keys.</li>
+      </ol>
+    </section>
+
+    <!-- ===================================================== zone B -->
+    <section class="register" id="demos" data-zone="B" aria-labelledby="demos-h" tabindex="-1">
+      <div class="section-head">
+        <h2 id="demos-h">Open one now</h2>
+        <p>Each opens the viewer on this site with an example already loaded.
+          Nothing is installed and nothing leaves your browser. Load your own files
+          from there with <b>Load files…</b>, or drop them on the window.</p>
+      </div>
+
+      <div class="table-wrap" role="region" aria-labelledby="demos-h" tabindex="0">
+      <table>
+        <caption>Drawing register: the examples in the repository, live</caption>
+        <thead>
+          <tr><th scope="col">No.</th><th scope="col">Layout</th><th scope="col">What you see</th><th scope="col" class="num">Lines</th><th scope="col" class="num">Elements</th></tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td class="no">01</td>
+            <td><a href="viewer/?layout=examples/small.dc&amp;results=examples/small-results.tsv"><code>small.dc</code> + results</a></td>
+            <td>Two data halls and a meet-me room, with four overlays to switch on: inlet temperature, iperf to the ToR, fio random read, and a burn-in verdict.</td>
+            <td class="num">{{lines examples/small.dc}}</td><td class="num">{{elements examples/small.dc}}</td>
+          </tr>
+          <tr>
+            <td class="no">02</td>
+            <td><a href="viewer/?layout=examples/tiles.dc&amp;view=plan&amp;colorby=role"><code>tiles.dc</code>, from above</a></td>
+            <td>One hall drawn by its floor tiles, to scale, every rack coloured by its role. Columns, a door, a no-go strip, hot and cold aisles, and a cable tray round the walls.</td>
+            <td class="num">{{lines examples/tiles.dc}}</td><td class="num">{{elements examples/tiles.dc}}</td>
+          </tr>
+          <tr>
+            <td class="no">03</td>
+            <td><a href="viewer/?layout=examples/fabric/fabric.dc&amp;results=examples/fabric/counters.tsv"><code>fabric.dc</code> + counters</a></td>
+            <td>A leaf-spine fabric with its switch port counters drawn on the cables they were read from.</td>
+            <td class="num">{{lines examples/fabric/fabric.dc}}</td><td class="num">{{elements examples/fabric/fabric.dc}}</td>
+          </tr>
+          <tr>
+            <td class="no">04</td>
+            <td><a href="viewer/?layout=examples/dual-plane.dc"><code>dual-plane.dc</code></a></td>
+            <td>Servers with two NICs each, spliced four to a cable, on two separate planes of ToRs and spines.</td>
+            <td class="num">{{lines examples/dual-plane.dc}}</td><td class="num">{{elements examples/dual-plane.dc}}</td>
+          </tr>
+          <tr>
+            <td class="no">05</td>
+            <td><a href="viewer/?layout=examples/iperf/floor.dc&amp;results=examples/iperf/results.tsv"><code>iperf/floor.dc</code> + results</a></td>
+            <td>A floor with iperf results across it, as iperf_orchestrator writes them.</td>
+            <td class="num">{{lines examples/iperf/floor.dc}}</td><td class="num">{{elements examples/iperf/floor.dc}}</td>
+          </tr>
+          <tr class="heavy">
+            <td class="no">06</td>
+            <td><a href="viewer/?layout=examples/mega.dc"><code>mega.dc</code>, the scale test</a></td>
+            <td>A campus of {{cables examples/mega.dc}} cables. <strong>Heavy:</strong> about 8 seconds on a laptop, and best left alone on a phone.</td>
+            <td class="num">{{lines examples/mega.dc}}</td><td class="num">{{elements examples/mega.dc}}</td>
+          </tr>
+        </tbody>
+      </table>
+      </div>
+    </section>
+
+    <!-- ===================================================== zone C -->
+    <section class="detail" data-zone="C" aria-labelledby="file-h">
+      <div class="section-head">
+        <h2 id="file-h">The file is the drawing</h2>
+        <p>A layout is indented text. A line per thing, ranges for the things
+          that repeat, and <code>key=value</code> for what you know about them.
+          This is <code>examples/tiles.dc</code> as it is in the repository, beside
+          what the viewer draws from it.</p>
+      </div>
+
+      <div class="pair">
+        <figure class="plate listing">
+          <p class="tab">Detail A &middot; <code>tiles.dc</code>, lines 60&ndash;74</p>
+          <pre><code>{{excerpt examples/tiles.dc 60-74}}</code></pre>
+          <figcaption>The hall, with what its floor is: an outline, columns, a door and a no-go strip. Then its cable tray, and row P, a rack a line as a NetBox export gives them, each on the tile its <code>grid=</code> names: the row letter, then the number along the top.</figcaption>
+        </figure>
+
+        <figure class="plate">
+          <p class="tab">Detail B &middot; what it draws</p>
+          <div class="shot">
+            {{picture plan The hall in examples/tiles.dc drawn from above as a plan: a grid of floor tiles lettered O to U down the side and numbered 149 to 159 along the top, racks on their tiles, two CRAH units along the top wall, a dashed cable tray running round the walls, a cold aisle between rows R and T, a door and a hatched no-go strip along the bottom wall, and a scale bar.}}
+            {{callouts plan}}
+          </div>
+          <figcaption>From above, to scale. <span class="b">1</span> Plan view, or <kbd>P</kbd>, turns between this
+            and the front view; <span class="b">2</span> the tiles switch draws the same hall in rows;
+            <span class="b">3</span> Export plan saves the drawing for CAD or to print.</figcaption>
+        </figure>
+      </div>
+
+      <div class="dims" role="img" aria-label="examples/mega.dc: {{lines examples/mega.dc}} lines of layout make {{elements examples/mega.dc}} elements and {{cables examples/mega.dc}} cables.">
+        <p class="label">Ranges do the work &mdash; <code>examples/mega.dc</code></p>
+        <div class="dim short"><span>{{lines examples/mega.dc}} lines</span></div>
+        <div class="dim long"><span>{{elements examples/mega.dc}} elements &middot; {{cables examples/mega.dc}} cables</span></div>
+        <p class="nts">Not to scale. It would not fit.</p>
+      </div>
+
+      <p class="read-on">The whole format is in the README:
+        <a href="https://github.com/MartinGallagher-code/datacenter_visualization#the-layout-file-dc">the layout file</a>,
+        <a href="https://github.com/MartinGallagher-code/datacenter_visualization#racks-at-their-floor-tiles-layouttiles">racks at their floor tiles</a>,
+        <a href="https://github.com/MartinGallagher-code/datacenter_visualization#networks">networks</a> and
+        <a href="https://github.com/MartinGallagher-code/datacenter_visualization#the-results-file-tsv">the results file</a>.</p>
+    </section>
+
+    <!-- ===================================================== zone D -->
+    <section class="views" data-zone="D" aria-labelledby="views-h">
+      <div class="section-head">
+        <h2 id="views-h">Views</h2>
+        <p>Pictures of the viewer as it is today. They are taken from the
+          repository's own examples each time this site is published, so they
+          do not drift from the code.</p>
+      </div>
+
+      <figure class="plate wide">
+        <p class="tab">View 2 &middot; Edit layout</p>
+        <div class="shot">
+          {{picture editor The viewer with the layout editor open under the floor plan. The cursor is on the line "row R facing=south", and every rack that line makes is outlined with a dashed cyan box on the plan and marked in the structure tree.}}
+          {{callouts editor}}
+        </div>
+        <figcaption><span class="b">1</span> The file, as text: the plan follows every keystroke.
+          With the cursor on <code>row R facing=south</code>, the racks it makes are outlined on the plan and marked in the tree.
+          <span class="b">2</span> A tally of what the file makes, and its warnings.
+          <span class="b">3</span> The syntax, with snippets to click in.</figcaption>
+      </figure>
+
+      <div class="pair">
+        <figure class="plate">
+          <p class="tab">View 3 &middot; Colour by</p>
+          <div class="shot">
+            {{picture colour The hall in examples/tiles.dc from above with every rack filled in the colour of its role, servers in one colour, switches and CRAH units in others, and a key in the right-hand panel naming each colour and counting its devices.}}
+            {{callouts colour}}
+          </div>
+          <figcaption><span class="b">1</span> Every device coloured by its group: here <code>role=</code>, with the key. Any attribute will do, or a tag.</figcaption>
+        </figure>
+
+        <figure class="plate">
+          <p class="tab">View 4 &middot; The scale test</p>
+          <div class="shot">
+            {{picture scale The viewer with examples/mega.dc loaded: eight halls of racks so dense they read as texture, and the status bar counting 255,679 elements.}}
+            {{callouts scale}}
+          </div>
+          <figcaption><code>mega.dc</code>: <span class="b">1</span> {{elements examples/mega.dc}} elements, of which the
+            viewer draws what can be seen at this zoom.</figcaption>
+        </figure>
+      </div>
+
+      <figure class="plate wide sheetfig">
+        <p class="tab">View 5 &middot; On paper</p>
+        <a class="sheetlink" href="shots/tiles-plan.svg">
+          <img src="shots/tiles-plan.svg" width="1189" height="841" loading="lazy" decoding="async" alt="The floor plan of examples/tiles.dc as an engineering drawing sheet: the hall's walls, columns and door, each rack as its footprint in millimetres, the hot and cold aisles, the tile grid with row letters and tile numbers, overall dimensions, a scale bar, a north arrow and a title block.">
+        </a>
+        <figcaption><b>Export plan</b> writes the tile rooms as a drawing to scale:
+          a DXF for CAD, or sheets to print. This is <code>tiles.dc</code> at {{sheetscale}} on {{paper}},
+          written by the code on this page when it was built:
+          <a href="shots/tiles-plan.svg" download>SVG</a> &middot;
+          <a href="shots/tiles-plan.pdf" download>PDF</a> &middot;
+          <a href="shots/tiles-plan.dxf" download>DXF</a>.
+          <code>dcplan</code> does the same from the command line.</figcaption>
+      </figure>
+    </section>
+
+    <!-- ===================================================== zone E -->
+    <section class="typing" data-zone="E" aria-labelledby="typing-h">
+      <div class="section-head">
+        <h2 id="typing-h">Write it, and watch</h2>
+        <p><b>Edit layout</b> opens an editor under the plan, and the plan
+          follows the line being written. {{typedlines}} lines, from nothing to a
+          room of {{typedracks}} racks and their cables.</p>
+      </div>
+
+      <figure class="plate flipbook" aria-labelledby="typing-cap">
+        <p class="tab">Sequence 1 &middot; Edit layout</p>
+        <ol class="script" aria-label="The lines typed">
+          {{typed}}
+        </ol>
+        <div class="frames">
+      {{frames}}
+        </div>
+        <div class="controls" hidden>
+          <button type="button" class="prev" aria-label="Previous line">&#x2039;</button>
+          <button type="button" class="play" aria-pressed="false">Play</button>
+          <button type="button" class="next" aria-label="Next line">&#x203a;</button>
+          <label class="scrub"><span class="sr">Line</span><input type="range" min="1" value="1" step="1"></label>
+          <output class="now" aria-live="polite"></output>
+        </div>
+        <figcaption id="typing-cap">The plan and the editor under it, a frame per line typed. The last line,
+          <code>link data scope=rack role=server role=tor</code>, is a cable from each server to the ToR in its rack:
+          {{typedcables}} of them, from one line.</figcaption>
+      </figure>
+    </section>
+
+  </main>
+
+  <!-- ===================================================== zone F -->
+  <footer class="sheet-foot" data-zone="F">
+    <div class="revisions">
+      <h2 class="label">Revisions</h2>
+      <div class="table-wrap" role="region" aria-label="Revisions" tabindex="0">
+      <table>
+        <thead><tr><th scope="col">Rev</th><th scope="col">Date</th><th scope="col">Description</th></tr></thead>
+        <tbody>
+          {{revisions}}
+        </tbody>
+      </table>
+      </div>
+      <p class="all"><a href="https://github.com/MartinGallagher-code/datacenter_visualization/blob/main/CHANGELOG.md">Every revision, in CHANGELOG.md</a>
+        &middot; <a href="https://github.com/MartinGallagher-code/datacenter_visualization/releases">Releases</a></p>
+    </div>
+
+    <dl class="titleblock" aria-label="Title block">
+      <div class="tb-project"><dt>Project</dt><dd>Datacenter Layout Viewer</dd></div>
+      <div class="tb-title"><dt>Title</dt><dd>General arrangement and live examples</dd></div>
+      <div><dt>Dwg no.</dt><dd><a href="https://github.com/MartinGallagher-code/datacenter_visualization/commit/{{commit}}">{{commit}}</a></dd></div>
+      <div><dt>Rev</dt><dd>{{version}}</dd></div>
+      <div><dt>Date</dt><dd>{{date}}</dd></div>
+      <div><dt>Scale</dt><dd>NTS</dd></div>
+      <div><dt>Sheet</dt><dd>1 of 1</dd></div>
+      <div><dt>Drawn</dt><dd>M. J. Gallagher</dd></div>
+      <div class="tb-wide"><dt>Licence</dt><dd><a href="https://www.gnu.org/licenses/gpl-3.0.html">GPL-3.0-or-later</a>, with no warranty</dd></div>
+    </dl>
+
+    <p class="colophon">This page loads nothing from anywhere else: no fonts,
+      no scripts but its own, no trackers, no cookies. Neither does the viewer.
+      Built from <a href="https://github.com/MartinGallagher-code/datacenter_visualization/tree/main/site"><code>site/</code></a> by
+      the repository's Pages workflow.</p>
+  </footer>
+
+  <div class="zones bottom" aria-hidden="true"><span>1</span><span>2</span><span>3</span><span>4</span><span>5</span><span>6</span><span>7</span><span>8</span></div>
+</div>
+
+<script src="site.js" defer></script>
+</body>
+</html>

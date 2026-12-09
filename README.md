@@ -19,7 +19,13 @@ hostnames on request.
 
 No build step, no dependencies, no server-side anything. Static files only.
 
-Current version **3.0.0** — see [CHANGELOG.md](CHANGELOG.md). One number
+**The project site, <https://martingallagher-code.github.io/datacenter_visualization/>,
+runs the viewer on six of the examples below**, with pictures of each part of
+it and a nine-line layout written from nothing, frame by frame. It is built
+from `site/` and published by `.github/workflows/pages.yml` on every push to
+`main`, with its pictures retaken each time.
+
+Current version **3.0.1** — see [CHANGELOG.md](CHANGELOG.md). One number
 covers the viewer, the file formats and the tools; the formats are the
 compatibility promise, so a file that loads today loads on every later 3.x
 ([how a release is cut](docs/releasing.md)). 2.0.0 changed one thing from
@@ -4660,6 +4666,25 @@ branch's on a pull request, past what `main` had before on a push to `main`.
 Separate jobs, so a red mark says which layer broke, and each with a time limit
 of its own, so a hang ends in minutes rather than hours.
 
+The project site is tested the same way. `tests/run.mjs` builds it with blank
+pictures and checks what it can without a browser: every example it links to
+exists, every picture is named, every link and anchor inside it resolves, its
+version is the project's, and it loads nothing from anywhere else.
+`tests/browser.mjs` builds it again, serves it from a folder as Pages does,
+and opens the landing page and every example it links to, failing on any
+error logged or request refused. The Pages workflow builds it on every pull
+request too, with the real pictures, so a site that cannot be built fails
+before it merges; only a push to `main` publishes it. To build it yourself:
+
+```sh
+node site/shots.mjs /tmp/shots                     # the pictures (Playwright, about a minute)
+node site/build.mjs /tmp/site --shots /tmp/shots   # the site, in /tmp/site
+```
+
+`node site/build.mjs /tmp/site --stub-shots` builds it with blank pictures in
+a few seconds. Any static server will show it (`python3 -m http.server -d
+/tmp/site`); only its 404 page names the folder it has on Pages.
+
 ## Repository layout
 
 ```
@@ -4755,7 +4780,15 @@ tests/browser.mjs         the same for the page itself (node tests/browser.mjs) 
                           Playwright is not installed; the viewer still has no
                           dependencies.
 .github/workflows/        both suites plus a package build on every push and
-                          pull request; release.yml on a v* tag
+                          pull request; release.yml on a v* tag; pages.yml
+                          builds the project site and publishes it from main
+site/                     the project site: index.html and 404.html (each
+                          field in double braces is filled in at build),
+                          site.css, site.js (the copy buttons and the
+                          sequence), shots.mjs (takes the pictures from the
+                          examples, with Playwright) and build.mjs (puts it
+                          together with a copy of the viewer, and checks every
+                          link); nothing it makes is committed
 .github/release_notes.py  the release notes: every changelog section since
                           the last release
 LICENSE                   GNU General Public License v3

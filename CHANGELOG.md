@@ -12,6 +12,36 @@ command-line tools**. A file that loads today loads on every later 1.x. The
 JavaScript modules are internal: they are read, forked and patched freely, but
 their shapes are not a promise.
 
+## 3.0.1 — 2026-12-09
+
+DV-042: **a project site** that runs the viewer itself on six of the
+examples, from `small.dc` to the 255,679 elements of `mega.dc`. It is on
+GitHub Pages at
+<https://martingallagher-code.github.io/datacenter_visualization/>, shows
+each part of the viewer with numbered callouts, plays a nine-line layout
+being written from nothing, frame by frame, and gives both ways to install
+it. It is drawn as a sheet, with a title block
+and a revision table taken from this changelog, and it loads nothing from
+anywhere else: no fonts, no scripts but its own, no trackers.
+
+- **Nothing it shows is kept by hand.** `site/shots.mjs` takes every picture
+  from the repository's examples, in light and dark, each time the site is
+  published; `site/build.mjs` fills in the version, the commit, the line and
+  element counts and the revisions, writes the sheet on paper with the
+  viewer's own `floorplan.js`, copies the viewer in, and refuses to finish
+  with a link or anchor that goes nowhere.
+- **`.github/workflows/pages.yml`** builds it on every pull request and
+  publishes it on every push to `main`. Pages has to be set to **Source:
+  GitHub Actions** once, under Settings → Pages.
+- **Tested both ways.** `tests/run.mjs` builds it with blank pictures and
+  checks its links, examples, pictures, version and that nothing is loaded
+  from elsewhere; `tests/browser.mjs` serves it from a folder as Pages does
+  and opens the landing page and every example it links to, failing on any
+  error or failed request.
+- `release.yml`'s three jobs have time limits now, as the other workflows'
+  do, and `tests/run.mjs` checks every job in every workflow for one.
+- Nothing in the viewer, the formats, the tools or the package changed.
+
 ## 3.0.0 — 2026-12-09
 
 DV-040: a rack's tile can be any corner of its footprint, a footprint can

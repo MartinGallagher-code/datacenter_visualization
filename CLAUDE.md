@@ -64,6 +64,18 @@ it.** A pull request into `main` carries its own bump and its own
   `tests/browser.mjs`. Run both with `--strict` and check the real exit code:
   `node tests/run.mjs --strict; echo $?`.
 
+## The project site
+
+`site/` is the GitHub Pages site (DV-042), published by
+`.github/workflows/pages.yml` on every push to `main`. Its pictures are taken
+from the examples each time, so a change to the viewer shows there with no
+edit to the site. A change to an example the site links to, to an element id
+its callouts point at (`SHOTS` in `site/shots.mjs`), or to a README heading
+it links to fails `tests/run.mjs`: fix the site in the same pull request.
+To look at it: `node site/shots.mjs DIR && node site/build.mjs OUT --shots
+DIR`, or `--stub-shots` in place of both for blank pictures in seconds.
+Pages must be set to **Source: GitHub Actions** (Settings → Pages), once.
+
 ## Bundles
 
 Bundles of this repository are made with the scripts in
