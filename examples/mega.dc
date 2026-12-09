@@ -1,37 +1,67 @@
-# A hyperscale campus described in one page.
+# The scale test: a hyperscale campus, bigger than anything a user is
+# expected to load, from the few dozen lines below.
 #
-# 8 halls x (24 rows x 40 racks x ~41 devices + a spine row) plus a core room:
-# ~256,000 elements and ~510,000 cables from the thirty-odd lines below.
+# 16 halls of 12 rows x 80 racks, and a meet-me room: 517,967 elements and
+# 1,147,872 cables, 486,400 of the devices servers (counting disk shelves).
+#
+# Why this size: a real site is usually loaded a hall or a building at a
+# time, a few thousand racks at most, and the biggest campuses run to a few
+# hundred thousand servers across several buildings. This is half a million
+# in one file, twice what it held before (8 halls, 255,679 elements), so a
+# real file stays well inside what the viewer is tested at. The tests hold
+# the viewer to its time budgets at this size (tests/run.mjs, "scale", and
+# tests/browser.mjs). Measured when the size was chosen (DV-043): about 12
+# seconds to open in a desktop browser, using some 600 MB, and about 7
+# seconds to parse in Node. Bigger again would ask too much of a browser.
+#
+# Every hall is a layout=tiles room, so the plan view (P, or ?view=plan)
+# draws the campus from above: each hall's racks on their 600 mm tiles,
+# 600 x 1200 mm deep, rows facing each other across cold aisles with the
+# hot aisles between their backs, fan walls along both end walls, and the
+# spine row at the bottom.
 
-dc MEGA name="Hyperscale MEGA-1" +prod region=us-west cols=3
+dc MEGA name="Hyperscale MEGA-1" +prod region=us-west cols=4 footprint=600x1200mm
 
-  hall H[1..8] name="Hall {id}" cols=1 +hall power=grid-{i}
+  room H[01..16] name="Hall {id}" layout=tiles tile=600mm tile_start=top-left outline=A1..ZZ88 doors=A44..A45,ZZ44..ZZ45 +hall power=grid-{i}
+    node [A,E,I,M,Q,U,Y,CC,GG,KK,OO,SS,WW] id=FW-W{i} role=fan-wall grid={id}01 footprint=2x4
+    node [A,E,I,M,Q,U,Y,CC,GG,KK,OO,SS,WW] id=FW-E{i} role=fan-wall grid={id}87 footprint=2x4
 
-    # Two thirds of each hall is general compute...
-    row C[01..16] +compute +x86
-      rack R[01..40] u=42
-        node tor at=42 role=tor +switch model=sn5600
-        node u[01..40] role=server model=gen11 cpu=turin cores=192
+    # Two thirds of each hall is general compute: eight rows, in pairs...
+    row [C,K,S,AA] facing=south +compute +x86
+      rack [05..84] id=R{id} u=42 grid={row}{id}
+        node tor at=42 role=tor +switch model=tor-64x400
+        node u[01..40] role=server model=cpu-1u-2s cores=192
+    row [F,N,V,DD] facing=north +compute +x86
+      rack [05..84] id=R{id} u=42 grid={row}{id}
+        node tor at=42 role=tor +switch model=tor-64x400
+        node u[01..40] role=server model=cpu-1u-2s cores=192
 
     # ...then accelerator and storage capacity...
-    row G[01..05] +accel +gpu
-      rack R[01..40] u=42
-        node tor at=42 role=tor +switch model=sn5600
-        node u[01..10] u=4 role=server model=hgx-b200 gpus=8
-
-    row S[01..03] +storage
-      rack R[01..40] u=42
+    row II facing=south +accel +gpu
+      rack [05..84] id=R{id} u=42 grid={row}{id}
+        node tor at=42 role=tor +switch model=tor-64x400
+        node u[01..10] u=4 role=server model=gpu-4u-8x gpus=8
+    row LL facing=north +accel +gpu
+      rack [05..84] id=R{id} u=42 grid={row}{id}
+        node tor at=42 role=tor +switch model=tor-64x400
+        node u[01..10] u=4 role=server model=gpu-4u-8x gpus=8
+    row QQ facing=south +storage
+      rack [05..84] id=R{id} u=42 grid={row}{id}
         node tor at=42 role=tor +switch
-        node d[01..20] u=2 role=server model=jbod-102 disks=102
+        node d[01..20] u=2 role=server model=jbod-2u-102 disks=102
+    row TT facing=north +storage
+      rack [05..84] id=R{id} u=42 grid={row}{id}
+        node tor at=42 role=tor +switch
+        node d[01..20] u=2 role=server model=jbod-2u-102 disks=102
 
-    # ...and the hall's own spine cage.
-    row SP name="Spines" +network
-      rack SP[1..4]
+    # ...and the hall's own spines.
+    row YY name="Spines" facing=south +network
+      rack [43..46] id=SP{i} u=42 grid=YY{id}
         node spine[1..2] u=2 role=spine +switch
 
-  hall MMR name="Meet-Me Room" +network
-    row CORE
-      rack C[1..4]
+  room MMR name="Meet-Me Room" layout=tiles tile=600mm tile_start=top-left outline=A1..F10 doors=F5..F6 +network
+    row CORE facing=south
+      rack [03..06] id=C{i} u=42 grid=C{id}
         node core[1..2] u=2 role=core +switch
 
 net data    label="Data / east-west" color=#4fa3ff
@@ -40,6 +70,6 @@ net storage label="Storage fabric"   color=#ff9f43
 
 link data    role=server role=tor   scope=rack
 link mgmt    role=server role=tor   scope=rack
-link data    role=tor    role=spine scope=hall
+link data    role=tor    role=spine scope=room
 link data    role=spine  role=core
 link storage +storage,role=server   scope=row mode=chain

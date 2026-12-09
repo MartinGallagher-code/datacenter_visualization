@@ -20,12 +20,12 @@ hostnames on request.
 No build step, no dependencies, no server-side anything. Static files only.
 
 **The project site, <https://martingallagher-code.github.io/datacenter_visualization/>,
-runs the viewer on six of the examples below**, with pictures of each part of
+runs the viewer on twelve of the examples below**, with pictures of each part of
 it and a nine-line layout written from nothing, frame by frame. It is built
 from `site/` and published by `.github/workflows/pages.yml` on every push to
 `main`, with its pictures retaken each time.
 
-Current version **3.1.0** — see [CHANGELOG.md](CHANGELOG.md). One number
+Current version **3.2.0** — see [CHANGELOG.md](CHANGELOG.md). One number
 covers the viewer, the file formats and the tools; the formats are the
 compatibility promise, so a file that loads today loads on every later 3.x
 ([how a release is cut](docs/releasing.md)). 2.0.0 changed one thing from
@@ -65,11 +65,22 @@ URL parameters. Where the browser supports it (Chromium), the button reopens in
 the directory it was last used in; elsewhere it is the ordinary file input:
 
 ```
-http://localhost:8000/?layout=examples/small.dc&results=examples/small-results.tsv
+http://localhost:8000/?layout=examples/gallery/enterprise/server-room.dc&results=examples/gallery/enterprise/results.tsv
 ```
 
-Try the scale test: `?layout=examples/mega.dc` is a ~256,000-element
-campus with ~560,000 cables, described in 45 lines. A hall laid out by its
+**Start with [the gallery](examples/gallery/)**: seven realistic layouts of
+the kinds of place people build, each modelled on published designs with
+fictional names, and five of them with results that find something. A
+hyperscale cloud hall (`examples/gallery/hyperscale/`), an AI training
+cluster (`ai-cluster/`), a university's HPC cluster (`hpc/`), a colocation
+hall with its meet-me room (`colocation/`), an enterprise server room
+(`enterprise/`), a regional office's comms room (`edge/`) and a small
+office's single rack (`single-rack/`). Its README says how to open each one
+and what it shows.
+
+Try the scale test: `?layout=examples/mega.dc` is a ~518,000-element
+campus with ~1,150,000 cables, described in 75 lines, and `&view=plan` draws
+its sixteen halls from above. A hall laid out by its
 floor tiles opens seen from above with `&view=plan`:
 `?layout=examples/tiles.dc&view=plan` (see [the plan view](#from-above-the-plan-view)),
 `&tiles=off` opens it drawn in rows instead ([the tiles switch](#without-the-tiles-the-tiles-switch)),
@@ -110,7 +121,7 @@ clicked into, moved with the arrow keys, or a run of lines selected — what
 those lines make is **highlighted**, with a dashed cyan outline on the map,
 in the front view and the plan view, and a cyan bar in the **Structure** tree,
 which scrolls to it when none of it is in view. A ranged line highlights all
-it makes: `rack R[01..04]` under `row A..D` is sixteen racks, and line 14 of
+it makes: `rack R[01..04]` under `row A..D` is sixteen racks, and line 33 of
 `examples/mega.dc` is 204,800 servers. The status bar says how many, and how
 many boxes are drawn for them (`204,800 highlighted, drawn as 5,120`): what is
 inside a closed container, or in a rack seen from above, is highlighted as
@@ -155,8 +166,8 @@ dc IAD1 name="Acme IAD1" +prod region=us-east
 Those eight lines are 504 elements: ranges expand (`A..D`, `R[01..06]`,
 `u[01..20]`), and the children of an expanded line are created once per
 expansion. That multiplication is what makes the biggest datacenter fit on a
-page — the `examples/mega.dc` campus is 8 halls × 24 rows × 40 racks × 41
-devices from one nesting.
+page — the `examples/mega.dc` campus is 16 halls × 12 rows × 80 racks, most
+of them 41 devices, from one nesting.
 
 What is unique to one element or one cable — a serial number, a MAC, the
 ports at a cable's ends — need not keep its line from being a range: it can
@@ -3924,9 +3935,10 @@ adds the table's cables to it instead, and leaves everything else as it is.
   which the viewer finds in the wired `.dc` the same way.
 - **Big tables stay quick**: every name is looked up in one pass, and the
   viewer looks up each end of a rule (an exact path, as `dcfabric` writes it)
-  rather than testing every element. 100,000 rows against `examples/mega.dc` (a quarter of a
-  million elements) take about 20 seconds, and the result opens in the
-  viewer about a second slower than the floor plan alone.
+  rather than testing every element. 100,000 rows against `examples/mega.dc`
+  as it was before 3.2.0 (a quarter of a million elements) took about 20
+  seconds, and the result opened in the viewer about a second slower than
+  the floor plan alone.
 
 **The rates** are a timestamp, the switch, the port, what the port sent and
 what it received:
@@ -4103,8 +4115,8 @@ the viewer's own copy with the `node` on `PATH` (Node 18 or later), and says
 so if there is none; the editor's **Compact** needs nothing at all.
 
 **Time:** it parses the layout twice, so it takes about as long as loading
-it twice. `examples/mega.dc` — 256,000 elements and 561,000 cables, with
-nothing to compact — takes about 4 seconds; `examples/small.dc` written out a
+it twice. `examples/mega.dc` — 518,000 elements and 1,148,000 cables, with
+nothing to compact — takes about 13 seconds; `examples/small.dc` written out a
 line per element and per cable (4,992 lines) compacts back to 28 lines in
 about a second. 1,600 servers in 40 racks, each with its own serial, MAC and
 asset tag, and a port comment on each of their 1,600 link lines (3,284 lines,
@@ -4783,9 +4795,21 @@ a few seconds. Any static server will show it (`python3 -m http.server -d
 
 ```
 index.html, css/, js/     the viewer (ES modules, no dependencies)
+examples/gallery/         seven realistic samples, from a hyperscale hall down to a
+                          single rack, each with a README (see its own README):
+  hyperscale/             a cloud provider's hall: six pods, a three-tier fabric,
+                          fan walls, A and B power, with results
+  ai-cluster/             1,024 GPUs, liquid-cooled, on a rail-optimised fabric,
+                          with results
+  hpc/                    a research cluster on an InfiniBand fat tree, with results
+  colocation/             customers' cages and the meet-me room, with results
+  enterprise/             a head office's server room, 2N power, with results
+  edge/                   a regional office's three-rack comms room
+  single-rack/            a small office's whole IT in one 42U rack
+                          (each make-results.py writes its results.tsv)
 examples/small.dc         starter layout   (~1,200 elements)
 examples/small-results.tsv  two nightly runs of four tests
-examples/mega.dc          scale test (~256k elements on one page)
+examples/mega.dc          scale test (~518k elements on one page, 16 tile halls)
 examples/hostnames.dc     flat hostname naming (wr12r06u15 style)
 examples/splice.dc        four servers spliced into each cable to the ToR
 examples/tiles.dc         a hall drawn by its floor tiles (layout=tiles), gaps and all, its

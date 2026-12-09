@@ -12,6 +12,69 @@ command-line tools**. A file that loads today loads on every later 1.x. The
 JavaScript modules are internal: they are read, forked and patched freely, but
 their shapes are not a promise.
 
+## 3.2.0 — 2026-12-09
+
+DV-043: a gallery of realistic sample layouts, from a hyperscale hall down to
+a single rack, leads the project site and the README, and `examples/mega.dc`
+is twice the size it was and is drawn from above. Every other example is
+where it was, and reads and draws as it did; nothing in the viewer, the file
+formats or the tools changes.
+
+- **`examples/gallery/`**: seven layouts of the kinds of place people look
+  for, each modelled on published designs, with fictional names. Each opens
+  with a comment saying what kind of facility it is, what it is modelled on
+  and what to look at, has a README, and loads with no warnings.
+  - `hyperscale/`: one hall of a cloud provider's building. Six pods of 52
+    racks, a leaf, spine and super-spine fabric in four planes, fan walls,
+    and A and B power from the row-end panels. 6,243 elements.
+  - `ai-cluster/`: 1,024 GPUs in liquid-cooled racks with their coolant
+    distribution units, on a rail-optimised fabric kept apart from the front
+    end. Every switch's ports are checked against its datasheet.
+  - `hpc/`: a university's research cluster, 512 nodes on a tapered
+    InfiniBand fat tree, with rear-door coolers and a parallel file system.
+  - `colocation/`: customers' cages, single cabinets, space to let, and the
+    meet-me room with its carriers and cross-connect frames.
+  - `enterprise/`: a head office's server room on a raised floor, with
+    CRACs, 2N UPS and batteries, a Fibre Channel SAN and virtualisation
+    hosts.
+  - `edge/`: a regional office's three-rack comms room.
+  - `single-rack/`: a small office's whole IT in one 42U rack, every U
+    accounted for.
+- **Five of them have results**, written by a `make-results.py` beside each
+  from a fixed seed: every reading lands on an element, and what each
+  finds (an open containment door, a warm coolant unit, a hot rack, a cage
+  over its circuits' safe load, a fading carrier circuit) is planted on
+  purpose and explained in its README.
+- **`examples/mega.dc`** is 16 halls of 12 rows of 80 racks and a meet-me
+  room: 517,967 elements and 1,147,872 cables, against 255,679 and 561,128
+  before, so that it is bigger than any site a user is expected to load.
+  Its halls are `layout=tiles` rooms, so the plan view draws the campus
+  from above, with fan walls, doors, and hot and cold aisles. Its header
+  says why it is this size. Line 33 is now the one that makes 204,800
+  servers, and its roles are five: `fan-wall` is new.
+- **The project site** lists the gallery as rows 01 to 07 of "Open one
+  now", in place of `small.dc` with its results, which stays in the
+  repository. The examples that were rows 02 to 06 are 08 to 12. The hero's
+  button and its picture are the AI training hall from the front, in rows
+  (`&tiles=off`), with each server's hottest GPU painted on. **Every link
+  from the site to the viewer opens it in a new tab**, and says so to
+  screen readers. The note on `mega.dc` gives its new load time, about 12
+  seconds.
+- **Tests**: every gallery sample parses with no warnings and with the
+  counts it was written with, every results file resolves in full, each
+  tile room places every rack and draws from above, `mega.dc` is checked to
+  be bigger than every other example in elements and in cables, and the
+  browser opens each sample the site links to, and `mega.dc` from above.
+  The `spread=yes` timing check lays `mega.dc` out in rows (`tiles=off`),
+  as `spread=` leaves a tile room as it is, and takes the best of three
+  passes each way: at this size one garbage collection in a single pass
+  failed it. The check that finds every element on its own editor line
+  looks each one up in a set of its line's elements rather than a list:
+  with the list, `mega.dc`'s 204,800 servers on one line made it quadratic,
+  and it took about eight minutes of a twelve-minute run. The module suite
+  now takes about three and a half minutes, against six and a half before
+  this change.
+
 ## 3.1.0 — 2026-12-09
 
 DV-041: racks may share a tile where they fit, and `flush=magnetic` moves a
