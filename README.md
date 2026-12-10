@@ -25,7 +25,7 @@ it and a nine-line layout written from nothing, frame by frame. It is built
 from `site/` and published by `.github/workflows/pages.yml` on every push to
 `main`, with its pictures retaken each time.
 
-Current version **3.2.0** — see [CHANGELOG.md](CHANGELOG.md). One number
+Current version **3.2.1** — see [CHANGELOG.md](CHANGELOG.md). One number
 covers the viewer, the file formats and the tools; the formats are the
 compatibility promise, so a file that loads today loads on every later 3.x
 ([how a release is cut](docs/releasing.md)). 2.0.0 changed one thing from
@@ -77,6 +77,13 @@ hall with its meet-me room (`colocation/`), an enterprise server room
 (`enterprise/`), a regional office's comms room (`edge/`) and a small
 office's single rack (`single-rack/`). Its README says how to open each one
 and what it shows.
+
+**AWS?** `?layout=examples/aws/three-tier.dc&results=examples/aws/three-tier-results.tsv`
+is a VPC across three Availability Zones, drawn with today's syntax, with
+load-test results on its instances. Whether AWS should go further here, or
+into a tool of its own, is written up in
+[docs/aws-architectures.md](docs/aws-architectures.md): in short, view and
+test here, design elsewhere.
 
 Try the scale test: `?layout=examples/mega.dc` is a ~518,000-element
 campus with ~1,150,000 cables, described in 75 lines, and `&view=plan` draws
@@ -4807,6 +4814,8 @@ examples/gallery/         seven realistic samples, from a hyperscale hall down t
   edge/                   a regional office's three-rack comms room
   single-rack/            a small office's whole IT in one 42U rack
                           (each make-results.py writes its results.tsv)
+examples/aws/             a VPC across three AZs, with results on its instances:
+                          what AWS looks like here (docs/aws-architectures.md)
 examples/small.dc         starter layout   (~1,200 elements)
 examples/small-results.tsv  two nightly runs of four tests
 examples/mega.dc          scale test (~518k elements on one page, 16 tile halls)
@@ -4886,6 +4895,8 @@ CHANGELOG.md              what changed, per version
 docs/releasing.md         how a release is cut, and the one manual PyPI step
 docs/feature-survey.md    26 comparable tools set beside this one, feature by
                           feature, and ten features worth adding, ranked
+docs/aws-architectures.md AWS in this viewer or a tool of its own: four options,
+                          the existing tools, and a recommendation
 docs/                     the results-format guide for converting data in
 tests/fixtures/           real tool output, as the contract the suite checks
 tests/run.mjs             headless test suite (node tests/run.mjs)

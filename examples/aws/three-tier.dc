@@ -1,0 +1,78 @@
+# An AWS web application, three tiers in one VPC, drawn with nothing but
+# today's .dc syntax (DV-046). No new code: every kind below that is not
+# dc/room/row/rack/node is a generic container, which the viewer draws as a
+# box holding boxes. It is here so the owner can see what "AWS inside this
+# viewer" looks like before deciding anything; docs/aws-architectures.md says
+# what is right about it and what is missing.
+#
+# What it shows:
+#   - One account, one region (us-east-1), one VPC (10.0.0.0/16) across three
+#     Availability Zones, each with a public, an app and a data subnet.
+#   - In each AZ: the load balancer's node and a NAT gateway (public), two app
+#     instances (private), and the database (data): the primary in the first
+#     AZ, a standby in the second, a read replica in the third.
+#   - Outside the VPC, in the region: an S3 bucket and CloudWatch. They have
+#     no subnet and no place; here they are boxes in a row of their own.
+#   - Nets: web (load balancer to app instances, every AZ), sql (app to the
+#     primary), repl (primary to standby and replica), egress (private
+#     subnets out through their own AZ's NAT gateway) and s3.
+#
+# Open it with its results:
+#   ?layout=examples/aws/three-tier.dc&results=examples/aws/three-tier-results.tsv
+#
+# Every account number, address and name here is made up.
+
+cloud aws name="Example account 111122223333" account=111122223333
+
+  region us-east-1 name="US East (N. Virginia)" cols=1
+
+    vpc prod name="vpc-prod 10.0.0.0/16" cidr=10.0.0.0/16 cols=3
+
+      az [a|b|c] id=use1-{id} name="us-east-1{id}" cols=1
+
+        subnet public name=public +public dir=x
+          node alb-{az} role=alb name="ALB node, {az}" +lb
+          node nat-{az} role=nat name="NAT gateway, {az}" +nat
+
+        subnet app name=app +private dir=x
+          node [1..2] id=app-{az}-{id} role=app name=app-{az}-{id} type=m7i.large +ec2
+
+        subnet data name=data +private dir=x
+          node db-{az} role=db name=db-{az} type=db.r7g.large +rds
+
+    services regional name="Regional services, no subnet" dir=x
+      node s3-assets role=s3 name="S3: assets bucket" +s3
+      node cloudwatch role=monitoring name="CloudWatch" +cloudwatch
+
+# ---- networks -------------------------------------------------------------
+# A link is a cable between two boxes. It has no direction, so request flow
+# (client -> ALB -> app -> db) reads only from the labels.
+
+net web    label="HTTPS: load balancer to app"  color=#4fa3ff
+net sql    label="SQL: app to primary"          color=#ff9f43
+net repl   label="Replication"                  color=#c678dd style=dashed
+net egress label="Egress via NAT"               color=#8b93a7 style=dashed
+net s3     label="S3 gateway endpoint"          color=#2ecc71
+
+# Every load balancer node reaches every app instance, in every AZ.
+link web    role=alb role=app
+# Every app instance talks to the primary database.
+link sql    role=app id=db-use1-a
+# The primary replicates to the standby and the replica.
+link repl   id=db-use1-a id=db-use1-[b|c]
+# Private subnets go out through the NAT gateway in their own AZ.
+link egress role=app role=nat scope=az
+link s3     role=app role=s3
+
+# ---- details ---------------------------------------------------------------
+# What is different in each AZ, written once per element, so the lines above
+# can stay one range for all three.
+#~detail aws/us-east-1/prod/use1-a/public cidr=10.0.1.0/24
+#~detail aws/us-east-1/prod/use1-a/app cidr=10.0.11.0/24
+#~detail aws/us-east-1/prod/use1-a/data cidr=10.0.21.0/24
+#~detail aws/us-east-1/prod/use1-b/public cidr=10.0.2.0/24
+#~detail aws/us-east-1/prod/use1-b/app cidr=10.0.12.0/24
+#~detail aws/us-east-1/prod/use1-b/data cidr=10.0.22.0/24
+#~detail aws/us-east-1/prod/use1-c/public cidr=10.0.3.0/24
+#~detail aws/us-east-1/prod/use1-c/app cidr=10.0.13.0/24
+#~detail aws/us-east-1/prod/use1-c/data cidr=10.0.23.0/24
