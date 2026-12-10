@@ -1268,7 +1268,7 @@ const actions = {
 
   focus(node) {
     state.selected = node;
-    renderer.fit(node);
+    renderer.fit(node, { glide: true });
     refreshPanels();
     invalidate();
   },
@@ -3972,6 +3972,12 @@ $('btn-export').addEventListener('change', (e) => {
   const format = menu.value;
   menu.value = '';
   if (format !== 'dxf' && format !== 'pdf' && format !== 'svg') return;
+  // A choice made, the View menu it is in closes (DV-044), the focus back
+  // on the button that opened it.
+  if (!$('view-pop').hidden) {
+    setViewMenu(false);
+    $('btn-view').focus();
+  }
   try {
     const plan = floorPlan(state.model, { date: today(), file: state.layoutName || '' });
     const files = format === 'dxf' ? [[planFileName(plan, state.model, 'dxf'), toDXF(plan), 'application/dxf']]
@@ -4210,7 +4216,7 @@ syncFoldAll();
 $('filter').addEventListener('input', debounce(() => refresh(), 140));
 $('opt-hide').addEventListener('change', (e) => { state.hideUnmatched = e.target.checked; refresh(); });
 $('opt-values').addEventListener('change', (e) => { state.showValues = e.target.checked; invalidate(); });
-$('btn-fit').addEventListener('click', () => { renderer.fit(); invalidate(); });
+$('btn-fit').addEventListener('click', () => { renderer.fit(null, { glide: true }); invalidate(); });
 // A click on the half that is already in force leaves it be; anywhere else
 // on the switch, and Enter or Space on it, turns the view (DV-044).
 $('btn-plan').addEventListener('click', (e) => {
@@ -4375,6 +4381,20 @@ $('view-menu').addEventListener('keydown', (e) => {
   setViewMenu(false);
   $('btn-view').focus();
 });
+// Tabbed out of, it closes, as a click elsewhere closes it.
+$('view-menu').addEventListener('focusout', (e) => {
+  if (!$('view-pop').hidden && e.relatedTarget && !$('view-menu').contains(e.relatedTarget)) setViewMenu(false);
+});
+// While it is closed, the View button says whether anything in it is not as
+// it starts -- non-matching hidden, values off, tiles off -- with a dot.
+function syncViewDot() {
+  const changed = $('opt-hide').checked || !$('opt-values').checked
+    || (!$('opt-tiles-wrap').hidden && !$('opt-tiles').checked);
+  const button = $('btn-view');
+  if (button.classList.contains('changed') === changed) return;
+  button.classList.toggle('changed', changed);
+  button.setAttribute('aria-label', changed ? 'View (changed)' : 'View');
+}
 
 // ------------------------------------------------------------------ welcome
 // The empty sheet (DV-044): the examples, each a link that opens it as a
@@ -4410,8 +4430,8 @@ window.addEventListener('keydown', (e) => {
   }
   const cx = canvas.clientWidth / 2;
   const cy = canvas.clientHeight / 2;
-  if (e.key === 'f') { renderer.fit(state.selected); invalidate(); }
-  else if (e.key === '0') { renderer.fit(); invalidate(); }
+  if (e.key === 'f') { renderer.fit(state.selected, { glide: true }); invalidate(); }
+  else if (e.key === '0') { renderer.fit(null, { glide: true }); invalidate(); }
   else if (e.key === '+' || e.key === '=') { renderer.zoomAt(cx, cy, 1.25); invalidate(); }
   else if (e.key === '-') { renderer.zoomAt(cx, cy, 0.8); invalidate(); }
   else if (e.key === 'Escape') {
@@ -4574,9 +4594,12 @@ function placeTooltip(lines, x, y) {
 
 // ----------------------------------------------------------------- main loop
 
-function frame() {
+function frame(now) {
+  // A camera glide (DV-044) draws a frame a step; landed, nothing more.
+  if (renderer.stepFlight(now ?? performance.now())) needsDraw = true;
   if (needsDraw) {
     needsDraw = false;
+    syncViewDot();
     renderer.draw();
     $('statusinfo').textContent =
       `${state.model.all.length.toLocaleString()} elements · ${renderer.stats.drawn.toLocaleString()} drawn · ` +

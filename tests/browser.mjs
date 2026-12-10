@@ -221,6 +221,10 @@ try {
 const { server, port } = await serve();
 const base = `http://127.0.0.1:${port}/`;
 const page = await browser.newPage();
+// Fit and a click in the tree glide the camera (DV-044), unless reduced
+// motion is asked for. Asked for here, so every test reads the camera where
+// it lands; the glide has a test of its own, which turns motion back on.
+await page.emulateMedia({ reducedMotion: 'reduce' });
 
 // ------------------------------------------------------------------ waiting for the page
 //
@@ -446,6 +450,13 @@ await page.goto(base, { waitUntil: 'networkidle' });
 current = '';
 
 // ------------------------------------------------------------------ page helpers
+
+// Hide non-matching, values, tiles and Export plan are in the View menu
+// (DV-044): opened, or closed again, as a reader would, with its button.
+const viewMenu = async (open) => {
+  const isOpen = await page.evaluate(() => !document.querySelector('#view-pop').hidden);
+  if (isOpen !== open) await page.click('#btn-view');
+};
 
 const drop = (name, text) => page.evaluate(([n, t]) => {
   const dt = new DataTransfer();
@@ -2057,7 +2068,9 @@ await test('a light look, kept', async () => {
     await page.locator('#btn-theme').click();
     await settle(200);
     const light = await look();
-    ok(light.theme === 'light' && light.bg === 'rgb(246, 248, 250)' && light.button === 'Dark', `light, and the button offers dark back  (${JSON.stringify(light)})`);
+    // The vellum of the drawing sheet (DV-044), round the paper the floor is
+    // drawn on.
+    ok(light.theme === 'light' && light.bg === 'rgb(228, 223, 207)' && light.button === 'Dark', `light, and the button offers dark back  (${JSON.stringify(light)})`);
     // The boxes over the floor plan and the editor turn light with it: their
     // text is --ink, dark here, and was once written on a hard-coded black.
     const boxes = await page.evaluate(() => {
@@ -3977,12 +3990,16 @@ await test('the editor’s line is highlighted on the floor plan and in the tree
   // The filter hides what a line makes: nothing is drawn for it, and
   // nothing is thrown.
   await page.fill('#filter', 'n1');
+  await viewMenu(true);
   await page.check('#opt-hide');
+  await viewMenu(false);
   await settle(400);
   await clickLine(lineOf(NODES));
   now = await lit();
   eq([now.n, now.drawn, now.rows], [80, 0, []], 'hidden by the filter: lit, none drawn, no rows');
+  await viewMenu(true);
   await page.uncheck('#opt-hide');
+  await viewMenu(false);
   await page.fill('#filter', '');
   await settle(400);
   eq((await lit()).drawn, 80, 'the filter cleared: drawn again');
@@ -4246,13 +4263,21 @@ const planGeometry = async (asPlan, { tiles = true } = {}) => {
 // Whether it is there at all, too (DV-028): `hidden` is what the page set,
 // `shown` what Playwright sees -- so a style that brought a hidden button
 // back, or a button off the screen, still fails.
+// Drawn as the two halves of a switch, Front and Plan (DV-044), it is still
+// one button to a screen reader, named for what it does: its name is what
+// its text was.
 const planButton = async () => ({
   ...await page.evaluate(() => {
     const b = document.querySelector('#btn-plan');
-    return { text: b.textContent, disabled: b.disabled, pressed: b.getAttribute('aria-pressed'), hidden: b.hidden };
+    return { text: b.getAttribute('aria-label'), disabled: b.disabled, pressed: b.getAttribute('aria-pressed'), hidden: b.hidden };
   }),
   shown: await page.locator('#btn-plan').isVisible(),
 });
+// Pressed, as a reader with a mouse would: on the half for the other view.
+const pressPlan = async () => {
+  const plan = await page.evaluate(() => document.querySelector('#btn-plan').getAttribute('aria-pressed') === 'true');
+  await page.locator(`#btn-plan [data-view="${plan ? 'front' : 'plan'}"]`).click();
+};
 /** Where a real Tab goes from the control with this id. */
 const tabFrom = async (id) => {
   await page.focus(`#${id}`);
@@ -4272,7 +4297,7 @@ await test('a tile room from above: the plan view', async () => {
   await key('0');
   await settle(300);
   const frontDrawn = await drawnCount();
-  await page.locator('#btn-plan').click();
+  await pressPlan();
   await settle(300);
   eq(await planButton(), { text: 'Front view', disabled: false, pressed: 'true', hidden: false, shown: true }, 'pressed, it offers the front view back');
   await key('0');
@@ -4326,7 +4351,7 @@ await test('?view=plan opens from above; no tile room, no Plan view button', asy
   await open(`?layout=examples/small.dc`);
   eq(await planButton(), { text: 'Plan view', disabled: false, pressed: 'false', hidden: true, shown: false },
      'a layout with no tile room has no Plan view button: not greyed out, not there');
-  eq(await tabFrom('opt-values'), 'btn-fit', 'Tab passes it by (and Export plan, turned off), from values to Fit');
+  eq(await tabFrom('filter'), 'btn-fit', 'Tab passes it by, from the filter to Fit');
   ok(!(await page.getByRole('button', { name: /^(Plan|Front) view$/ }).count()), 'and a screen reader is not told of it');
   await key('p');
   await settle(200);
@@ -4334,8 +4359,8 @@ await test('?view=plan opens from above; no tile room, no Plan view button', asy
   await drop('tiles.dc', readFileSync(join(root, 'examples/tiles.dc'), 'utf8'));
   await settle(500);
   eq(await planButton(), { text: 'Plan view', disabled: false, pressed: 'false', hidden: false, shown: true }, 'a tile room dropped on it brings the button back');
-  eq(await tabFrom('opt-values'), 'opt-tiles', 'and Tab reaches the tiles switch beside it again (DV-039)');
-  eq(await tabFrom('opt-tiles'), 'btn-plan', 'and then Plan view');
+  eq(await tabFrom('filter'), 'btn-plan', 'and Tab reaches it again, after the filter');
+  eq(await tabFrom('btn-plan'), 'btn-fit', 'and then Fit');
   await open(`?layout=examples/tiles.dc&view=sideways`);
   const report = await page.evaluate(() => document.querySelector('#notices').innerText);
   ok(/\?view=sideways: not a view/.test(report), `a ?view= that is not a view is reported  (${report.slice(0, 120).replace(/\n/g, ' | ')})`);
@@ -4400,7 +4425,7 @@ await test('the Plan view button follows Edit layout as layout=tiles is typed an
   eq(await planButton(), PLAN_OFF, 'a room without layout=tiles: no Plan view button');
   await type(room.replace('room H1', 'room H1 layout=tiles'));
   eq(await planButton(), PLAN_ON, 'layout=tiles typed on its line: the button is there');
-  await page.locator('#btn-plan').click();
+  await pressPlan();
   await settle(300);
   eq((await planButton()).text, 'Front view', 'and it works: the room from above');
   await type(room);
@@ -4419,13 +4444,26 @@ await test('the Plan view button follows Edit layout as layout=tiles is typed an
 // aisles -- and Plan view goes, with nothing to draw. Ticked again, the tiles
 // come back. Where the page puts each rack, either way, is worked out with
 // the viewer's own modules (planGeometry), then clicked.
-const tilesSwitch = async () => ({
-  ...await page.evaluate(() => {
-    const box = document.querySelector('#opt-tiles');
-    return { checked: box.checked, hidden: document.querySelector('#opt-tiles-wrap').hidden };
-  }),
-  shown: await page.locator('#opt-tiles').isVisible(),
-});
+// In the View menu (DV-044): `shown` is whether it is there to be seen once
+// the menu is opened, and the menu is closed again after.
+const tilesSwitch = async () => {
+  await viewMenu(true);
+  const got = {
+    ...await page.evaluate(() => {
+      const box = document.querySelector('#opt-tiles');
+      return { checked: box.checked, hidden: document.querySelector('#opt-tiles-wrap').hidden };
+    }),
+    shown: await page.locator('#opt-tiles').isVisible(),
+  };
+  await viewMenu(false);
+  return got;
+};
+const setTiles = async (on) => {
+  await viewMenu(true);
+  if (on) await page.locator('#opt-tiles').check();
+  else await page.locator('#opt-tiles').uncheck();
+  await viewMenu(false);
+};
 const TILES_ON = { checked: true, hidden: false, shown: true };
 const TILES_GONE = { checked: true, hidden: true, shown: false };
 // Every text the page writes as it draws the floor again, fitted to it --
@@ -4472,13 +4510,19 @@ await test('the tiles switch is there only with a tile room, beside Plan view', 
   await drop('small.dc', LAYOUT);
   await settle(500);
   eq(await tilesSwitch(), TILES_GONE, 'nor does a layout with no tile room');
-  eq(await tabFrom('opt-values'), 'btn-fit', 'and Tab passes it by, from values to Fit');
+  await viewMenu(true);
+  // Export plan is off too, with no tile room to draw, so Tab goes on out of
+  // the menu, which closes behind it.
+  eq(await tabFrom('opt-values'), 'btn-edit', 'and Tab passes it by in the View menu, from values on to Edit layout');
+  ok(await page.evaluate(() => document.querySelector('#view-pop').hidden), 'and the menu closes behind it');
   await drop('tiles.dc', readFileSync(join(root, 'examples/tiles.dc'), 'utf8'));
   await settle(500);
   eq(await tilesSwitch(), TILES_ON, 'a tile room brings it, ticked: drawn on the tiles');
+  await viewMenu(true);
   eq(await tabFrom('opt-values'), 'opt-tiles', 'Tab reaches it after values');
-  eq(await tabFrom('opt-tiles'), 'btn-plan', 'and goes on to Plan view, beside it');
+  eq(await tabFrom('opt-tiles'), 'btn-export', 'and goes on to Export plan, below it');
   eq(await page.getByRole('checkbox', { name: 'tiles', exact: true }).count(), 1, 'a screen reader is told of a checkbox called tiles');
+  await viewMenu(false);
   const tip = await page.evaluate(() => document.querySelector('#opt-tiles-wrap').title);
   ok(/layout=tiles/.test(tip) && /rows/.test(tip) && /not changed/.test(tip), `its tooltip says what it does  (${tip})`);
 
@@ -4511,7 +4555,7 @@ await test('tiles off draws the hall in rows; on again, on its tiles', async () 
   eq(await inspected(spotIn(tiled, 'AI_HC_42_R154_73', step)), 'R', 'on the tiles, R155 is an empty tile beside R154: the row is what is there');
   eq(await tileMarks(tiled), { numbers: true, rowO: true, aisles: true }, 'with tile numbers, row letters and aisles drawn');
 
-  await page.locator('#opt-tiles').uncheck();
+  await setTiles(false);
   await settle(400);
   eq(await tilesSwitch(), { checked: false, hidden: false, shown: true }, 'unticked, the switch stays, saying tiling is off');
   eq(await planButton(), PLAN_OFF, 'and Plan view goes: it has nothing to draw');
@@ -4532,7 +4576,7 @@ await test('tiles off draws the hall in rows; on again, on its tiles', async () 
   eq(await planButton(), PLAN_OFF, 'P does nothing while tiling is off');
   eq(await inspected(spotIn(rows, 'AI_HC_42_R154_73', rowStep)), 'AI_HC_42_R156_74', 'and the hall is still in rows');
 
-  await page.locator('#opt-tiles').check();
+  await setTiles(true);
   await settle(400);
   eq(await tilesSwitch(), TILES_ON, 'ticked again');
   eq(await planButton(), PLAN_ON, 'Plan view is back');
@@ -4551,11 +4595,11 @@ await test('tiles off from the plan view goes to the front view; ?tiles=off', as
   const b = g.boxOf('AI_HC_42_R154_73');
   const before = g.toScreen(b.x + b.w / 2, b.y + b.h / 2);
   eq(await inspected(before), 'AI_HC_42_R154_73', 'R154 selected on its square');
-  await page.locator('#opt-tiles').uncheck();
+  await setTiles(false);
   await settle(400);
   eq(await planButton(), PLAN_OFF, 'tiling off leaves the plan view: no Plan view button, the front view drawn');
   ok((await inspected(before) || '').startsWith('AI_HC_42_R154_73'), 'and R154, selected, is still under the pointer, in its row');
-  await page.locator('#opt-tiles').check();
+  await setTiles(true);
   await settle(400);
   eq(await planButton(), PLAN_ON, 'on again, it stays in the front view, with Plan view offered');
   ok((await inspected(before) || '').startsWith('AI_HC_42_R154_73'), 'with R154 still where it was on the screen');
@@ -5532,6 +5576,7 @@ const exportControl = () => page.evaluate(() => {
   return { value: s.value, disabled: s.disabled, title: s.title };
 });
 const exportPlan = async (format) => {
+  await viewMenu(true);
   const [saved] = await Promise.all([page.waitForEvent('download'), page.selectOption('#btn-export', format)]);
   return { name: saved.suggestedFilename(), text: readFileSync(await saved.path(), 'utf8') };
 };
@@ -5578,6 +5623,7 @@ await test('Export plan: the tile rooms as a DXF, a PDF and an SVG sheet', async
     const got = [];
     const onSave = (d) => got.push(d);
     page.on('download', onSave);
+    await viewMenu(true);
     await page.selectOption('#btn-export', format);
     await page.waitForTimeout(wait);
     page.off('download', onSave);
@@ -5604,6 +5650,7 @@ await test('Export plan: the tile rooms as a DXF, a PDF and an SVG sheet', async
   let saved = false;
   const onDownload = () => { saved = true; };
   page.on('download', onDownload);
+  await viewMenu(true);
   await page.selectOption('#btn-export', 'dxf');
   // Real time, not settle(): a download is told to this process after the
   // page has finished with it, so a quiet page proves nothing was saved
@@ -5819,7 +5866,8 @@ await test('colour by: the floor, the key, the inspector and the tree, and off a
   const rowA = g.boxOf('D/A');
   const band = g.toScreen(rowA.x + rowA.w - 4, rowA.y + 2);
   const bandBefore = await pixelAt(band);
-  ok(close(plain, '#2b3240'), `colour by off: a server is the plain device grey  (${plain})`);
+  // The plain device fill of the blueprint (DV-044), THEMES.dark.leafFill.
+  ok(close(plain, CANVAS.leafFill), `colour by off: a server is the plain device fill  (${plain})`);
   eq(await page.evaluate(() => [...document.querySelectorAll('#colour-by select option')].map((o) => o.textContent)),
      ['off', 'kind', 'name', 'role='], 'the choices: off, kind, name and role= (no tag: no device has one)');
 
@@ -5930,6 +5978,269 @@ await test('colour by: ?colorby= that no device has, and the plan view', async (
   ok(share > 0.4, `from above, rack ${rack.id} is drawn in its servers’ colour  (${Math.round(share * 100)}% of its square)`);
   eq((await colourKey())[0][0], 'server', 'the biggest group, server, first in the key');
 }, { url: '?layout=examples/small.dc&colorby=nosuch' });
+
+// ------------------------------------------------------------------ the look (DV-044)
+
+// The top bar holds at every width a window is likely to have: nothing in it
+// runs past it, nothing sits on anything else, and the filter's count stands
+// beside its text, never over it -- the flaw that started this ticket
+// ("te1,157 elements" at 1440 px).
+await test('the top bar at 1024, 1280, 1440 and 1920 px: nothing past it, nothing overlapping', async () => {
+  try {
+    for (const width of [1024, 1280, 1440, 1920]) {
+      await page.setViewportSize({ width, height: 800 });
+      await settle(200);
+      const got = await page.evaluate(() => {
+        const box = (el) => { const r = el.getBoundingClientRect(); return { id: el.id || el.className, l: r.left, r: r.right, t: r.top, b: r.bottom }; };
+        const seen = (el) => el.getClientRects().length > 0 && getComputedStyle(el).visibility !== 'hidden';
+        const bar = box(document.querySelector('#topbar'));
+        const items = [document.querySelector('.brand'), document.querySelector('.filterwrap'),
+          ...document.querySelector('.topactions').children].filter((el) => seen(el) && !el.classList.contains('sep')).map(box);
+        const inField = ['#filter', '#filter-count', '.keycap'].map((s) => box(document.querySelector(s)));
+        return { bar, items, inField, count: document.querySelector('#filter-count').textContent };
+      });
+      const over = (a, b) => Math.min(a.r, b.r) - Math.max(a.l, b.l) > 0.5 && Math.min(a.b, b.b) - Math.max(a.t, b.t) > 0.5;
+      const out = got.items.filter((i) => i.l < got.bar.l - 0.5 || i.r > got.bar.r + 0.5 || i.t < got.bar.t - 0.5 || i.b > got.bar.b + 0.5);
+      eq(out.map((i) => i.id), [], `${width} px: every control inside the bar`);
+      const pairs = [];
+      got.items.forEach((a, i) => got.items.slice(i + 1).forEach((b) => { if (over(a, b)) pairs.push(`${a.id}/${b.id}`); }));
+      eq(pairs, [], `${width} px: no two of its ${got.items.length} controls overlap`);
+      const [field, count, keycap] = got.inField;
+      ok(/elements/.test(got.count) && !over(field, count) && !over(count, keycap) && count.l >= field.r - 0.5,
+         `${width} px: the count, "${got.count}", stands beside the filter's text`);
+    }
+  } finally {
+    await page.setViewportSize({ width: 1280, height: 720 });
+  }
+}, { url: '?layout=examples/tiles.dc&results=examples/small-results.tsv' });
+
+// The empty sheet says what the viewer is and offers the examples; it goes
+// as soon as there is a layout, whichever way it came, and is back once the
+// viewer is empty again.
+const welcome = () => page.evaluate(() => {
+  const w = document.querySelector('#welcome');
+  return { hidden: w.hidden, shown: w.getClientRects().length > 0 && getComputedStyle(w).display !== 'none' };
+});
+await test('the welcome sheet: there when empty, gone with a layout from a file, a URL or Edit layout', async () => {
+  eq(await welcome(), { hidden: false, shown: true }, 'the empty viewer shows it');
+  const cards = await page.evaluate(() => [...document.querySelectorAll('#welcome-examples a.example')]
+    .map((a) => a.querySelector('.example-name').textContent));
+  const { EXAMPLES } = await import(join(root, 'js/examples.js'));
+  eq(cards, EXAMPLES.map((e) => e.name), 'with a card for every example, in order');
+  eq(await page.evaluate(() => document.querySelector('#welcome-version').textContent), VERSION, `and the version, ${VERSION}, in its title block`);
+
+  await drop('small.dc', LAYOUT);
+  await settle(500);
+  eq((await welcome()).shown, false, 'a layout dropped on it: gone');
+  page.once('dialog', (d) => d.accept());
+  await page.click('#btn-restart');
+  await settle(400);
+  eq((await welcome()).shown, true, 'Restart: back');
+
+  await page.click('#welcome [data-welcome="edit"]');
+  await settle(200);
+  ok(await page.evaluate(() => !document.querySelector('#editor').hidden), '"Write one" opens Edit layout');
+  eq((await welcome()).shown, false, 'and the sheet steps aside for the editor');
+  await page.evaluate((t) => {
+    const ta = document.querySelector('#editor-text');
+    ta.value = t;
+    ta.dispatchEvent(new Event('input', { bubbles: true }));
+  }, 'dc D\n  rack r1\n');
+  await settle(500);
+  await page.click('#btn-edit');
+  await settle(200);
+  eq((await welcome()).shown, false, 'a layout typed, the editor closed: still gone');
+
+  await open('?layout=examples/small.dc');
+  eq((await welcome()).shown, false, '?layout=: never there once it has loaded');
+});
+
+// Each example opens as a shared address would, with nothing to warn of,
+// and draws; the sheet then goes.
+await test('every example on the welcome sheet opens, with no warning, and draws', async () => {
+  const hrefs = await page.evaluate(() => [...document.querySelectorAll('#welcome-examples a.example')].map((a) => a.getAttribute('href')));
+  ok(hrefs.length >= 8, `${hrefs.length} examples`);
+  for (const href of hrefs) {
+    await open(href, { most: 60_000 });
+    await page.waitForFunction(() => /^[1-9][\d,]* elements/.test(document.querySelector('#statusinfo').textContent), null, { timeout: 60_000 })
+      .catch(() => {});
+    const got = await page.evaluate(() => ({
+      status: document.querySelector('#statusinfo').textContent.slice(0, 40),
+      warned: document.querySelector('#notices-btn').classList.contains('warn'),
+      welcome: getComputedStyle(document.querySelector('#welcome')).display !== 'none' && !document.querySelector('#welcome').hidden,
+    }));
+    ok(/^[1-9][\d,]* elements · [1-9]/.test(got.status) && !got.warned && !got.welcome,
+       `${href}: drawn, with no warning, and the sheet gone  (${JSON.stringify(got)})`);
+  }
+});
+
+// Nothing redraws while nothing changes. How often the frame is drawn is
+// counted by the status line, which each drawn frame writes again; the zoom
+// is read off it too, as the reader sees it.
+const framesOver = (ms) => page.evaluate((ms) => new Promise((done) => {
+  let n = 0;
+  const watch = new MutationObserver(() => { n++; });
+  watch.observe(document.querySelector('#statusinfo'), { childList: true, characterData: true, subtree: true });
+  setTimeout(() => { watch.disconnect(); done(n); }, ms);
+}), ms);
+const zoomNow = () => page.evaluate(() => Number((/zoom ([\d.]+)×/.exec(document.querySelector('#statusinfo').textContent) || [])[1]));
+
+await test('Fit glides, unless reduced motion is asked for; and nothing is drawn once it has landed', async () => {
+  // Reduced motion, as for the whole suite: Fit jumps, in the frame after.
+  await key('0');
+  await settle(300);
+  const fitted = await zoomNow();
+  ok(fitted > 0, `fitted at ${fitted}×`);
+  await page.mouse.move(640, 360);
+  await page.mouse.wheel(0, -600);
+  await settle(300);
+  ok(await zoomNow() > fitted * 1.5, 'zoomed in');
+  await page.click('#btn-fit');
+  await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+  eq(await zoomNow(), fitted, 'with reduced motion, Fit is there at once');
+  await settle(300);
+  eq(await framesOver(1000), 0, 'and with nothing moving, no frame is drawn over a second');
+
+  // Motion allowed: Fit flies, a frame a step, lands exactly, and stops.
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  try {
+    // Clicking Fit left the mouse on the top bar: back over the sheet.
+    await page.mouse.move(640, 360);
+    await page.mouse.wheel(0, -600);
+    await settle(300);
+    const { GLIDE_MS } = await import(join(root, 'js/render.js'));
+    const path = await page.evaluate((ms) => new Promise((done) => {
+      const zoom = () => Number((/zoom ([\d.]+)×/.exec(document.querySelector('#statusinfo').textContent) || [])[1]);
+      const seen = [zoom()];
+      const t0 = performance.now();
+      const step = () => {
+        seen.push(zoom());
+        if (performance.now() - t0 < ms + 300) requestAnimationFrame(step);
+        else done(seen);
+      };
+      document.querySelector('#btn-fit').click();
+      requestAnimationFrame(step);
+    }), GLIDE_MS);
+    const distinct = new Set(path).size;
+    ok(distinct >= 4, `with motion, Fit glides: ${distinct} zooms on the way  (${path.join(' ')})`);
+    ok(path.every((v, i) => i === 0 || v <= path[i - 1]), 'zooming out the whole way, never back in');
+    eq(path[path.length - 1], fitted, 'and lands where a jump would have');
+    eq(await framesOver(1000), 0, 'and once it has landed, nothing more is drawn');
+    // A wheel turned while it flies takes over: the glide stops there.
+    await page.mouse.move(640, 360);
+    await page.mouse.wheel(0, -600);
+    await settle(300);
+    await page.evaluate(() => document.querySelector('#btn-fit').click());
+    await page.mouse.wheel(0, -300);
+    await settle(600);
+    ok(await zoomNow() !== fitted, `a wheel turned while it flies ends the glide where the reader left it  (${await zoomNow()}×)`);
+  } finally {
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+  }
+}, { url: '?layout=examples/small.dc' });
+
+// What a reading's colour is, the canvas draws (DV-044): not tinted by the
+// depth a rack is drawn with, nor by the glow round what is picked, in
+// either look. The rack is tall so each server is a few pixels high: the
+// size at which a glow inside the box would reach the middle of it.
+const TALL_RACK = [
+  'dc T',
+  '  room R',
+  '    row A',
+  '      rack r1 u=100',
+  '        node s[01..10] role=server',
+].join('\n');
+await test('a reading is drawn in exactly its colour, with depth and the selection glow, in both looks', async () => {
+  await openLayout(TALL_RACK);
+  await drop('reading.tsv', '!test heat unit=C min=0 max=100\nheat\tT/R/A/r1/s05\t40\nheat\tT/R/A/r1/s06\t90\n');
+  await settle(500);
+  await page.locator('#overlays .overlay-head input[type=checkbox]').first().check();
+  await key('0');
+  await settle(400);
+  const g = await geometryOf(TALL_RACK, false);
+  const { DEPTH_PX } = await import(join(root, 'js/render.js'));
+  const rack = g.boxOf('T/R/A/r1');
+  ok(rack.w * g.scale >= DEPTH_PX, `the rack is drawn with depth: ${Math.round(rack.w * g.scale)} px across`);
+  const s05 = g.boxOf('T/R/A/r1/s05');
+  ok(s05.h * g.scale < 10, `a server is ${s05.h * g.scale} px high, inside the reach of the glow`);
+  await page.mouse.click(g.centre('T/R/A/r1/s05').x, g.centre('T/R/A/r1/s05').y);
+  await settle(300);
+  eq(await page.evaluate(() => (/^(\S+)/.exec(document.querySelector('#inspector').innerText.trim()) || [])[1]), 's05', 'the server is picked');
+  const dot = await page.evaluate(() => {
+    const d = document.querySelector('#inspector .reading .dot');
+    return d ? getComputedStyle(d).backgroundColor : '';
+  });
+  ok(/^rgb/.test(dot), `the inspector shows its reading's colour  (${dot})`);
+  const want = (dot.match(/\d+/g) || []).slice(0, 3).map(Number);
+  const at = { x: g.toScreen(s05.x + s05.w * 0.5, 0).x, y: g.centre('T/R/A/r1/s05').y };
+  const dark = await pixelAt(at);
+  ok(unlike(dark, want) <= 3, `dark: picked, it is drawn ${dark}, its colour ${want}`);
+  await page.click('#btn-theme');
+  await settle(400);
+  try {
+    const light = await pixelAt(at);
+    ok(unlike(light, want) <= 3, `light: drawn ${light}, the same colour ${want}`);
+  } finally {
+    await page.click('#btn-theme');
+    await settle(200);
+    await page.evaluate(() => localStorage.removeItem('dcviewer.theme'));
+  }
+});
+
+// Every control can be reached from the keyboard, and shows where the focus
+// is: the top bar in order, the View menu's switches once it is open, and
+// the welcome sheet's buttons and examples.
+await test('every control is reached by Tab, with a focus ring to see', async () => {
+  const ring = () => page.evaluate(() => {
+    const a = document.activeElement;
+    const st = getComputedStyle(a);
+    // The filter's ring is drawn round its whole field, icon and count too.
+    const field = a.id === 'filter' ? getComputedStyle(a.closest('.filterwrap')).boxShadow : 'none';
+    return { id: a.id || a.getAttribute('data-welcome') || (a.classList.contains('example') ? 'example' : a.tagName),
+      ring: (st.outlineStyle !== 'none' && parseFloat(st.outlineWidth) >= 1) || field !== 'none' };
+  });
+  const walk = async (from, n) => {
+    await page.focus(from);
+    const out = [await ring()];
+    for (let i = 0; i < n; i++) {
+      await page.keyboard.press('Tab');
+      out.push(await ring());
+    }
+    return out;
+  };
+  const bar = await walk('#filter', 7);
+  eq(bar.map((s) => s.id), ['filter', 'btn-plan', 'btn-fit', 'btn-view', 'btn-edit', 'btn-load', 'btn-theme', 'btn-restart'],
+     'the top bar, in the order it reads');
+  eq(bar.filter((s) => !s.ring).map((s) => s.id), [], 'each with its focus ring');
+  await page.focus('#btn-view');
+  await page.keyboard.press('Enter');
+  await settle(100);
+  const menu = [];
+  for (let i = 0; i < 4; i++) {
+    await page.keyboard.press('Tab');
+    menu.push(await ring());
+  }
+  eq(menu.map((s) => s.id), ['opt-hide', 'opt-values', 'opt-tiles', 'btn-export'], 'Enter opens the View menu, and Tab goes through it');
+  eq(menu.filter((s) => !s.ring).map((s) => s.id), [], 'each with its focus ring');
+  await page.keyboard.press('Escape');
+  await settle(100);
+  ok(await page.evaluate(() => document.querySelector('#view-pop').hidden && document.activeElement.id === 'btn-view'),
+     'Escape closes it, the focus back on its button');
+  const was = (await planButton()).pressed;
+  const other = was === 'true' ? 'false' : 'true';
+  await page.focus('#btn-plan');
+  await page.keyboard.press('Enter');
+  await settle(300);
+  eq((await planButton()).pressed, other, 'the Front and Plan switch turns with Enter, as one button');
+  await page.keyboard.press('Space');
+  await settle(300);
+  eq((await planButton()).pressed, was, 'and back with Space');
+
+  await open('');
+  const sheet = await walk('#welcome [data-welcome="edit"]', 2);
+  eq(sheet.map((s) => s.id), ['edit', 'load', 'example'], 'on the empty sheet: Write one, Load files, then the examples');
+  eq(sheet.filter((s) => !s.ring).map((s) => s.id), [], 'each with its focus ring');
+}, { url: '?layout=examples/tiles.dc' });
 
 // ------------------------------------------------------------------ the project site
 // The Pages site (DV-042), built as the Pages workflow builds it, with a

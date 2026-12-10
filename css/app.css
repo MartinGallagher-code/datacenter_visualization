@@ -39,7 +39,7 @@
   --lit: #22d3ee;
   --lit-bg: rgba(34, 211, 238, 0.13);
   --field: #0a1828;
-  --ink-faint: #8a9db3;
+  --ink-faint: #95a8bd;
   --accent-ink: #ffd77a;
   --tag-bg: #15304f;
   --tag-ink: #ffd77a;
@@ -98,7 +98,7 @@
   --lit: #0e7490;
   --lit-bg: rgba(14, 116, 144, 0.12);
   --field: #fdfcf8;
-  --ink-faint: #62676d;
+  --ink-faint: #5a5f65;
   --accent-ink: #8a2a17;
   /* Tags and slugs in navy ink: red on this sheet means a failure. */
   --tag-bg: #e9edf1;
@@ -116,7 +116,7 @@
   --bad-ink-hi: #8e1b12;
   --bad: #cf222e;
   --ok-line: #9fd8c4;
-  --ok-ink: #1a7f64;
+  --ok-ink: #136a55;
   --ok-green: #1a7f37;
   --overlay-bg: #f8f6eff2;
   --chip: #0000000d;
@@ -301,6 +301,12 @@ svg.i { width: 16px; height: 16px; flex: none; display: block; fill: none; strok
 /* The view menu: the switches that change how the sheet is drawn, and
    Export plan, out of the bar until they are wanted. */
 .menu { position: relative; }
+/* Something in it not as it starts: a dot in the mark colour on the button. */
+#btn-view { position: relative; }
+#btn-view.changed::after {
+  content: ""; position: absolute; top: 5px; right: 5px; width: 7px; height: 7px;
+  border-radius: 50%; background: var(--mark); box-shadow: 0 0 0 2px var(--bg);
+}
 .menu-pop {
   position: absolute; top: calc(100% + 8px); right: 0; z-index: 30;
   width: 270px; padding: 6px;
@@ -1185,7 +1191,7 @@ body.resizing-rows { cursor: row-resize; user-select: none; }
 .run-files .run-notes { font-size: 11px; margin: 4px 0; }
 .run-files .run-why { font-size: 11px; color: var(--bad); margin: 4px 0; }
 .run-files .run-commands { font-size: 10.5px; white-space: pre-wrap; word-break: break-all; margin: 4px 0;
-  padding: 6px; background: rgba(127, 127, 127, 0.12); border-radius: 4px; user-select: text; }
+  padding: 6px; background: var(--panel-2); border-radius: 4px; user-select: text; }
 /* One line a kind: how many, of which, among what -- the filter takes
    what room is left rather than wrapping onto a line of its own. */
 .takeouts .takeout-row { flex-wrap: nowrap; }

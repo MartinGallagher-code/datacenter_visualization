@@ -53,7 +53,7 @@ const THEMES = {
     // reads on whatever colour an overlay gives the box under it.
     lit: '#22d3ee',
     litFill: 'rgba(34,211,238,0.16)',
-    hover: 'rgba(230,237,245,0.5)',
+    hover: 'rgba(230,237,245,0.8)',
     hoverCable: '#ffffff',
     gaugeTrack: 'rgba(0,0,0,0.55)',
     // A figure printed on a cable: light on a dark tab, over whatever runs under it.
@@ -115,7 +115,7 @@ const THEMES = {
     picked: '#d6249f',
     lit: '#0e7490',
     litFill: 'rgba(14,116,144,0.14)',
-    hover: 'rgba(36,49,63,0.5)',
+    hover: 'rgba(36,49,63,0.85)',
     hoverCable: '#000000',
     gaugeTrack: 'rgba(0,0,0,0.15)',
     cableLabelBg: 'rgba(253,252,248,0.9)',
@@ -184,11 +184,22 @@ const KIND_TINTS = {
 // fonts only.
 const LETTER = '"Bahnschrift", "DIN Alternate", "DIN 2014", "D-DIN", "Arial Narrow", "Roboto Condensed", "Helvetica Neue", Arial, sans-serif';
 
+// How long Fit and a click in the tree take to fly the camera (DV-044).
+export const GLIDE_MS = 280;
+
+// Whether a camera move may glide: not where the reader asks for reduced
+// motion, and not in a hidden page, which draws no frames to glide through.
+function mayGlide() {
+  if (typeof matchMedia !== 'function' || typeof document === 'undefined') return false;
+  if (document.hidden) return false;
+  return !matchMedia('(prefers-reduced-motion: reduce)').matches;
+}
+
 // A rack, or a device standing on the floor, at least this many pixels
 // across on screen is drawn with depth (DV-044): rounded corners, a shadow
 // and a lit top edge. Below it, a flat box as before, so a quarter of a
 // million elements at a glance pay nothing for it.
-const DEPTH_PX = 24;
+export const DEPTH_PX = 24;
 
 // A name written on a floor device seen from above (DV-044) is a note on the
 // plan, no larger than this on screen, and sized to the tile it is on.
@@ -209,6 +220,8 @@ export class Renderer {
     this.ctx = canvas.getContext('2d');
     this.state = state;
     this.camera = { x: 0, y: 0, scale: 1 };
+    // A glide under way (DV-044): see fit and stepFlight.
+    this.flight = null;
     this.hover = null;
     // The cable(s) under the pointer, as pickCable found them, or null.
     this.hoverCable = null;
@@ -256,16 +269,66 @@ export class Renderer {
     return el && typeof s.drawnEndpoint === 'function' ? s.drawnEndpoint(el) : el;
   }
 
-  fit(el) {
+  /**
+   * The camera on an element, or on the whole layout. With `glide` (DV-044)
+   * it flies there over GLIDE_MS rather than jumping, unless the reader asks
+   * for reduced motion or the page is hidden: stepFlight moves it, a frame at
+   * a time, and nothing is drawn once it has landed.
+   */
+  fit(el, { glide = false } = {}) {
     const target = (el && this.standIn(el)) || el || this.state.model.root;
     if (!target || !target.box) return;
     const w = this.canvas.clientWidth;
     const h = this.canvas.clientHeight;
     const margin = 24;
-    const scale = Math.min((w - margin * 2) / target.box.w, (h - margin * 2) / target.box.h);
-    this.camera.scale = Math.min(60, Math.max(0.002, scale));
-    this.camera.x = target.box.x + target.box.w / 2 - w / 2 / this.camera.scale;
-    this.camera.y = target.box.y + target.box.h / 2 - h / 2 / this.camera.scale;
+    const fitted = Math.min((w - margin * 2) / target.box.w, (h - margin * 2) / target.box.h);
+    const scale = Math.min(60, Math.max(0.002, fitted));
+    const to = {
+      scale,
+      x: target.box.x + target.box.w / 2 - w / 2 / scale,
+      y: target.box.y + target.box.h / 2 - h / 2 / scale,
+    };
+    this.flight = null;
+    if (glide && mayGlide() && w > 0 && h > 0) {
+      const { x, y, scale: s } = this.camera;
+      this.flight = { from: { x, y, scale: s }, to, t0: null, w, h, last: { x, y, scale: s } };
+      return;
+    }
+    Object.assign(this.camera, to);
+  }
+
+  /**
+   * One step of a glide: true when it moved the camera, so the frame is to be
+   * drawn. The centre travels in a straight line and the zoom by equal
+   * ratios, eased out. A pan or a zoom by hand while it flies (the camera
+   * not where the glide left it) ends it there.
+   */
+  stepFlight(now) {
+    const f = this.flight;
+    if (!f) return false;
+    const c = this.camera;
+    if (c.x !== f.last.x || c.y !== f.last.y || c.scale !== f.last.scale) {
+      this.flight = null;
+      return false;
+    }
+    if (f.t0 === null) f.t0 = now;
+    const t = Math.min(1, Math.max(0, (now - f.t0) / GLIDE_MS));
+    if (t >= 1 || !mayGlide()) {
+      Object.assign(c, f.to);
+      this.flight = null;
+      return true;
+    }
+    const e = 1 - (1 - t) ** 3;
+    const { from, to, w, h } = f;
+    const centre = (o) => ({ x: o.x + w / 2 / o.scale, y: o.y + h / 2 / o.scale });
+    const a = centre(from);
+    const b = centre(to);
+    const scale = Math.exp(Math.log(from.scale) + (Math.log(to.scale) - Math.log(from.scale)) * e);
+    c.scale = scale;
+    c.x = a.x + (b.x - a.x) * e - w / 2 / scale;
+    c.y = a.y + (b.y - a.y) * e - h / 2 / scale;
+    f.last = { x: c.x, y: c.y, scale: c.scale };
+    return true;
   }
 
   // ------------------------------------------------------------------ picking
@@ -2282,9 +2345,20 @@ export class Renderer {
     ]) {
       const el = this.standIn(which);
       if (!el || !el.box || !this.intersects(el.box)) continue;
-      // The selection is ringed with a soft glow (DV-044), drawn outside
-      // the box as wide, faint strokes under the line itself.
+      // The selection is ringed with a soft glow (DV-044): wide, faint
+      // strokes under the line itself, clipped to the outside of the box so
+      // that a reading painted in the box keeps its exact colour, however
+      // small the box is.
       if (which === this.state.selected) {
+        ctx.save();
+        if (!el.band) {
+          const v = this.view;
+          const b = el.box;
+          ctx.beginPath();
+          ctx.rect(v.x0 - 1, v.y0 - 1, v.x1 - v.x0 + 2, v.y1 - v.y0 + 2);
+          ctx.rect(b.x, b.y, b.w, b.h);
+          ctx.clip('evenodd');
+        }
         ctx.setLineDash([]);
         ctx.strokeStyle = THEME.selectedGlow;
         for (const [wide, a] of [[10, 0.35], [6, 0.6]]) {
@@ -2292,7 +2366,7 @@ export class Renderer {
           ctx.lineWidth = wide / scale;
           outline(el);
         }
-        ctx.globalAlpha = 1;
+        ctx.restore();
       }
       ctx.strokeStyle = color;
       ctx.lineWidth = width / scale;
@@ -2304,13 +2378,69 @@ export class Renderer {
 
 // ------------------------------------------------------------ plan names
 // What each floor device in a room is called on the plan (DV-044): its name
-// less the leading parts it shares with another name in the room, kept to at
-// least its last part; and, for a tile too small even for that, the shortest
-// end of its name no other in the room ends with. Worked out once per room,
-// the first time one of its devices is drawn from above.
+// less the leading parts it shares with another name in the room, so long
+// as that leaves it apart from every other there; and, for a tile too small
+// even for that, the shortest end of its name no other in the room ends
+// with. Worked out once per room, the first time one of its devices is drawn
+// from above.
 
 const PLAN_NAMES = new WeakMap();
 const SPLIT = /(?<=[_\-.\s/:])/;
+
+/**
+ * The short names of a room's floor devices, for names unique in the room:
+ * for each, `name` -- what is left once the leading parts it shares with
+ * another name are taken off, never the same as another's -- and `tail`,
+ * the fewest parts from its end that no other name ends with. Both are the
+ * end of the name they stand for, cut only where a `_ - . / :` or a space
+ * ends a part, and both are the whole name where nothing shorter will do.
+ */
+export function planLabels(names) {
+  const parts = names.map((n) => String(n).split(SPLIT));
+  const prefixes = new Map();
+  const tails = new Map();
+  for (const p of parts) {
+    for (let k = 1; k < p.length; k++) {
+      const pre = p.slice(0, k).join('');
+      prefixes.set(pre, (prefixes.get(pre) || 0) + 1);
+    }
+    for (let k = 1; k <= p.length; k++) {
+      const tail = p.slice(p.length - k).join('');
+      tails.set(tail, (tails.get(tail) || 0) + 1);
+    }
+  }
+  // How many leading parts each loses: the most it shares with another.
+  const cuts = parts.map((p) => {
+    for (let k = p.length - 1; k >= 1; k--) {
+      if ((prefixes.get(p.slice(0, k).join('')) || 0) > 1) return k;
+    }
+    return 0;
+  });
+  const strip = (t) => t.replace(/^[_\-.\s/:]+/, '');
+  const label = (i) => strip(parts[i].slice(cuts[i]).join('')) || String(names[i]);
+  // Two that come out the same (A_1_x and B_2_x both x) each keep a part
+  // more, until none is left the same as another.
+  for (;;) {
+    const seen = new Map();
+    names.forEach((_, i) => {
+      const l = label(i);
+      if (!seen.has(l)) seen.set(l, []);
+      seen.get(l).push(i);
+    });
+    const clash = [...seen.values()].filter((g) => g.length > 1 && g.some((i) => cuts[i] > 0));
+    if (!clash.length) break;
+    for (const g of clash) for (const i of g) if (cuts[i] > 0) cuts[i]--;
+  }
+  return parts.map((p, i) => {
+    const name = label(i);
+    let tail = name;
+    for (let k = 1; k <= p.length - cuts[i]; k++) {
+      const t = strip(p.slice(p.length - k).join(''));
+      if (t && (tails.get(p.slice(p.length - k).join('')) || 0) === 1) { tail = t; break; }
+    }
+    return { name, tail: tail.length < name.length ? tail : name };
+  });
+}
 
 function planNames(el) {
   let room = el.parent;
@@ -2327,31 +2457,8 @@ function planNames(el) {
       }
     };
     walk(room);
-    const prefixes = new Map();
-    const tails = new Map();
-    const parts = all.map((e) => String(e.name).split(SPLIT));
-    for (const p of parts) {
-      for (let k = 1; k < p.length; k++) {
-        const pre = p.slice(0, k).join('');
-        prefixes.set(pre, (prefixes.get(pre) || 0) + 1);
-        const tail = p.slice(p.length - k).join('');
-        tails.set(tail, (tails.get(tail) || 0) + 1);
-      }
-    }
-    all.forEach((e, i) => {
-      const p = parts[i];
-      let cut = 0;
-      for (let k = p.length - 1; k >= 1; k--) {
-        if ((prefixes.get(p.slice(0, k).join('')) || 0) > 1) { cut = k; break; }
-      }
-      const name = p.slice(cut).join('').replace(/^[_\-.\s/:]+/, '') || e.name;
-      let tail = name;
-      for (let k = 1; k < p.length - cut; k++) {
-        const t = p.slice(p.length - k).join('');
-        if ((tails.get(t) || 0) === 1) { tail = t; break; }
-      }
-      names.set(e, { name, tail });
-    });
+    const labels = planLabels(all.map((e) => e.name));
+    all.forEach((e, i) => names.set(e, labels[i]));
     PLAN_NAMES.set(room, names);
   }
   return names.get(el) || { name: el.name, tail: el.name };

@@ -4177,7 +4177,7 @@ export function renderInspector(state, host, actions) {
     any = true;
     const row = el('div', 'reading');
     const dot = el('span', 'dot');
-    dot.style.background = colorFor(overlay, reading) || '#444';
+    dot.style.background = colorFor(overlay, reading) || 'var(--line)';
     row.append(dot);
     row.append(el('span', null, overlay.label));
     const value = readingText(overlay, reading.value);
@@ -4237,7 +4237,7 @@ function renderFlows(state, host, node) {
     for (const flow of sorted.slice(0, FLOWS_SHOWN)) {
       const row = el('div', 'flow');
       const dot = el('span', 'dot');
-      dot.style.background = colorFor(overlay, { numeric: flow.numeric, value: flow.value }) || '#444';
+      dot.style.background = colorFor(overlay, { numeric: flow.numeric, value: flow.value }) || 'var(--line)';
       row.append(dot);
       // A metric of what the host received (dir=in, a downlink) came from the peer.
       const name = el('span', 'flowpeer', `${overlay.received ? '←' : '→'} ${flow.peerEl ? flow.peerEl.name : flow.peer}`);
