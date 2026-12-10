@@ -71,11 +71,11 @@ dc B2 name="Building 2" site="Campus North, building 2" company="Larkspan Cloud"
         node RPP-D04 role=rpp feed=B name="RPP D04, feed B" grid=D04
         rack [05..08] id=C{id} name=DH2-C{id} grid=C{id} u=48 +storage
           node rsw at=48 role=rsw model=rack-switch
-          node [01..03x2] id=head{i} at={id} role=storage-head model=storage-head-2u
-          node [05..33x4] id=jbod{i} at={id} role=jbod model=jbod-4u-60
+          node [01..03x2] id=head{i} at={id} role=storage-head name={rack}head{i} model=storage-head-2u
+          node [05..33x4] id=jbod{i} at={id} role=jbod name={rack}jbod{i} model=jbod-4u-60
         rack [09..29] id=C{id} name=DH2-C{id} grid=C{id} u=48 +compute
           node rsw at=48 role=rsw model=rack-switch
-          node [01..39x2] id=srv{i:2} at={id} role=server model=compute-2u
+          node [01..39x2] id=srv{i:2} at={id} role=server name={rack}srv{i:2} model=compute-2u
         rack C30 name=DH2-C30 grid=C30 u=48 +network label="Pod 1 fabric, planes 1 and 2"
           node fsw1 at=40 role=fsw plane=1 name="Pod 1 fabric switch, plane 1" model=fabric-switch
           node fsw2 at=44 role=fsw plane=2 name="Pod 1 fabric switch, plane 2" model=fabric-switch
@@ -84,11 +84,11 @@ dc B2 name="Building 2" site="Campus North, building 2" company="Larkspan Cloud"
         node RPP-G04 role=rpp feed=B name="RPP G04, feed B" grid=G04
         rack [05..08] id=H{id} name=DH2-H{id} grid=H{id} u=48 +storage
           node rsw at=48 role=rsw model=rack-switch
-          node [01..03x2] id=head{i} at={id} role=storage-head model=storage-head-2u
-          node [05..33x4] id=jbod{i} at={id} role=jbod model=jbod-4u-60
+          node [01..03x2] id=head{i} at={id} role=storage-head name={rack}head{i} model=storage-head-2u
+          node [05..33x4] id=jbod{i} at={id} role=jbod name={rack}jbod{i} model=jbod-4u-60
         rack [09..29] id=H{id} name=DH2-H{id} grid=H{id} u=48 +compute
           node rsw at=48 role=rsw model=rack-switch
-          node [01..39x2] id=srv{i:2} at={id} role=server model=compute-2u
+          node [01..39x2] id=srv{i:2} at={id} role=server name={rack}srv{i:2} model=compute-2u
         rack H30 name=DH2-H30 grid=H30 u=48 +network label="Pod 1 fabric, planes 3 and 4"
           node fsw3 at=40 role=fsw plane=3 name="Pod 1 fabric switch, plane 3" model=fabric-switch
           node fsw4 at=44 role=fsw plane=4 name="Pod 1 fabric switch, plane 4" model=fabric-switch
@@ -101,11 +101,11 @@ dc B2 name="Building 2" site="Campus North, building 2" company="Larkspan Cloud"
         node RPP-L04 role=rpp feed=B name="RPP L04, feed B" grid=L04
         rack [05..08] id=K{id} name=DH2-K{id} grid=K{id} u=48 +storage
           node rsw at=48 role=rsw model=rack-switch
-          node [01..03x2] id=head{i} at={id} role=storage-head model=storage-head-2u
-          node [05..33x4] id=jbod{i} at={id} role=jbod model=jbod-4u-60
+          node [01..03x2] id=head{i} at={id} role=storage-head name={rack}head{i} model=storage-head-2u
+          node [05..33x4] id=jbod{i} at={id} role=jbod name={rack}jbod{i} model=jbod-4u-60
         rack [09..29] id=K{id} name=DH2-K{id} grid=K{id} u=48 +compute
           node rsw at=48 role=rsw model=rack-switch
-          node [01..39x2] id=srv{i:2} at={id} role=server model=compute-2u
+          node [01..39x2] id=srv{i:2} at={id} role=server name={rack}srv{i:2} model=compute-2u
         rack K30 name=DH2-K30 grid=K30 u=48 +network label="Pod 2 fabric, planes 1 and 2"
           node fsw1 at=40 role=fsw plane=1 name="Pod 2 fabric switch, plane 1" model=fabric-switch
           node fsw2 at=44 role=fsw plane=2 name="Pod 2 fabric switch, plane 2" model=fabric-switch
@@ -114,11 +114,11 @@ dc B2 name="Building 2" site="Campus North, building 2" company="Larkspan Cloud"
         node RPP-O04 role=rpp feed=B name="RPP O04, feed B" grid=O04
         rack [05..08] id=P{id} name=DH2-P{id} grid=P{id} u=48 +storage
           node rsw at=48 role=rsw model=rack-switch
-          node [01..03x2] id=head{i} at={id} role=storage-head model=storage-head-2u
-          node [05..33x4] id=jbod{i} at={id} role=jbod model=jbod-4u-60
+          node [01..03x2] id=head{i} at={id} role=storage-head name={rack}head{i} model=storage-head-2u
+          node [05..33x4] id=jbod{i} at={id} role=jbod name={rack}jbod{i} model=jbod-4u-60
         rack [09..29] id=P{id} name=DH2-P{id} grid=P{id} u=48 +compute
           node rsw at=48 role=rsw model=rack-switch
-          node [01..39x2] id=srv{i:2} at={id} role=server model=compute-2u
+          node [01..39x2] id=srv{i:2} at={id} role=server name={rack}srv{i:2} model=compute-2u
         rack P30 name=DH2-P30 grid=P30 u=48 +network label="Pod 2 fabric, planes 3 and 4"
           node fsw3 at=40 role=fsw plane=3 name="Pod 2 fabric switch, plane 3" model=fabric-switch
           node fsw4 at=44 role=fsw plane=4 name="Pod 2 fabric switch, plane 4" model=fabric-switch
@@ -131,11 +131,11 @@ dc B2 name="Building 2" site="Campus North, building 2" company="Larkspan Cloud"
         node RPP-T04 role=rpp feed=B name="RPP T04, feed B" grid=T04
         rack [05..08] id=S{id} name=DH2-S{id} grid=S{id} u=48 +storage
           node rsw at=48 role=rsw model=rack-switch
-          node [01..03x2] id=head{i} at={id} role=storage-head model=storage-head-2u
-          node [05..33x4] id=jbod{i} at={id} role=jbod model=jbod-4u-60
+          node [01..03x2] id=head{i} at={id} role=storage-head name={rack}head{i} model=storage-head-2u
+          node [05..33x4] id=jbod{i} at={id} role=jbod name={rack}jbod{i} model=jbod-4u-60
         rack [09..29] id=S{id} name=DH2-S{id} grid=S{id} u=48 +compute
           node rsw at=48 role=rsw model=rack-switch
-          node [01..39x2] id=srv{i:2} at={id} role=server model=compute-2u
+          node [01..39x2] id=srv{i:2} at={id} role=server name={rack}srv{i:2} model=compute-2u
         rack S30 name=DH2-S30 grid=S30 u=48 +network label="Pod 3 fabric, planes 1 and 2"
           node fsw1 at=40 role=fsw plane=1 name="Pod 3 fabric switch, plane 1" model=fabric-switch
           node fsw2 at=44 role=fsw plane=2 name="Pod 3 fabric switch, plane 2" model=fabric-switch
@@ -144,11 +144,11 @@ dc B2 name="Building 2" site="Campus North, building 2" company="Larkspan Cloud"
         node RPP-W04 role=rpp feed=B name="RPP W04, feed B" grid=W04
         rack [05..08] id=X{id} name=DH2-X{id} grid=X{id} u=48 +storage
           node rsw at=48 role=rsw model=rack-switch
-          node [01..03x2] id=head{i} at={id} role=storage-head model=storage-head-2u
-          node [05..33x4] id=jbod{i} at={id} role=jbod model=jbod-4u-60
+          node [01..03x2] id=head{i} at={id} role=storage-head name={rack}head{i} model=storage-head-2u
+          node [05..33x4] id=jbod{i} at={id} role=jbod name={rack}jbod{i} model=jbod-4u-60
         rack [09..29] id=X{id} name=DH2-X{id} grid=X{id} u=48 +compute
           node rsw at=48 role=rsw model=rack-switch
-          node [01..39x2] id=srv{i:2} at={id} role=server model=compute-2u
+          node [01..39x2] id=srv{i:2} at={id} role=server name={rack}srv{i:2} model=compute-2u
         rack X30 name=DH2-X30 grid=X30 u=48 +network label="Pod 3 fabric, planes 3 and 4"
           node fsw3 at=40 role=fsw plane=3 name="Pod 3 fabric switch, plane 3" model=fabric-switch
           node fsw4 at=44 role=fsw plane=4 name="Pod 3 fabric switch, plane 4" model=fabric-switch
@@ -161,11 +161,11 @@ dc B2 name="Building 2" site="Campus North, building 2" company="Larkspan Cloud"
         node RPP-D61 role=rpp feed=B name="RPP D61, feed B" grid=D61
         rack [57..60] id=C{id} name=DH2-C{id} grid=C{id} u=48 +storage
           node rsw at=48 role=rsw model=rack-switch
-          node [01..03x2] id=head{i} at={id} role=storage-head model=storage-head-2u
-          node [05..33x4] id=jbod{i} at={id} role=jbod model=jbod-4u-60
+          node [01..03x2] id=head{i} at={id} role=storage-head name={rack}head{i} model=storage-head-2u
+          node [05..33x4] id=jbod{i} at={id} role=jbod name={rack}jbod{i} model=jbod-4u-60
         rack [36..56] id=C{id} name=DH2-C{id} grid=C{id} u=48 +compute
           node rsw at=48 role=rsw model=rack-switch
-          node [01..39x2] id=srv{i:2} at={id} role=server model=compute-2u
+          node [01..39x2] id=srv{i:2} at={id} role=server name={rack}srv{i:2} model=compute-2u
         rack C35 name=DH2-C35 grid=C35 u=48 +network label="Pod 4 fabric, planes 1 and 2"
           node fsw1 at=40 role=fsw plane=1 name="Pod 4 fabric switch, plane 1" model=fabric-switch
           node fsw2 at=44 role=fsw plane=2 name="Pod 4 fabric switch, plane 2" model=fabric-switch
@@ -174,11 +174,11 @@ dc B2 name="Building 2" site="Campus North, building 2" company="Larkspan Cloud"
         node RPP-G61 role=rpp feed=B name="RPP G61, feed B" grid=G61
         rack [57..60] id=H{id} name=DH2-H{id} grid=H{id} u=48 +storage
           node rsw at=48 role=rsw model=rack-switch
-          node [01..03x2] id=head{i} at={id} role=storage-head model=storage-head-2u
-          node [05..33x4] id=jbod{i} at={id} role=jbod model=jbod-4u-60
+          node [01..03x2] id=head{i} at={id} role=storage-head name={rack}head{i} model=storage-head-2u
+          node [05..33x4] id=jbod{i} at={id} role=jbod name={rack}jbod{i} model=jbod-4u-60
         rack [36..56] id=H{id} name=DH2-H{id} grid=H{id} u=48 +compute
           node rsw at=48 role=rsw model=rack-switch
-          node [01..39x2] id=srv{i:2} at={id} role=server model=compute-2u
+          node [01..39x2] id=srv{i:2} at={id} role=server name={rack}srv{i:2} model=compute-2u
         rack H35 name=DH2-H35 grid=H35 u=48 +network label="Pod 4 fabric, planes 3 and 4"
           node fsw3 at=40 role=fsw plane=3 name="Pod 4 fabric switch, plane 3" model=fabric-switch
           node fsw4 at=44 role=fsw plane=4 name="Pod 4 fabric switch, plane 4" model=fabric-switch
@@ -191,11 +191,11 @@ dc B2 name="Building 2" site="Campus North, building 2" company="Larkspan Cloud"
         node RPP-L61 role=rpp feed=B name="RPP L61, feed B" grid=L61
         rack [57..60] id=K{id} name=DH2-K{id} grid=K{id} u=48 +storage
           node rsw at=48 role=rsw model=rack-switch
-          node [01..03x2] id=head{i} at={id} role=storage-head model=storage-head-2u
-          node [05..33x4] id=jbod{i} at={id} role=jbod model=jbod-4u-60
+          node [01..03x2] id=head{i} at={id} role=storage-head name={rack}head{i} model=storage-head-2u
+          node [05..33x4] id=jbod{i} at={id} role=jbod name={rack}jbod{i} model=jbod-4u-60
         rack [36..56] id=K{id} name=DH2-K{id} grid=K{id} u=48 +compute
           node rsw at=48 role=rsw model=rack-switch
-          node [01..39x2] id=srv{i:2} at={id} role=server model=compute-2u
+          node [01..39x2] id=srv{i:2} at={id} role=server name={rack}srv{i:2} model=compute-2u
         rack K35 name=DH2-K35 grid=K35 u=48 +network label="Pod 5 fabric, planes 1 and 2"
           node fsw1 at=40 role=fsw plane=1 name="Pod 5 fabric switch, plane 1" model=fabric-switch
           node fsw2 at=44 role=fsw plane=2 name="Pod 5 fabric switch, plane 2" model=fabric-switch
@@ -204,11 +204,11 @@ dc B2 name="Building 2" site="Campus North, building 2" company="Larkspan Cloud"
         node RPP-O61 role=rpp feed=B name="RPP O61, feed B" grid=O61
         rack [57..60] id=P{id} name=DH2-P{id} grid=P{id} u=48 +storage
           node rsw at=48 role=rsw model=rack-switch
-          node [01..03x2] id=head{i} at={id} role=storage-head model=storage-head-2u
-          node [05..33x4] id=jbod{i} at={id} role=jbod model=jbod-4u-60
+          node [01..03x2] id=head{i} at={id} role=storage-head name={rack}head{i} model=storage-head-2u
+          node [05..33x4] id=jbod{i} at={id} role=jbod name={rack}jbod{i} model=jbod-4u-60
         rack [36..56] id=P{id} name=DH2-P{id} grid=P{id} u=48 +compute
           node rsw at=48 role=rsw model=rack-switch
-          node [01..39x2] id=srv{i:2} at={id} role=server model=compute-2u
+          node [01..39x2] id=srv{i:2} at={id} role=server name={rack}srv{i:2} model=compute-2u
         rack P35 name=DH2-P35 grid=P35 u=48 +network label="Pod 5 fabric, planes 3 and 4"
           node fsw3 at=40 role=fsw plane=3 name="Pod 5 fabric switch, plane 3" model=fabric-switch
           node fsw4 at=44 role=fsw plane=4 name="Pod 5 fabric switch, plane 4" model=fabric-switch
@@ -221,11 +221,11 @@ dc B2 name="Building 2" site="Campus North, building 2" company="Larkspan Cloud"
         node RPP-T61 role=rpp feed=B name="RPP T61, feed B" grid=T61
         rack [57..60] id=S{id} name=DH2-S{id} grid=S{id} u=48 +storage
           node rsw at=48 role=rsw model=rack-switch
-          node [01..03x2] id=head{i} at={id} role=storage-head model=storage-head-2u
-          node [05..33x4] id=jbod{i} at={id} role=jbod model=jbod-4u-60
+          node [01..03x2] id=head{i} at={id} role=storage-head name={rack}head{i} model=storage-head-2u
+          node [05..33x4] id=jbod{i} at={id} role=jbod name={rack}jbod{i} model=jbod-4u-60
         rack [36..56] id=S{id} name=DH2-S{id} grid=S{id} u=48 +compute
           node rsw at=48 role=rsw model=rack-switch
-          node [01..39x2] id=srv{i:2} at={id} role=server model=compute-2u
+          node [01..39x2] id=srv{i:2} at={id} role=server name={rack}srv{i:2} model=compute-2u
         rack S35 name=DH2-S35 grid=S35 u=48 +network label="Pod 6 fabric, planes 1 and 2"
           node fsw1 at=40 role=fsw plane=1 name="Pod 6 fabric switch, plane 1" model=fabric-switch
           node fsw2 at=44 role=fsw plane=2 name="Pod 6 fabric switch, plane 2" model=fabric-switch
@@ -234,11 +234,11 @@ dc B2 name="Building 2" site="Campus North, building 2" company="Larkspan Cloud"
         node RPP-W61 role=rpp feed=B name="RPP W61, feed B" grid=W61
         rack [57..60] id=X{id} name=DH2-X{id} grid=X{id} u=48 +storage
           node rsw at=48 role=rsw model=rack-switch
-          node [01..03x2] id=head{i} at={id} role=storage-head model=storage-head-2u
-          node [05..33x4] id=jbod{i} at={id} role=jbod model=jbod-4u-60
+          node [01..03x2] id=head{i} at={id} role=storage-head name={rack}head{i} model=storage-head-2u
+          node [05..33x4] id=jbod{i} at={id} role=jbod name={rack}jbod{i} model=jbod-4u-60
         rack [36..56] id=X{id} name=DH2-X{id} grid=X{id} u=48 +compute
           node rsw at=48 role=rsw model=rack-switch
-          node [01..39x2] id=srv{i:2} at={id} role=server model=compute-2u
+          node [01..39x2] id=srv{i:2} at={id} role=server name={rack}srv{i:2} model=compute-2u
         rack X35 name=DH2-X35 grid=X35 u=48 +network label="Pod 6 fabric, planes 3 and 4"
           node fsw3 at=40 role=fsw plane=3 name="Pod 6 fabric switch, plane 3" model=fabric-switch
           node fsw4 at=44 role=fsw plane=4 name="Pod 6 fabric switch, plane 4" model=fabric-switch
@@ -260,6 +260,9 @@ dc B2 name="Building 2" site="Campus North, building 2" company="Larkspan Cloud"
         node [36..44x8] id=er{seq} seq=edge at={id} role=edge name="Edge router {seq}" model=edge-router
 
 # ---- networks ------------------------------------------------------------
+# Every rack has a srv01, a head1 and a jbod1, so each is named for its rack
+# (C09srv01, C05head1): the load tools know hosts only by name. The rack
+# ids are the hall's own grid squares, so no two racks share one.
 
 net server label="Servers to rack switch, 25G"  color=#4fa3ff gbps=25
 net sas    label="Storage shelves, SAS"         color=#c58af9 gbps=12

@@ -12,6 +12,52 @@ command-line tools**. A file that loads today loads on every later 1.x. The
 JavaScript modules are internal: they are read, forked and patched freely, but
 their shapes are not a promise.
 
+## 3.3.1 — 2026-12-10
+
+DV-047: **every example can be load-tested.** The load generator's run files
+(mx, iperf-orchestrator, netmesh) and the dcprobe panel's `hosts.txt` were
+refused on seven example floors, `examples/mx/floor.dc` among them, with
+"two hosts are both called ...": the tools know hosts only by name, and those
+floors had servers that shared one. The rule stays; the examples now keep it.
+
+- **The examples:** each server now has a name of its own. Paths are
+  unchanged, apart from Hall 2's racks on the mx floor, and so is every
+  result: every results file that ships with a layout still lands every
+  reading on one element.
+  - `mx/floor.dc`: Hall 2 numbers its racks through the hall, r01-r04 in row
+    A and r05-r08 in row B, as Hall 1 does. It used to number them again in
+    row B, so `wr02r01u01` was in both rows. Row B's racks are now
+    `wr02/B/r05` to `r08`.
+  - `small.dc` and `mega.dc`: `name={room}-{row}-{rack}-{id}`, so
+    `DH1-A-R01-u05` and `H01-C-R05-u01`. Racks there are numbered again in
+    every row and every hall. `mega.dc` is still 75 lines, with its servers
+    on line 33; the names add about a sixth to its parse time.
+  - `splice.dc`: `name={row}-{rack}-{id}` (`A-R01-u05`).
+  - `dual-plane.dc`: `name={rack}{id}` (`R01s1`).
+  - `gallery/hyperscale`: each server, storage head and shelf named for its
+    rack (`C09srv01`, `C05head1`, `C05jbod1`).
+  - `gallery/colocation`: the servers and storage arrays named for their
+    racks (`E04srv01`, `H03arr`), and the cross-connects marked
+    `traffic=no`. Their patch panels are passive and cabled to nothing in a
+    cage, so they are no longer taken for hosts.
+  - The longer names are drawn on the plan in place of the short ids.
+- **The refusal says where, and what would work.** It names the paths of the
+  hosts that share a name and how many names are shared, and suggests the
+  fewest levels whose ids tell them apart in that layout:
+  `40 hosts are all called u01 (IAD1/DH1/A/R01/u01, IAD1/DH1/A/R02/u01, …),
+  and 39 more names are shared: ... (name={room}{row}{rack}{id} tells all
+  1,040 apart)`. It used to suggest `name={rack}{id}` whatever the layout,
+  which still clashes where racks are numbered again in every row.
+- **Tests:** every example with hosts is held to the rule, so the next one is
+  too. Five gallery floors (`ai-cluster`, `edge`, `enterprise`, `hpc`,
+  `single-rack`) are listed as exceptions: they name their machines in words
+  ("Database server 1"), which no tool takes, and are refused for that, never
+  for a clash. The mx floor is checked end to end: all three tools' files
+  and dcprobe's, with Hall 2's two rows told apart. Every results file that
+  ships with a layout is checked to bind with nothing unmatched or ambiguous.
+- `README.md`: "Names must tell the hosts apart" says what the refusal now
+  gives, and why the examples join the levels with `-`.
+
 ## 3.3.0 — 2026-12-10
 
 DV-044: **the viewer takes on the project site's drawing-sheet look**, as the

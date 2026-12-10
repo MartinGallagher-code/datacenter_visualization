@@ -15,16 +15,18 @@
 
 dc SPL name="Spliced racks"
 
+  # Both rows number their racks from R01, so each server's name carries its
+  # row as well (A-R01-u05): the load tools know hosts only by name.
   room DH1 name="Data Hall 1"
     row A
       rack R[01..04] u=24
         node tor at=24 role=tor +switch
-        node u[01..16] role=server +x86
+        node u[01..16] role=server name={row}-{rack}-{id} +x86
     row B
       # 2U servers, 18 of them: the last run is two, still spliced.
       rack R[01..02] u=42
         node tor at=42 role=tor +switch
-        node u[01..18] u=2 role=server +gpu
+        node u[01..18] u=2 role=server name={row}-{rack}-{id} +gpu
 
   room MDF name="Meet-Me Room" +network
     row S1

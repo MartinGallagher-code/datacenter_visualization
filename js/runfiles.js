@@ -112,16 +112,74 @@ export function runPairs(flows, rate, isOut = () => false) {
   return { pairs: list, hosts, dropped, sized, bits };
 }
 
-/** Why these hosts cannot go into a tool's files, or '' when they can. */
+// The names every line has, which a container's kind never takes over: the
+// parser's own, so a kind called `path` is not {path} on the lines below it.
+const BUILT_IN = new Set(['id', 'i', 'i0', 'n', 'seq', 'kind', 'parent', 'path']);
+
+/** The placeholders a host's line has for what it sits in: kind -> id, nearest first, as `{rack}` names the nearest rack. */
+function placesOf(el) {
+  const ids = new Map();
+  for (let p = el.parent; p; p = p.parent) if (!BUILT_IN.has(p.kind) && !ids.has(p.kind)) ids.set(p.kind, p.id);
+  return ids;
+}
+
+/**
+ * The name= that gives each of these hosts a name of its own: the ids of the
+ * fewest containers above it, nearest first -- {rack}{id}, then
+ * {row}{rack}{id}, ... -- before its own, clear of every name in `taken` and
+ * one the tools can take. '' when no pattern of the kinds they all sit in
+ * tells them apart. A fixed {rack}{id} does not: where racks are numbered
+ * again in every row, R01u01 is in every row.
+ */
+export function apartPattern(hosts, taken = new Set()) {
+  if (!hosts.length) return '';
+  const places = hosts.map(placesOf);
+  const kinds = [...places[0].keys()].filter((kind) => places.every((p) => p.has(kind)));
+  for (let n = 1; n <= kinds.length; n++) {
+    const use = kinds.slice(0, n).reverse();
+    const names = new Set(taken);
+    const apart = hosts.every((el, i) => {
+      const name = use.map((kind) => places[i].get(kind)).join('') + el.id;
+      if (names.has(name) || !TOKEN.test(name)) return false;
+      names.add(name);
+      return true;
+    });
+    if (apart) return `name=${use.map((kind) => `{${kind}}`).join('')}{id}`;
+  }
+  return '';
+}
+
+/**
+ * Why these hosts cannot go into a tool's files, or '' when they can. Two
+ * hosts of one name would be one row and one column in mx's and netmesh's
+ * grids, so that is refused, with where they are and a name= that would
+ * tell them apart in this layout.
+ */
 export function runProblem(hosts) {
   if (hosts.length < 2) return 'the load needs two hosts or more to run';
-  const seen = new Map();
+  const byName = new Map();
   const bad = [];
   for (const el of hosts) {
     const { name, addr } = hostToken(el);
-    if (!TOKEN.test(name) || !TOKEN.test(addr)) bad.push(name);
-    else if (seen.has(name)) return `two hosts are both called ${name}: the tools tell hosts apart by name, so give each its own (name={rack}{id})`;
-    seen.set(name, el);
+    if (!TOKEN.test(name) || !TOKEN.test(addr)) { bad.push(name); continue; }
+    const same = byName.get(name);
+    if (same) same.push(el);
+    else byName.set(name, [el]);
+  }
+  const twins = [...byName].filter(([, els]) => els.length > 1);
+  if (twins.length) {
+    const [name, els] = twins[0];
+    const clashing = twins.flatMap(([, list]) => list);
+    const taken = new Set([...byName].filter(([, list]) => list.length === 1).map(([one]) => one));
+    const pattern = apartPattern(clashing, taken);
+    const who = els.length === 2
+      ? `two hosts are both called ${name} (${els[0].path} and ${els[1].path})`
+      : `${els.length.toLocaleString()} hosts are all called ${name} (${els[0].path}, ${els[1].path}, …)`;
+    const more = twins.length === 1 ? '' : `, and ${(twins.length - 1).toLocaleString()} more name${twins.length === 2 ? ' is' : 's are'} shared`;
+    const fix = pattern
+      ? `${pattern} tells ${clashing.length === 2 ? 'the two' : `all ${clashing.length.toLocaleString()}`} apart`
+      : 'with name=';
+    return `${who}${more}: the tools tell hosts apart by name, so give each its own (${fix})`;
   }
   if (bad.length) {
     return `${bad.length === 1 ? 'a host’s name or addr=' : `${bad.length} hosts’ names or addr=`} the tools cannot take `

@@ -10,21 +10,27 @@ dc IAD1 name="Acme IAD1" +prod region=us-east tier=3
   room DH1 name="Data Hall 1" cols=2 +hall-a
 
     # 4 rows x 6 racks x (1 switch + 20 servers) = 504 elements from 5 lines.
+    #
+    # name= gives every server a name of its own, built from where it is:
+    # DH1-A-R01-u05 is hall DH1, row A, rack R01, slot u05. Rack numbers
+    # start again in every row and both halls, so the bare id (u05) is in
+    # forty racks, and the load tools -- which know hosts only by name --
+    # could not tell them apart. The path (DH1/A/R01/u05) still finds each.
     row A..D +compute
       rack R[01..06] u=42 +standard
         node tor at=42 role=tor +switch model=sn3700
-        node u[01..20] role=server +x86 +gpu model=hgx-h100 cpu=epyc-9654
+        node u[01..20] role=server name={room}-{row}-{rack}-{id} +x86 +gpu model=hgx-h100 cpu=epyc-9654
 
     row E..F +storage
       rack R[01..04] u=42
         node tor at=42 role=tor +switch
-        node d[01..10] u=4 role=server +storage model=jbod-90 disks=90
+        node d[01..10] u=4 role=server name={room}-{row}-{rack}-{id} +storage model=jbod-90 disks=90
 
   room DH2 name="Data Hall 2" +hall-b
     row A..B +compute
       rack R[01..08]
         node tor at=42 role=tor +switch
-        node u[01..30] role=server +x86 model=r7625
+        node u[01..30] role=server name={room}-{row}-{rack}-{id} +x86 model=r7625
 
   room MDF name="Meet-Me Room" +network
     row S1

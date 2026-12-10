@@ -41,7 +41,9 @@ dc LAB name="Dual-plane fabric" cols=1
         rack [1..2] id=R{seq:2} u=24
           node tora at=24 role=tor nic=a +switch
           node torb at=23 role=tor nic=b +switch
-          node s[1..8] u=2 role=server +x86
+          # R01s1 .. R04s8: every rack has an s1, and the load tools know
+          # hosts only by name, so the name carries the rack.
+          node s[1..8] u=2 role=server +x86 name={rack}{id}
       row S
         rack S id=SP{seq} u=8
           node spine1 at=6 u=2 role=spine plane=1 +switch

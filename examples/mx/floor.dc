@@ -44,8 +44,12 @@ dc MX1 name="Acme MX1" region=us-east tier=3 +prod
         node d[01..08] u=4 role=server model=jbod-90 disks=90 name={room}{rack}{id} +storage
 
   room wr02 name="Hall 2" cols=2 +hall-b
+    # Numbered through the hall, as Hall 1 is: {seq} carries the count on
+    # from row A to row B, so the racks are r01-r04 and then r05-r08. Racks
+    # numbered again in every row would give row B's servers row A's names,
+    # and the load generator could not write them into any tool's files.
     row A..B +compute
-      rack r[01..04] u=42
+      rack [1..4] id=r{seq:2} u=42
         node tor at=42 role=tor model=sn3700 name={room}{rack}tor +switch,uplink
         # A stepped range: every other slot, for a half-populated hall.
         node u[01..12x2] role=server name={room}{rack}{id} +x86
