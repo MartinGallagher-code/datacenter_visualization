@@ -12,48 +12,69 @@ command-line tools**. A file that loads today loads on every later 1.x. The
 JavaScript modules are internal: they are read, forked and patched freely, but
 their shapes are not a promise.
 
-## 3.3.0 — 2026-12-09
+## 3.3.0 — 2026-12-10
 
-DV-044, first round: **a mock-up of the viewer's new look, for the owner to
-judge before the full restyle is built.** This version is on a draft pull
-request and is not meant to be merged as it stands. The viewer takes on the
-project site's drawing sheet: a blueprint marked up in yellow in dark, and
-drafting vellum marked up in red pencil in light. What every colour means
-(the overlay ramps and the pass, warn and fail verdicts) is unchanged, and
-so are the drawings Export plan makes.
+DV-044: **the viewer takes on the project site's drawing-sheet look**, as the
+owner approved it from a mock-up: a blueprint marked up in yellow in dark,
+and drafting vellum marked up in red pencil in light. Dark stays the
+default. What every colour means (the overlay ramps and the pass, warn and
+fail verdicts) is unchanged, and so are the drawings Export plan makes.
 
 - **The look:** new colours for both themes, in `css/app.css` and the
   canvas's `THEMES` in `js/render.js`, and the site's DIN-like lettering and
   monospace stacks (local fonts only, nothing fetched). Section headings are
   lettered, the fold arrows are in the mark-up colour, and checkboxes are
-  drawn as switches.
+  drawn as switches. Every panel ink is 4.5:1 or more on every surface it is
+  set on, in both looks, and the box `index.html` shows when the scripts did
+  not start takes the same colours.
 - **The top bar:** the layout's name as a title block; the filter as one
   wide field with its count beside the text, never over it, and its `/` key;
   Front and Plan as the two halves of a switch; Fit, Light or dark and
   Restart as icon buttons; Edit layout and Load files as the two main
-  buttons; hide non-matching, values, tiles and Export plan in a View menu.
-- **The empty sheet:** what the viewer is, where files go, and "Open an
-  example": the seven gallery layouts and the scale test, each a link that
-  opens it as a shared address would (`js/examples.js`). It goes as soon as a
-  layout loads, and while the editor is open.
+  buttons; hide non-matching, values, tiles and Export plan in a View menu,
+  whose button carries a dot while anything in it is changed from how the
+  viewer starts. Nothing in the bar overflows or overlaps from 1024 to
+  1920 pixels wide.
+- **The empty sheet:** what the viewer is, its version, Write one and Load
+  files, and "Open an example": the seven gallery layouts and the scale
+  test, each a link that opens it as a shared address would
+  (`js/examples.js`). It goes as soon as a layout loads, and while the
+  editor is open, and is back after Restart.
 - **The canvas:** a drafting grid on the sheet round the drawing that pans
   and zooms with it, cleared under the layout itself so a floor reads as it
-  did; racks and floor devices big enough on screen drawn with rounded
-  corners, a soft shadow and a lit top edge, their readings still flat in
-  their ramp's colour; every box edged in the sheet's rule colour; aisles
-  outlined as panels, their names as see-through as before; a rack from the
-  front given a body of its own, so the floor between racks still shows; the
-  selection ringed with a soft glow, in white on the blueprint and in ink on
-  vellum, apart from the mark-up colour.
-- **Names from above** fit their tiles: the part of a name that tells it from
-  the others in its room (`P150_56` among `AI_HC_42_…`), sized to the tile,
-  instead of a large name cut to `AI_H…`.
-
-Still to come in DV-044, after the owner's verdict on the mock-up: the
-browser suite's tests of the top bar and the theme brought up to date one by
-one, the contrast, overlay-legibility and nothing-fetched tests, timings on
-`mega.dc` before and after, keyboard focus checked on every new control, the
-README's "The viewer" section, and the site's captions.
+  did; racks and floor devices at least 24 pixels across drawn with rounded
+  corners, a soft shadow and a lit top edge, smaller ones flat as before;
+  every box edged in the sheet's rule colour, which is what sets the darkest
+  ramp ends off the blueprint; aisles outlined as panels, their names as
+  see-through as before; a rack from the front given a body of its own, so
+  the floor between racks still shows; the selection ringed with a soft
+  glow outside the box, in white on the blueprint and in ink on vellum, so
+  a reading inside it keeps exactly its colour; and a stronger hover
+  outline, apart from the grey a skipped verdict is drawn in.
+- **Fit glides.** Fit, `f`, `0` and the panels' links to an element fly to
+  their view in 280 ms, the centre in a line and the zoom by equal ratios.
+  Under `prefers-reduced-motion`, or in a tab that is not showing, they jump
+  as before. A turn of the wheel or a drag while one flies stops it there,
+  and nothing is redrawn once it has landed.
+- **Names from above** fit their tiles: a name drops only the leading parts
+  it shares with another in its room (`P150_56` among `AI_HC_42_…`), and on
+  a tile too small for that it is the shortest end of the name no other
+  there ends with. No two come out the same: where dropping parts would
+  make two alike, each keeps a part more.
+- **The keyboard:** every control in the top bar, the View menu and the
+  empty sheet is reached by Tab, in the order it reads, with a focus ring.
+  Enter opens the View menu, Escape closes it and gives the focus back to
+  its button, and Tab out of it closes it too.
+- **Tests:** browser tests for the top bar at four widths, the empty sheet,
+  every example, the glide and reduced motion, a reading's colour under the
+  glow in both looks, and the keyboard; the browser suite now runs with
+  reduced motion, as a test of what is drawn wants it. Module tests for the
+  contrast of every panel ink, nothing fetched, the colours the viewer
+  shares with the project site, the overlay colours against the sheet, the
+  selection and hover against the verdicts and the accent, the examples,
+  and the plan names.
+- **The project site:** the plan picture's callouts point at the Front and
+  Plan switch and the View menu, and its caption says what is in the menu.
 
 ## 3.2.0 — 2026-12-09
 

@@ -64,9 +64,9 @@ export const SHOTS = [
     url: '?layout=examples/tiles.dc&view=plan',
     what: 'tiles.dc from above: hot and cold aisles, the cable tray, the door and the no-go strip',
     callouts: [
-      { n: 1, sel: '#btn-plan', at: 'bottom', dx: 10, dy: 120, label: 'Plan view' },
-      { n: 2, sel: '#opt-tiles-wrap', at: 'bottom', dx: -80, dy: 90, label: 'Tiles switch' },
-      { n: 3, sel: '#btn-export', at: 'bottom', dx: 110, dy: 90, label: 'Export plan' },
+      { n: 1, sel: '#btn-plan', at: 'bottom', dx: 10, dy: 120, label: 'Front and Plan' },
+      // The tiles switch and Export plan are in the View menu (DV-044).
+      { n: 2, sel: '#btn-view', at: 'bottom', dx: 40, dy: 110, label: 'View menu' },
     ],
   },
   {
