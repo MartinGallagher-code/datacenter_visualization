@@ -45,7 +45,7 @@ import { fitIn, pageBox, standingAt, standsText } from '../js/stand.js';
 import { routesBetween } from '../js/paths.js';
 import { elementsOnLines, lineAt, selectedLines } from '../js/lines.js';
 import {
-  Renderer, capacityWidth, changeColor, FINDING_COLORS, labelFigure, LOAD_COLORS, linkSummary, loadColor, setTheme, sharesLineage, spliceSummary, THEME,
+  Renderer, capacityWidth, changeColor, FINDING_COLORS, labelFigure, LOAD_COLORS, linkSummary, loadColor, planLabels, setTheme, sharesLineage, spliceSummary, THEME,
 } from '../js/render.js';
 import {
   betweenPicks, biggestChanges, bitRate, burstRisk, busiest, cableKeys, cablesOf, compareLoads, countersOf, devicesOf,
@@ -57,7 +57,8 @@ import {
 } from '../js/traffic.js';
 import { CURVE_REACH, FAN_GAP, LANE, SPLICE_W, distanceTo, piecesOf } from '../js/route.js';
 import { compileQuery, applyFilter } from '../js/filter.js';
-import { ramp, categoricalColor, colorFor, contrastInk } from '../js/palette.js';
+import { ramp, categoricalColor, colorFor, contrastInk, PALETTE_NAMES } from '../js/palette.js';
+import { EXAMPLES } from '../js/examples.js';
 import { referenceSnippets, suggestionsFor } from '../js/hints.js';
 import { VERSION } from '../js/version.js';
 import {
@@ -13650,6 +13651,205 @@ if (python.error) {
   const before = toSVG(floorPlan(hall, { date: '2026-12-04', file: 'tiles.dc' }));
   for (let line = 1; line <= hallText.split('\n').length; line++) elementsOnLines(hall, line);
   eq(toSVG(floorPlan(hall, { date: '2026-12-04', file: 'tiles.dc' })), before, 'Export plan: the same drawing after every line has been looked up');
+}
+
+// ------------------------------------------------------------------ the look (DV-044)
+// The drawing-sheet look, in both themes, read from the stylesheet and the
+// canvas's own colours: legible, nothing fetched, the overlays clear of the
+// sheet, and what the reader points at apart from every reading.
+{
+  const css = readFileSync(join(root, 'css/app.css'), 'utf8');
+  const tokensOf = (text, head) => {
+    const at = text.indexOf(`${head} {`);
+    ok(at >= 0, `${head} is in the stylesheet`);
+    const body = text.slice(at, text.indexOf('\n}', at));
+    return Object.fromEntries([...body.matchAll(/--([\w-]+):\s*([^;]+);/g)].map((m) => [m[1], m[2].trim()]));
+  };
+  const dark = tokensOf(css, ':root');
+  const lightOwn = tokensOf(css, ':root[data-theme="light"]');
+  const light = { ...dark, ...lightOwn };
+  const colourTokens = Object.keys(dark).filter((k) => /^(#|rgba?\()/.test(dark[k]));
+  eq(colourTokens.filter((k) => !(k in lightOwn)), [], 'every colour the dark look sets, the light look sets for itself');
+
+  const rgbOf = (c) => {
+    let m = /^#([0-9a-f]{3,8})$/i.exec(c.trim());
+    if (m) {
+      let b = m[1];
+      if (b.length <= 4) b = [...b].map((x) => x + x).join('');
+      return [0, 2, 4].map((k) => parseInt(b.slice(k, k + 2), 16)).concat(b.length === 8 ? parseInt(b.slice(6), 16) / 255 : 1);
+    }
+    m = /rgba?\(([^)]+)\)/.exec(c);
+    const p = m[1].split(',').map(Number);
+    return [p[0], p[1], p[2], p[3] ?? 1];
+  };
+  const onto = (c, under) => {
+    const [r, g, b, a] = rgbOf(c);
+    const u = rgbOf(under);
+    return [r * a + u[0] * (1 - a), g * a + u[1] * (1 - a), b * a + u[2] * (1 - a)];
+  };
+  const luminance = ([r, g, b]) => {
+    const f = (v) => { const s = v / 255; return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4; };
+    return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b);
+  };
+  const contrast = (a, b) => {
+    const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x);
+    return (hi + 0.05) / (lo + 0.05);
+  };
+  const lab = ([r, g, b]) => {
+    const f = (v) => { const s = v / 255; return s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4; };
+    const [R, G, B] = [f(r), f(g), f(b)];
+    const h = (t) => (t > 0.008856 ? Math.cbrt(t) : 7.787 * t + 16 / 116);
+    const X = h((0.4124 * R + 0.3576 * G + 0.1805 * B) / 0.95047);
+    const Y = h(0.2126 * R + 0.7152 * G + 0.0722 * B);
+    const Z = h((0.0193 * R + 0.1192 * G + 0.9505 * B) / 1.08883);
+    return [116 * Y - 16, 500 * (X - Y), 200 * (Y - Z)];
+  };
+  const apart = (a, b) => Math.hypot(...lab(a).map((v, i) => v - lab(b)[i]));
+  eq(Math.round(contrast([255, 255, 255], [0, 0, 0]) * 100) / 100, 21, 'contrast: white on black is 21:1, as WCAG has it');
+  eq(Math.round(contrast(rgbOf('#767676'), [255, 255, 255]) * 100) / 100, 4.54, 'and #767676 on white the familiar 4.54:1');
+
+  // Panel text: AA, 4.5:1, on every surface it is set on, in both looks.
+  const INKS = ['ink', 'ink-dim', 'ink-faint', 'head', 'accent-ink', 'ok-ink', 'warn-ink', 'bad-ink'];
+  const SURFACES = ['bg', 'panel', 'panel-2', 'field', 'paper', 'hover', 'hover-2', 'sel', 'pop-bg'];
+  const OWN = [['tag-ink', 'tag-bg'], ['tag-ink', 'tag-dim-bg'], ['warn-ink', 'warn-bg'], ['bad-ink', 'bad-bg'],
+    ['mark-ink', 'mark'], ['on-ink', 'on'], ['accent-ink', 'pop-bg']];
+  for (const [look, t] of [['dark', dark], ['light', light]]) {
+    const pairs = [...INKS.flatMap((i) => SURFACES.map((s) => [i, s])), ...OWN];
+    const low = pairs.map(([i, s]) => [i, s, contrast(onto(t[i], t[s]), rgbOf(t[s]))]).filter(([, , r]) => r < 4.5);
+    eq(low.map(([i, s, r]) => `${i} on ${s} ${r.toFixed(2)}:1`), [], `${look}: every panel ink is 4.5:1 or more on every surface (${pairs.length} pairs)`);
+  }
+
+  // Nothing fetched: no font file, CDN or request the viewer did not make before.
+  ok(!/@import|@font-face|url\(\s*['"]?(?:https?:)?\/\//i.test(css), 'app.css fetches nothing: no @import, no web font, no remote url()');
+  const html = readFileSync(join(root, 'index.html'), 'utf8');
+  ok(![...html.matchAll(/<(?:script|link|img|source|iframe)\b[^>]*\s(?:src|href|srcset)="(?:https?:)?\/\//gi)].length,
+     'index.html loads no script, stylesheet or picture from another site');
+  const scripts = readdirSync(join(root, 'js')).filter((f) => /\.m?js$/.test(f));
+  const remote = scripts.filter((f) => /\bimport\s*\(?\s*['"](?:https?:)?\/\/|\bfetch\(\s*['"`](?:https?:)?\/\/|new\s+(?:WebSocket|EventSource)\(/
+    .test(readFileSync(join(root, 'js', f), 'utf8')));
+  eq(remote, [], `none of the ${scripts.length} scripts imports or fetches from another site`);
+
+  // The fallback box index.html shows when the scripts did not start is
+  // drawn in the dark look's own colours, as written in the stylesheet.
+  const fallbacks = [...html.matchAll(/var\(--([\w-]+),\s*(#[0-9a-f]+)\)/gi)];
+  ok(fallbacks.length >= 3, `index.html's fallback box names its colours as tokens (${fallbacks.length})`);
+  eq(fallbacks.filter(([, k, v]) => dark[k] !== v).map(([, k, v]) => `${k} ${v} != ${dark[k]}`), [], 'each with the dark look\'s value as its fallback');
+
+  // The canvas and the page are one sheet: its ground is --paper and its
+  // ink the panels' ink, in each look; and the sheet is the project site's.
+  const site = readFileSync(join(root, 'site/site.css'), 'utf8');
+  const siteLight = tokensOf(site, ':root');
+  const siteDarkAt = site.indexOf('@media (prefers-color-scheme: dark)');
+  ok(siteDarkAt > 0, 'site.css has a dark sheet');
+  const siteDark = { ...siteLight, ...tokensOf(site.slice(siteDarkAt), ':root') };
+  const sameRgb = (a, b) => JSON.stringify(rgbOf(a).slice(0, 3)) === JSON.stringify(rgbOf(b).slice(0, 3));
+  for (const [look, t, s] of [['dark', dark, siteDark], ['light', light, siteLight]]) {
+    setTheme(look);
+    eq([THEME.bg, THEME.ink, THEME.inkDim], [t.paper, t.ink, t['ink-dim']], `${look}: the canvas is drawn on --paper, in --ink and --ink-dim`);
+    for (const [mine, theirs] of [['paper', 'paper'], ['ink', 'ink'], ['ink-dim', 'ink-2'], ['rule', 'rule'], ['mark', 'mark'], ['mark-ink', 'mark-ink'],
+      ['grid-minor', 'grid-minor'], ['grid-major', 'grid-major']]) {
+      eq(t[mine], s[theirs], `${look}: --${mine} is the project site's --${theirs}`);
+    }
+    // Its grid is the site's, a touch stronger for the major lines: the
+    // canvas draws them one pixel wide, where the site's are a CSS pixel.
+    ok(sameRgb(THEME.gridMinor, t['grid-minor']) && rgbOf(THEME.gridMinor)[3] === rgbOf(t['grid-minor'])[3], `${look}: the canvas's minor grid is --grid-minor`);
+    ok(sameRgb(THEME.gridMajor, t['grid-major']) && Math.abs(rgbOf(THEME.gridMajor)[3] - rgbOf(t['grid-major'])[3]) <= 0.011,
+       `${look}: and its major grid --grid-major, within a hundredth`);
+  }
+
+  // Every reading stays legible on the sheet. A ramp's two ends and every
+  // verdict colour stand clear of the ground a box is drawn on -- the sheet,
+  // a rack's body, an empty slot -- by their own colour or, where a ramp
+  // ends close to the sheet itself, by the rule-coloured edge round every
+  // box. The floor is 1.45:1 either way, which the gray ramp's black end on
+  // a dark rack sets: a box in any of them is seen, though the darkest ends
+  // are told from the sheet by their edge alone in dark.
+  const FLOOR = 1.45;
+  const VERDICTS = ['pass', 'warn', 'fail', 'crit', 'skip'];
+  for (const look of ['dark', 'light']) {
+    setTheme(look);
+    const fills = [
+      ...PALETTE_NAMES.flatMap((p) => [[`${p} low end`, ramp(p, 0)], [`${p} high end`, ramp(p, 1)]]),
+      ...VERDICTS.map((v) => [v, categoricalColor(v)]),
+    ];
+    const lost = [];
+    let worst = Infinity;
+    for (const ground of ['bg', 'rackBody', 'leafFill']) {
+      for (const [what, fill] of fills) {
+        const g = rgbOf(THEME[ground]);
+        const f = rgbOf(fill);
+        const edge = onto(THEME.leafStroke, fill);
+        const clear = Math.max(contrast(f, g), Math.min(contrast(edge, g), contrast(edge, f)));
+        worst = Math.min(worst, clear);
+        if (clear < FLOOR) lost.push(`${what} on ${ground} ${clear.toFixed(2)}:1`);
+      }
+    }
+    eq(lost, [], `${look}: every ramp's two ends and every verdict stand ${FLOOR}:1 or more clear of the sheet, a rack and an empty slot (worst ${worst.toFixed(2)}:1)`);
+  }
+
+  // What the reader points at is never taken for a reading or for the
+  // mark-up: the selection, the hover and the editor's highlight are each a
+  // colour apart (CIE76 ΔE 15 or more, as drawn on the sheet and on a rack)
+  // from the accent, every verdict and every finding, and from one another.
+  const APART = 15;
+  for (const [look, t] of [['dark', dark], ['light', light]]) {
+    setTheme(look);
+    const theirs = [['the accent', t.accent], ...VERDICTS.map((v) => [v, categoricalColor(v)]),
+      ...Object.entries(FINDING_COLORS).map(([k, c]) => [`finding ${k}`, c])];
+    const near = [];
+    for (const ground of ['bg', 'rackBody']) {
+      const drawn = ['selected', 'hover', 'lit'].map((k) => [k, onto(THEME[k], THEME[ground])]);
+      for (const [k, c] of drawn) {
+        for (const [what, o] of theirs) if (apart(c, rgbOf(o).slice(0, 3)) < APART) near.push(`${k}/${what} on ${ground}`);
+      }
+      drawn.forEach(([k, c], i) => drawn.slice(i + 1).forEach(([k2, c2]) => { if (apart(c, c2) < APART) near.push(`${k}/${k2} on ${ground}`); }));
+    }
+    eq(near, [], `${look}: the selection, the hover and the editor's highlight each stand apart from the accent, the verdicts, the findings and each other`);
+  }
+  setTheme('dark');
+
+  // The examples the empty sheet offers are all there to open.
+  eq(EXAMPLES.filter((ex) => [ex.layout, ex.results].filter(Boolean).some((p) => !existsSync(join(root, p)))).map((ex) => ex.name), [],
+     `every one of the ${EXAMPLES.length} examples on the welcome sheet is in the repository`);
+  eq(new Set(EXAMPLES.map((ex) => ex.layout)).size, EXAMPLES.length, 'and none is listed twice');
+  ok(EXAMPLES.every((ex) => /^examples\//.test(ex.layout) && !/\.\.|^\//.test(ex.layout)), 'each from examples/, beside the viewer');
+}
+
+// ------------------------------------------------------------------ plan names (DV-044)
+// From above, a name too long for its tile is written without the parts it
+// shares with the rest of the room, never as "…" where a shorter part of it
+// would do, and never the same as another's.
+{
+  const labels = (names) => planLabels(names).map((l) => l.name);
+  const tails = (names) => planLabels(names).map((l) => l.tail);
+  const TILE = ['AI_HC_42_P150_56', 'AI_HC_42_P151_57', 'AI_HC_42_Q150_62', 'AI_HC_42_R154_73'];
+  eq(labels(TILE), ['P150_56', 'P151_57', 'Q150_62', 'R154_73'], 'a hall\'s racks lose the AI_HC_42_ they all share');
+  eq(tails(TILE), ['56', '57', '62', '73'], 'and each, at a squeeze, is the end no other ends with');
+  eq(labels(['A_1_x', 'A_1_y', 'B_2_x', 'B_2_y']), ['1_x', '1_y', '2_x', '2_y'], 'two that would both be x keep a part more, and stay apart');
+  eq(labels(['rack-01', 'rack-02']), ['01', '02'], 'cut at a hyphen');
+  eq(planLabels(['a.b', 'a.b.c']), [{ name: 'b', tail: 'b' }, { name: 'b.c', tail: 'c' }], 'and at a dot: a name that is another\'s start keeps all it has');
+  eq(labels(['solo']), ['solo'], 'a name with nothing in common is left whole');
+  eq(labels(['ups-a', 'crac 1', 'crac 2']), ['ups-a', '1', '2'], 'and at a space');
+  // Whatever the names, unique names give unique labels and unique tails,
+  // each the end of the name it stands for.
+  let seed = 7;
+  const rnd = (n) => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed % n; };
+  let bad = 0;
+  for (let round = 0; round < 300; round++) {
+    const set = new Set();
+    const count = 2 + rnd(12);
+    while (set.size < count) {
+      const parts = 1 + rnd(4);
+      set.add(Array.from({ length: parts }, () => ['A', 'B', 'x', '1', '01', 'HC'][rnd(6)]).join(['_', '-', '.', '/'][rnd(4)]));
+    }
+    const names = [...set];
+    const got = planLabels(names);
+    const okHere = new Set(got.map((l) => l.name)).size === names.length
+      && new Set(got.map((l) => l.tail)).size === names.length
+      && got.every((l, i) => names[i].endsWith(l.name) && names[i].endsWith(l.tail) && l.tail.length <= l.name.length);
+    if (!okHere) bad++;
+  }
+  eq(bad, 0, 'over 300 rooms of made-up names, every label and every tail is unique, and the end of its own name');
 }
 
 // ------------------------------------------------------------------ the project site

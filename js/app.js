@@ -32,6 +32,8 @@ import {
 } from './traffic.js';
 import { layoutSha, modelBlock, readStamp, runStamp } from './stamp.js';
 import { VERSION } from './version.js';
+import { EXAMPLES, exampleHref } from './examples.js';
+import { ICONS } from './icons.js';
 import { foldPanel, makeFold, onFoldChange, panelFolded, setFolded } from './fold.js';
 import { AREA_PORT_STEP, bindProblem, hostToken, mxSizes, RUN_BUILDERS, RUN_PORTS, RUN_LABELS, runProblem, tcpPayloadShare } from './runfiles.js';
 import { PROBE_TESTS, probeFiles, probeSummary } from './probe.js';
@@ -579,7 +581,11 @@ function syncPlanButton() {
     $('opt-tiles').checked = state.tiles;
   }
   button.hidden = !tiles || !state.tiles;
-  button.textContent = state.plan ? 'Front view' : 'Plan view';
+  // Drawn as the two halves of a switch (DV-044), the view in force lit; to
+  // a screen reader, the one button it always was, named for what it does.
+  button.innerHTML = `<span class="seg-front" data-view="front">${ICONS.front}Front</span>`
+    + `<span class="seg-plan" data-view="plan">${ICONS.plan}Plan</span>`;
+  button.setAttribute('aria-label', state.plan ? 'Front view' : 'Plan view');
   button.setAttribute('aria-pressed', String(state.plan));
   button.title = state.plan
     ? 'Draw the tile rooms from the front again, each rack with its devices in their slots (P)'
@@ -1262,7 +1268,7 @@ const actions = {
 
   focus(node) {
     state.selected = node;
-    renderer.fit(node);
+    renderer.fit(node, { glide: true });
     refreshPanels();
     invalidate();
   },
@@ -2317,6 +2323,8 @@ function loadLayoutText(text, { keepCamera = false, name = '', generated = false
   const named = state.model.all.length ? state.model.title : 'Datacenter Layout Viewer';
   $('title').textContent = named;
   document.title = state.model.all.length ? `${named} — Layout Viewer` : named;
+  // The empty sheet's welcome (DV-044) is there until a layout is.
+  $('welcome').hidden = state.model.all.length > 0;
 
   if (state.model.all.length > AUTO_COLLAPSE_ABOVE) setCollapseAtKind('rack');
   rebindOverlays();
@@ -3964,6 +3972,12 @@ $('btn-export').addEventListener('change', (e) => {
   const format = menu.value;
   menu.value = '';
   if (format !== 'dxf' && format !== 'pdf' && format !== 'svg') return;
+  // A choice made, the View menu it is in closes (DV-044), the focus back
+  // on the button that opened it.
+  if (!$('view-pop').hidden) {
+    setViewMenu(false);
+    $('btn-view').focus();
+  }
   try {
     const plan = floorPlan(state.model, { date: today(), file: state.layoutName || '' });
     const files = format === 'dxf' ? [[planFileName(plan, state.model, 'dxf'), toDXF(plan), 'application/dxf']]
@@ -3995,7 +4009,8 @@ function applyTheme(name) {
   const which = setTheme(name);
   if (which === 'light') document.documentElement.dataset.theme = 'light';
   else delete document.documentElement.dataset.theme;
-  $('btn-theme').textContent = which === 'light' ? 'Dark' : 'Light';
+  // The icon of the look it offers (DV-044), and its name for a screen reader.
+  $('btn-theme').innerHTML = `${which === 'light' ? ICONS.moon : ICONS.sun}<span class="sr">${which === 'light' ? 'Dark' : 'Light'}</span>`;
   $('btn-theme').title = `${which === 'light' ? 'Dark' : 'Light'}: the panels and the floor plan both, kept for next time`;
   return which;
 }
@@ -4201,8 +4216,14 @@ syncFoldAll();
 $('filter').addEventListener('input', debounce(() => refresh(), 140));
 $('opt-hide').addEventListener('change', (e) => { state.hideUnmatched = e.target.checked; refresh(); });
 $('opt-values').addEventListener('change', (e) => { state.showValues = e.target.checked; invalidate(); });
-$('btn-fit').addEventListener('click', () => { renderer.fit(); invalidate(); });
-$('btn-plan').addEventListener('click', () => actions.setPlan(!state.plan));
+$('btn-fit').addEventListener('click', () => { renderer.fit(null, { glide: true }); invalidate(); });
+// A click on the half that is already in force leaves it be; anywhere else
+// on the switch, and Enter or Space on it, turns the view (DV-044).
+$('btn-plan').addEventListener('click', (e) => {
+  const half = e.target.closest && e.target.closest('[data-view]');
+  if (half && (half.dataset.view === 'plan') === state.plan) return;
+  actions.setPlan(!state.plan);
+});
 $('opt-tiles').addEventListener('change', (e) => actions.setTiles(e.target.checked));
 $('btn-load').addEventListener('click', () => pickFiles());
 $('notices-btn').addEventListener('click', () => actions.toggleNotices());
@@ -4342,6 +4363,56 @@ canvas.addEventListener('pointerleave', () => {
   invalidate();
 });
 
+// ---------------------------------------------------------------- view menu
+// What is drawn on the sheet, and Export plan (DV-044): out of the top bar
+// until wanted. It closes on a click anywhere else, and on Escape.
+
+function setViewMenu(open) {
+  $('view-pop').hidden = !open;
+  $('btn-view').setAttribute('aria-expanded', String(open));
+}
+$('btn-view').addEventListener('click', () => setViewMenu($('view-pop').hidden));
+document.addEventListener('pointerdown', (e) => {
+  if (!$('view-pop').hidden && !$('view-menu').contains(e.target)) setViewMenu(false);
+});
+$('view-menu').addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape' || $('view-pop').hidden) return;
+  e.stopPropagation();
+  setViewMenu(false);
+  $('btn-view').focus();
+});
+// Tabbed out of, it closes, as a click elsewhere closes it.
+$('view-menu').addEventListener('focusout', (e) => {
+  if (!$('view-pop').hidden && e.relatedTarget && !$('view-menu').contains(e.relatedTarget)) setViewMenu(false);
+});
+// While it is closed, the View button says whether anything in it is not as
+// it starts -- non-matching hidden, values off, tiles off -- with a dot.
+function syncViewDot() {
+  const changed = $('opt-hide').checked || !$('opt-values').checked
+    || (!$('opt-tiles-wrap').hidden && !$('opt-tiles').checked);
+  const button = $('btn-view');
+  if (button.classList.contains('changed') === changed) return;
+  button.classList.toggle('changed', changed);
+  button.setAttribute('aria-label', changed ? 'View (changed)' : 'View');
+}
+
+// ------------------------------------------------------------------ welcome
+// The empty sheet (DV-044): the examples, each a link that opens it as a
+// shared address would, and the two ways to start that the top bar offers.
+
+{
+  const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  $('welcome-examples').innerHTML = EXAMPLES.map((ex, i) => `<li><a class="example" href="${esc(exampleHref(ex))}">`
+    + `<span class="example-n" aria-hidden="true">${i + 1}</span>`
+    + `<span class="example-name">${esc(ex.name)}</span>`
+    + `<span class="example-what">${esc(ex.what)}</span>`
+    + `<span class="example-size">${esc(ex.size)}${ex.results ? '<span class="example-res">+ results</span>' : ''}</span></a></li>`).join('');
+  $('welcome-version').textContent = VERSION;
+  for (const b of document.querySelectorAll('[data-welcome]')) {
+    b.addEventListener('click', () => $(b.dataset.welcome === 'load' ? 'btn-load' : 'btn-edit').click());
+  }
+}
+
 window.addEventListener('keydown', (e) => {
   // Every shortcut here is a bare key, so a chord belongs to the browser.
   // Taking them too meant one keypress did two things: Ctrl+F opened Find
@@ -4359,8 +4430,8 @@ window.addEventListener('keydown', (e) => {
   }
   const cx = canvas.clientWidth / 2;
   const cy = canvas.clientHeight / 2;
-  if (e.key === 'f') { renderer.fit(state.selected); invalidate(); }
-  else if (e.key === '0') { renderer.fit(); invalidate(); }
+  if (e.key === 'f') { renderer.fit(state.selected, { glide: true }); invalidate(); }
+  else if (e.key === '0') { renderer.fit(null, { glide: true }); invalidate(); }
   else if (e.key === '+' || e.key === '=') { renderer.zoomAt(cx, cy, 1.25); invalidate(); }
   else if (e.key === '-') { renderer.zoomAt(cx, cy, 0.8); invalidate(); }
   else if (e.key === 'Escape') {
@@ -4523,9 +4594,12 @@ function placeTooltip(lines, x, y) {
 
 // ----------------------------------------------------------------- main loop
 
-function frame() {
+function frame(now) {
+  // A camera glide (DV-044) draws a frame a step; landed, nothing more.
+  if (renderer.stepFlight(now ?? performance.now())) needsDraw = true;
   if (needsDraw) {
     needsDraw = false;
+    syncViewDot();
     renderer.draw();
     $('statusinfo').textContent =
       `${state.model.all.length.toLocaleString()} elements · ${renderer.stats.drawn.toLocaleString()} drawn · ` +

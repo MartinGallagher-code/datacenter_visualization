@@ -8,39 +8,56 @@ SPDX-FileCopyrightText: 2026 Martin J. Gallagher
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Datacenter Layout Viewer</title>
-<link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 16 16%22><rect width=%2216%22 height=%2216%22 rx=%223%22 fill=%22%234fa3ff%22/><rect x=%223%22 y=%223%22 width=%2210%22 height=%222.6%22 fill=%22%230d1117%22/><rect x=%223%22 y=%226.7%22 width=%2210%22 height=%222.6%22 fill=%22%230d1117%22/><rect x=%223%22 y=%2210.4%22 width=%2210%22 height=%222.6%22 fill=%22%230d1117%22/></svg>">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 16 16%22><rect width=%2216%22 height=%2216%22 rx=%223%22 fill=%22%23ffc94d%22/><rect x=%223%22 y=%223%22 width=%2210%22 height=%222.6%22 fill=%22%230f2238%22/><rect x=%223%22 y=%226.7%22 width=%2210%22 height=%222.6%22 fill=%22%230f2238%22/><rect x=%223%22 y=%2210.4%22 width=%2210%22 height=%222.6%22 fill=%22%230f2238%22/></svg>">
 <link rel="stylesheet" href="css/app.css">
 </head>
 <body>
 
 <header id="topbar">
+  <!-- The brand as a drawing's title block: the mark, the layout's name,
+       and what this is (DV-044). -->
   <div class="brand">
-    <span class="logo"></span>
-    <span id="title">Datacenter Layout Viewer</span>
+    <span class="logo" aria-hidden="true"><svg viewBox="0 0 26 26"><rect x="1.5" y="1.5" width="23" height="23" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.6"/><rect x="6.5" y="6" width="13" height="3" rx="0.6" fill="currentColor"/><rect x="6.5" y="11.5" width="13" height="3" rx="0.6" fill="currentColor"/><rect x="6.5" y="17" width="13" height="3" rx="0.6" fill="currentColor"/></svg></span>
+    <span class="brand-text">
+      <span id="title">Datacenter Layout Viewer</span>
+      <span class="brand-sub">Layout viewer</span>
+    </span>
   </div>
 
-  <div class="filterwrap">
+  <label class="filterwrap" for="filter">
+    <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg>
     <input id="filter" type="search" spellcheck="false" autocomplete="off"
            placeholder="filter:  +gpu  kind:rack  model=r76*  temp_c&gt;70  has:iperf  net:storage">
     <span id="filter-count" class="count"></span>
-  </div>
+    <kbd class="keycap" title="Press / to filter">/</kbd>
+  </label>
 
   <div class="topactions">
-    <label class="chk"><input type="checkbox" id="opt-hide"> hide non-matching</label>
-    <label class="chk"><input type="checkbox" id="opt-values" checked> values</label>
-    <label class="chk" id="opt-tiles-wrap" hidden title="Draw the layout=tiles rooms on their floor tiles. Untick to draw every tile room in rows instead, as if no line said layout=tiles; the file is not changed"><input type="checkbox" id="opt-tiles" checked> tiles</label>
-    <button id="btn-plan" aria-pressed="false" hidden title="Draw the layout=tiles rooms from above, as a floor plan: each rack the square of its tile (P)">Plan view</button>
-    <select id="btn-export" title="Save the layout=tiles rooms as a floor plan drawing, to scale in millimetres">
-      <option value="" selected>Export plan…</option>
-      <option value="dxf">Floor plan as DXF (for CAD)</option>
-      <option value="pdf">Floor plan as a PDF (to print)</option>
-      <option value="svg">Floor plan as an SVG sheet (to print)</option>
-    </select>
-    <button id="btn-fit" title="Fit to view (F)">Fit</button>
-    <button id="btn-load">Load files…</button>
-    <button id="btn-edit" title="Write or tweak the layout right here — the floor plan follows as you type">Edit layout</button>
-    <button id="btn-theme" title="Light or dark: the panels and the floor plan both, kept for next time">Light</button>
-    <button id="btn-restart" title="Empty the viewer: no floor plan, no overlays, a blank canvas. Panel widths and the folder open in Files are kept.">Restart</button>
+    <button id="btn-plan" class="seg" aria-label="Plan view" aria-pressed="false" hidden title="Draw the layout=tiles rooms from above, as a floor plan: each rack the square of its tile (P)">Plan view</button>
+    <button id="btn-fit" class="icon-btn" title="Fit to view (F)" aria-label="Fit"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/></svg></button>
+    <div class="menu" id="view-menu">
+      <button id="btn-view" class="icon-btn" aria-expanded="false" aria-controls="view-pop" title="View: what is drawn on the sheet, and Export plan" aria-label="View"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9M19 7h1M4 17h3M11 17h9"/><circle cx="16" cy="7" r="2.4"/><circle cx="9" cy="17" r="2.4"/></svg></button>
+      <div class="menu-pop" id="view-pop" hidden>
+        <div class="menu-label">Draw</div>
+        <label class="chk"><input type="checkbox" id="opt-hide"> hide non-matching</label>
+        <label class="chk"><input type="checkbox" id="opt-values" checked> values</label>
+        <label class="chk" id="opt-tiles-wrap" hidden title="Draw the layout=tiles rooms on their floor tiles. Untick to draw every tile room in rows instead, as if no line said layout=tiles; the file is not changed"><input type="checkbox" id="opt-tiles" checked> tiles</label>
+        <hr>
+        <div class="menu-label">Export plan</div>
+        <select id="btn-export" title="Save the layout=tiles rooms as a floor plan drawing, to scale in millimetres">
+          <option value="" selected>Export plan…</option>
+          <option value="dxf">Floor plan as DXF (for CAD)</option>
+          <option value="pdf">Floor plan as a PDF (to print)</option>
+          <option value="svg">Floor plan as an SVG sheet (to print)</option>
+        </select>
+      </div>
+    </div>
+    <span class="sep" aria-hidden="true"></span>
+    <button id="btn-edit" class="secondary" aria-label="Edit layout" title="Write or tweak the layout right here — the floor plan follows as you type"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L19.3 8.7a2.3 2.3 0 0 0-4-4L4 16z"/><path d="M13.5 6.5l4 4"/></svg><span class="btn-label">Edit layout</span></button>
+    <button id="btn-load" class="primary" aria-label="Load files…" title="Load .dc layouts and .tsv results from this computer"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V4.5M7.5 9 12 4.5 16.5 9"/><path d="M4 15v4.5h16V15"/></svg><span class="btn-label">Load files…</span></button>
+    <span class="sep" aria-hidden="true"></span>
+    <button id="btn-theme" class="icon-btn" title="Light or dark: the panels and the floor plan both, kept for next time">Light</button>
+    <button id="btn-restart" class="icon-btn" aria-label="Restart" title="Empty the viewer: no floor plan, no overlays, a blank canvas. Panel widths and the folder open in Files are kept."><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4.6 13a7.5 7.5 0 1 0 2.1-6.3"/><path d="M4.5 3.8v4.4h4.4"/></svg></button>
     <button id="notices-btn" class="notice-chip" hidden></button>
   </div>
 </header>
@@ -86,6 +103,33 @@ SPDX-FileCopyrightText: 2026 Martin J. Gallagher
   <div id="canvaswrap">
     <div id="viewwrap">
       <canvas id="view"></canvas>
+      <!-- The empty sheet (DV-044), until a layout arrives: what this is,
+           where files go, and the examples (js/examples.js) to open. -->
+      <div id="welcome">
+        <div class="welcome-sheet">
+          <div class="welcome-main">
+            <p class="welcome-kicker">Datacenter Layout Viewer</p>
+            <h1>A whole data centre, drawn from one text file.</h1>
+            <p class="welcome-lede">Rooms, rows, racks and the networks between them come from a <code>.dc</code> layout, drawn to scale; test results from a <code>.tsv</code> are painted over them. Files are read here, in the browser, and go nowhere else.</p>
+            <div class="welcome-drop">
+              <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V4.5M7.5 9 12 4.5 16.5 9"/><path d="M4 15v4.5h16V15"/></svg>
+              <div class="welcome-drop-text"><b>Drop layouts and results anywhere on the page</b><code>.dc</code> for the floor, <code>.tsv</code> for the readings</div>
+              <button class="secondary" data-welcome="edit"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L19.3 8.7a2.3 2.3 0 0 0-4-4L4 16z"/><path d="M13.5 6.5l4 4"/></svg>Write one</button>
+              <button class="primary" data-welcome="load">Load files…</button>
+            </div>
+          </div>
+          <div class="welcome-examples">
+            <h2>Open an example</h2>
+            <ul class="examples" id="welcome-examples"></ul>
+          </div>
+          <div class="welcome-foot">
+            <dl><dt>Drawing</dt><dd>Datacenter Layout Viewer</dd></dl>
+            <dl><dt>Version</dt><dd id="welcome-version"></dd></dl>
+            <dl><dt>Licence</dt><dd>GPL-3.0-or-later</dd></dl>
+            <dl><dt>Dependencies</dt><dd>none</dd></dl>
+          </div>
+        </div>
+      </div>
       <div id="tooltip" class="tooltip" hidden></div>
       <div id="statusbar">
         <span id="statusinfo"></span>
@@ -186,8 +230,9 @@ window.addEventListener('load', function () {
     if (window.__dcLayoutViewer) return;
     var box = document.createElement('div');
     box.style.cssText = 'position:fixed;top:12px;left:50%;transform:translateX(-50%);' +
-      'z-index:99;max-width:600px;padding:10px 14px;background:#241d0e;' +
-      'border:1px solid #4a3a12;border-radius:6px;color:#e0c06a;font:12px/1.6 sans-serif;';
+      'z-index:99;max-width:600px;padding:10px 14px;background:var(--warn-bg,#2a2310);' +
+      'border:1px solid var(--warn-line,#5a4614);border-radius:6px;color:var(--warn-ink,#f0c86a);' +
+      'font:12px/1.6 var(--f-letter,sans-serif);';
     box.innerHTML = '<b>The viewer’s scripts did not start.</b><br>' +
       'Opened as a <code>file://</code> URL? Browsers block module scripts there — ' +
       'serve the directory instead: <code>python3 -m http.server 8000</code>.<br>' +

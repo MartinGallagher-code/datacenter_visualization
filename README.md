@@ -25,7 +25,7 @@ it and a nine-line layout written from nothing, frame by frame. It is built
 from `site/` and published by `.github/workflows/pages.yml` on every push to
 `main`, with its pictures retaken each time.
 
-Current version **3.2.0** — see [CHANGELOG.md](CHANGELOG.md). One number
+Current version **3.3.0** — see [CHANGELOG.md](CHANGELOG.md). One number
 covers the viewer, the file formats and the tools; the formats are the
 compatibility promise, so a file that loads today loads on every later 3.x
 ([how a release is cut](docs/releasing.md)). 2.0.0 changed one thing from
@@ -641,7 +641,7 @@ convert a file.
   asks for them — and an older viewer ignores the keys and draws the racks
   in file order.
 - **To see a tile room in rows without editing the file**, untick the
-  **tiles** switch in the top bar: every tile room is then drawn as if no
+  **tiles** switch in the top bar's **View** menu: every tile room is then drawn as if no
   line said `layout=tiles` ([the tiles switch](#without-the-tiles-the-tiles-switch)).
 
 #### Once for the whole site: `layout=tiles` above the rooms
@@ -700,8 +700,8 @@ dc B42 name="Building 42" layout=tiles tile_start=bottom-right tile=600mm
 
 Drawn from the front, a line of tiles is a line of rack faces, each as tall
 as its 42 U, so a hall comes out several times deeper on the page than it is
-on the floor. **Plan view**, in the top bar (or the **P** key, or
-`?view=plan` in the address), draws every `layout=tiles` room from above
+on the floor. The **Plan** half of the **Front | Plan** switch in the top
+bar (or the **P** key, or `?view=plan` in the address) draws every `layout=tiles` room from above
 instead, as a floor plan:
 
 - **The tiles are square and touch**, and each rack is the square of the
@@ -755,8 +755,7 @@ instead, as a floor plan:
 
 A tile room is drawn true to its floor, with a gap for every empty tile and
 every empty row, so a sparse hall comes out large, its racks far apart. The
-**tiles** switch in the top bar, just left of **Plan view**, turns that
-off. Unticked, every `layout=tiles` room in the file — in every building,
+**tiles** switch in the top bar's **View** menu turns that off. Unticked, every `layout=tiles` room in the file — in every building,
 whether its own line says `layout=tiles` or a line above it does — is drawn
 in rows, exactly as the same file would be with `layout=tiles` taken out:
 rows stacked, and racks side by side in the order the file lists them.
@@ -777,7 +776,7 @@ Ticked again, the tiles come back as they were.
   any row.
 - **The plan view draws only tile rooms**, so with tiling off it has
   nothing to draw. Turning tiling off in the plan view goes back to the
-  front view, the **Plan view** button is not shown, and **P** does nothing
+  front view, the **Front | Plan** switch is not shown, and **P** does nothing
   until the tiles are back on. **Export plan** still works: it draws the
   tile rooms from the file, not from the screen.
 - **The same place stays on the screen**, as with Plan view: the selection,
@@ -1497,8 +1496,8 @@ dc B7 name="Building 7"
 #### On paper: the floor plan as a drawing (DXF, PDF and SVG)
 
 The plan view is a picture of the screen: the viewer's colours, what is in
-view, in the canvas's own units. **Export plan**, in the top bar beside Plan
-view (and [`dcplan`](#dcplan--the-floor-plan-as-a-drawing) from the command
+view, in the canvas's own units. **Export plan**, in the top bar's **View**
+menu (and [`dcplan`](#dcplan--the-floor-plan-as-a-drawing) from the command
 line), saves the tile rooms as a drawing instead, the way a facilities or CAD
 team draws a hall:
 
@@ -4469,18 +4468,40 @@ quietly left stale.
   The **Inspector** is the right panel's first section — what was clicked
   is what is being looked at — and its own parts sit a step below the
   panel's sections.
+- **The look** is the project site's drawing sheet. Dark is a blueprint
+  marked up in yellow, and light is drafting vellum marked up in red pencil.
+  The floor plan is drawn on the sheet, over a faint drafting grid, and the
+  panels are its margin. Lettering is in the system's own fonts, so nothing
+  is fetched. A rack, or a device standing on the floor, that is at least
+  24 pixels across on the screen is drawn with depth: rounded corners, a
+  shadow and a lit top edge. Anything smaller is a flat box, as before, so a
+  whole site at a glance draws as fast as it did. A reading is always drawn
+  in exactly the colour its ramp or verdict gives.
 - **Light or dark**: the **Light** button in the top bar turns the panels
   and the floor plan light, for a bright room or a printout, and **Dark**
-  turns them back. The choice is kept for next time.
-- **The top bar**, left to right after the filter: **hide non-matching**
-  and **values**; **tiles**, which unticked draws every tile room in rows
-  ([the tiles switch](#without-the-tiles-the-tiles-switch)), and **Plan
-  view** (P), the tile rooms from above, both there only when the layout has
-  a `layout=tiles` room (and Plan view only with the tiles on);
-  **Export plan…**, the tile rooms saved as a floor plan drawing, DXF, PDF
-  or SVG sheets ([on paper](#on-paper-the-floor-plan-as-a-drawing-dxf-pdf-and-svg));
-  **Fit** (F); **Load files…**; **Edit layout**; **Light**/**Dark**;
-  **Restart**; and the notices chip, when there are any.
+  turns them back. Dark is the default, whatever the system's own setting.
+  The choice is kept for next time.
+- **The top bar**, left to right after the filter:
+  - **Front | Plan** (P): the tile rooms from above, or from the front. It
+    is there only when the layout has a `layout=tiles` room, with the tiles
+    on.
+  - **Fit** (F).
+  - **View**: a menu of what is drawn. It holds **hide non-matching**,
+    **values**, **tiles** (unticked, every tile room is drawn in rows: see
+    [the tiles switch](#without-the-tiles-the-tiles-switch), shown only
+    with a tile room), and **Export plan…**, the tile rooms saved as a floor
+    plan drawing in DXF, PDF or SVG
+    ([on paper](#on-paper-the-floor-plan-as-a-drawing-dxf-pdf-and-svg)).
+    A dot on the button says something in it is changed from how the
+    viewer starts. Esc, or a click anywhere else, closes it.
+  - **Edit layout**, **Load files…**, **Light**/**Dark** and **Restart**.
+  - The notices chip, when there are any.
+- **The empty viewer** shows a title block: what the viewer is, its
+  version, **Write one** (Edit layout) and **Load files…**, and **Open an
+  example**, a list of the repository's examples with what each one is and
+  how big. Each opens by its address, as the project site's links do, with
+  its results where it has them. The sheet goes as soon as a layout is
+  loaded, however it came, and is back after **Restart**.
 - **What connects these?** Shift-click (or Ctrl/⌘-click) elements on the
   floor plan or in the tree to pick them; each pick gets a numbered tag.
   With two or more picked, only the cables between them are drawn: for each
@@ -4547,14 +4568,24 @@ quietly left stale.
   from the markup, keyed by their heading, so one added later folds with no
   extra code.
 - **Zoom / pan** — wheel and drag (level-of-detail keeps hundreds of
-  thousands of elements smooth). `f` fits selection, `0` fits all. Labels grow
+  thousands of elements smooth). `f` fits selection, `0` fits all. Fit,
+  `f`, `0`, a double-click on a row of the tree, and a click on an element
+  named in a panel (a finding, a busy cable's end) glide to their view in
+  about a quarter of a second. With the system set to reduce motion, or in
+  a tab that is not showing, they jump instead. A turn of the wheel or a
+  drag while one glides stops it where it is. Nothing is redrawn while
+  nothing moves. Labels grow
   with the zoom — each is sized from its element's on-screen height — so
   zooming in to read something makes it bigger, up to a ceiling.
-- **Plan view** (`p`) — draws the `layout=tiles` rooms from above, each rack
+- **Front | Plan** (`p`) — draws the `layout=tiles` rooms from above, each rack
   the square of its floor tile, and back again: see
   [the plan view](#from-above-the-plan-view). In a layout with no tile room,
-  or with the **tiles** switch off, the button is not shown and `p` does
-  nothing.
+  or with the **tiles** switch off, the switch is not shown and `p` does
+  nothing. From above, a name too long for its tile drops the parts it
+  shares with the other names in its room (`AI_HC_42_P150_56` is written
+  `P150_56`), and on a tile too small even for that, it is the shortest end
+  of its name that no other there ends with (`56`). No two come out the
+  same.
 - **Reloading cannot empty it by accident.** A reload loses everything
   loaded, built, edited or set, so once you have done anything since the
   page opened, Ctrl+R (⌘R, F5) does nothing and a note says so, and the
