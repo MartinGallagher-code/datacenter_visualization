@@ -12,6 +12,24 @@ command-line tools**. A file that loads today loads on every later 1.x. The
 JavaScript modules are internal: they are read, forked and patched freely, but
 their shapes are not a promise.
 
+## 3.2.1 — 2026-12-10
+
+DV-046: should AWS be designed in this viewer, or in a tool of its own? A
+write-up and an example answer it, and nothing in the viewer, the parser or
+the tools changes.
+
+- `docs/aws-architectures.md` compares four options (a small AWS vocabulary
+  here, a logical design view here, a separate designer, or neither), checks
+  what Infrastructure Composer, draw.io, Cloudcraft, `diagrams` and Mermaid
+  already do, and recommends viewing and testing AWS here and designing it
+  elsewhere, with a `dcaws` converter as the one possible follow-up.
+- `examples/aws/three-tier.dc` draws a VPC across three Availability Zones,
+  with public, app and data subnets, a load balancer, NAT gateways and a
+  database, using only today's syntax; `three-tier-results.tsv` puts CPU,
+  latency, health checks and replica lag on its instances. The doc lists what
+  looks wrong in it (no icons, no arrows, no security groups).
+- The README points to both.
+
 ## 3.2.0 — 2026-12-09
 
 DV-043: a gallery of realistic sample layouts, from a hyperscale hall down to
