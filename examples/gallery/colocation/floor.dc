@@ -46,12 +46,12 @@ dc QL1 name="Quarrymoor Colocation" site="Building 1" company="Quarrymoor Coloca
       rack [04..08] id=E{id} name=H1-E{id} u=48 grid=E{id} facing=south
         node xc at=48 role=xc-panel name="Cross-connect panel"
         node [46..47] id=sw{i} at={id} role=switch +switch
-        node srv[01..16] u=2 role=server
+        node srv[01..16] u=2 role=server name={rack}{id}
       rack [03..08] id=H{id} name=H1-H{id} u=48 grid=H{id} facing=north
         node xc at=48 role=xc-panel name="Cross-connect panel"
         node [46..47] id=sw{i} at={id} role=switch +switch
-        node arr u=8 role=storage
-        node srv[01..12] u=2 role=server
+        node arr u=8 role=storage name={rack}{id}
+        node srv[01..12] u=2 role=server name={rack}{id}
     cage C102 name="Cage 102" label="Video streaming, cache nodes" customer_kw=60
       rack E11 name=H1-E11 u=48 grid=E11 facing=south
         node xc at=48 role=xc-panel name="Cross-connect panel"
@@ -59,26 +59,26 @@ dc QL1 name="Quarrymoor Colocation" site="Building 1" company="Quarrymoor Coloca
       rack [12..14] id=E{id} name=H1-E{id} u=48 grid=E{id} facing=south
         node xc at=48 role=xc-panel name="Cross-connect panel"
         node sw at=47 role=switch +switch
-        node cache[01..20] u=2 role=server
+        node cache[01..20] u=2 role=server name={rack}{id}
       rack [11..14] id=H{id} name=H1-H{id} u=48 grid=H{id} facing=north
         node xc at=48 role=xc-panel name="Cross-connect panel"
         node sw at=47 role=switch +switch
-        node cache[01..20] u=2 role=server
+        node cache[01..20] u=2 role=server name={rack}{id}
     cage C103 name="Cage 103" label="Software company" customer_kw=12
       rack [17..18] id=E{id} name=H1-E{id} u=48 grid=E{id} facing=south
         node xc at=48 role=xc-panel name="Cross-connect panel"
         node fw at=47 role=agg name="Firewall" +switch
         node sw at=46 role=switch +switch
-        node srv[01..10] u=2 role=server
+        node srv[01..10] u=2 role=server name={rack}{id}
       rack [17..18] id=H{id} name=H1-H{id} u=48 grid=H{id} facing=north
         node xc at=48 role=xc-panel name="Cross-connect panel"
         node sw at=47 role=switch +switch
-        node srv[01..10] u=2 role=server
+        node srv[01..10] u=2 role=server name={rack}{id}
     suite RC1 name="Single cabinets" label="Retail cabinets, one customer each"
       rack [21..28] id=E{id} name=H1-E{id} u=48 grid=E{id} facing=south
         node xc at=48 role=xc-panel name="Cross-connect panel"
         node sw at=47 role=switch +switch
-        node srv[01..06] u=2 role=server
+        node srv[01..06] u=2 role=server name={rack}{id}
       rack [21..28] id=H{id} name=H1-H{id} u=48 grid=H{id} facing=north status=available
 
     # ---- rows 3 and 4, facing each other across the cold aisle N-O
@@ -91,12 +91,12 @@ dc QL1 name="Quarrymoor Colocation" site="Building 1" company="Quarrymoor Coloca
       rack [04..12] id=M{id} name=H1-M{id} u=48 grid=M{id} facing=south
         node xc at=48 role=xc-panel name="Cross-connect panel"
         node [46..47] id=sw{i} at={id} role=switch +switch
-        node host[01..12] u=2 role=server
+        node host[01..12] u=2 role=server name={rack}{id}
       rack [03..12] id=P{id} name=H1-P{id} u=48 grid=P{id} facing=north
         node xc at=48 role=xc-panel name="Cross-connect panel"
         node [46..47] id=sw{i} at={id} role=switch +switch
-        node arr u=12 role=storage
-        node host[01..08] u=2 role=server
+        node arr u=12 role=storage name={rack}{id}
+        node host[01..08] u=2 role=server name={rack}{id}
     cage C105 name="Cage 105" label="Network provider, cloud on-ramp" customer_kw=36
       rack M15 name=H1-M15 u=48 grid=M15 facing=south
         node xc at=48 role=xc-panel name="Cross-connect panel"
@@ -107,11 +107,11 @@ dc QL1 name="Quarrymoor Colocation" site="Building 1" company="Quarrymoor Coloca
       rack [17..22] id=M{id} name=H1-M{id} u=48 grid=M{id} facing=south
         node xc at=48 role=xc-panel name="Cross-connect panel"
         node [46..47] id=sw{i} at={id} role=switch +switch
-        node srv[01..08] u=2 role=server
+        node srv[01..08] u=2 role=server name={rack}{id}
       rack [15..22] id=P{id} name=H1-P{id} u=48 grid=P{id} facing=north
         node xc at=48 role=xc-panel name="Cross-connect panel"
         node [46..47] id=sw{i} at={id} role=switch +switch
-        node srv[01..08] u=2 role=server
+        node srv[01..08] u=2 role=server name={rack}{id}
     suite AV1 name="To let" label="Space for rent"
       rack [25..28] id=M{id} name=H1-M{id} u=48 grid=M{id} facing=south status=available
       rack [25..28] id=P{id} name=H1-P{id} u=48 grid=P{id} facing=north status=available
@@ -145,10 +145,15 @@ dc QL1 name="Quarrymoor Colocation" site="Building 1" company="Quarrymoor Coloca
 # Inside a cage, the customer's own cabling; out of it, only cross-connects,
 # each from a rack's panel to a panel on the MMR's frames, and from the
 # frames on to the carriers.
+#
+# The cross-connects are traffic=no: drawn, but no load is made on them.
+# Their panels are passive and cabled to nothing inside a cage, so they are
+# not hosts a load could run between. A load runs between the servers,
+# which are named for their racks (E04srv01): every rack has a srv01.
 
 net cage     label="Customer cabling, in the cage" color=#4fa3ff gbps=25
 net uplink   label="Customer switches to their routers" color=#22b8cf gbps=100
-net xconnect label="Cross-connects to the MMR"   color=#e0a33a gbps=10 show=no
+net xconnect label="Cross-connects to the MMR"   color=#e0a33a gbps=10 show=no traffic=no
 net carrier  label="MMR frames to carriers"       color=#c58af9 gbps=100
 
 link cage     role=server|role=storage role=switch scope=rack

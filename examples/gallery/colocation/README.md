@@ -40,7 +40,9 @@ python3 -m http.server 8000
   and is patched there, on the operator's six frames, to a carrier, the
   internet exchange, a cloud provider's on-ramp or another customer. The
   68 cross-connects are hidden at first (*Cross-connects to the MMR* in
-  Networks), because they would cover the hall.
+  Networks), because they would cover the hall. They carry no made-up load
+  (`traffic=no`): the patch panels are passive, so the load generator runs
+  between the servers, each named for its rack (`E04srv01`).
 
 ## What to look at
 

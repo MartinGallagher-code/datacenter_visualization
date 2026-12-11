@@ -845,7 +845,7 @@ await test('a reading shows the number and how unusual it is', async () => {
   const rows = await page.evaluate(() =>
     [...document.querySelectorAll('#tree .tree-row')].map((r) => r.innerText.trim()));
   await page.evaluate((i) => document.querySelectorAll('#tree .tree-row')[i].click(),
-    rows.findIndex((r) => /^u01/.test(r)));
+    rows.findIndex((r) => /^DH1-A-R01-u01/.test(r)));   // small.dc names its servers DH1-A-R01-u01 (DV-047)
   await settle(400);
 
   const readings = () => page.evaluate(() => {
@@ -1239,7 +1239,7 @@ await test('routed and spliced cables are counted on screen', async () => {
   await page.fill('#filter', 'DH1/A/R01/u05');
   await settle(400);
   await page.evaluate(() => [...document.querySelectorAll('#tree .tree-row')]
-    .find((r) => /^u05/.test(r.innerText.trim())).click());
+    .find((r) => /^A-R01-u05/.test(r.innerText.trim())).click());
   await settle(200);
   const inspector = await page.evaluate(() => document.querySelector('#inspector').innerText);
   ok(/data: 4 into one cable to tor/.test(inspector), 'the inspector names the splice a server is in');
@@ -1266,12 +1266,12 @@ await test('shift-click picks show only the cables between them', async () => {
     }).nth(nth).click({ modifiers: ['Shift'] });
     await settle(200);
   };
-  await pick('u05', 0);           // DH1/A/R01/u05
-  await pick('u07', 8);           // DH1/B/R03/u07
+  await pick('DH1-A-R01-u05', 0);   // DH1/A/R01/u05
+  await pick('DH1-B-R03-u07', 0);   // DH1/B/R03/u07
   await page.fill('#filter', '');
   await settle(400);
   const inspector = await page.evaluate(() => document.querySelector('#inspector').innerText);
-  ok(/2 picked/.test(inspector) && /u05 ↔ u07/.test(inspector) && /data: 4 hops/.test(inspector),
+  ok(/2 picked/.test(inspector) && /DH1-A-R01-u05 ↔ DH1-B-R03-u07/.test(inspector) && /data: 4 hops/.test(inspector),
      `the inspector names the pair and the route  (${inspector.slice(0, 80).replace(/\n/g, ' | ')})`);
   eq(await links(), 10, 'and only the ten cables on it are drawn');
   // The first Esc leaves the filter box, as it always has; the next one
@@ -1750,8 +1750,8 @@ await test('traffic between the picks', async () => {
     }).nth(nth).click({ modifiers: ['Shift'] });
     await settle(200);
   };
-  await pick('s1', 0);   // R01/s1
-  await pick('s1', 2);   // R03/s1
+  await pick('R01s1', 0);   // R01/s1
+  await pick('R03s1', 0);   // R03/s1
   await page.fill('#filter', '');
   await settle(300);
   ok(/17 of 17 flows routed/.test(await panel()), 'every flow counts until asked otherwise');
@@ -1787,8 +1787,8 @@ await test('a test flow on its own', async () => {
     }).nth(nth).click({ modifiers: ['Shift'] });
     await settle(200);
   };
-  await pick('s1', 0);
-  await pick('s1', 2);
+  await pick('R01s1', 0);
+  await pick('R03s1', 0);
   await page.fill('#filter', '');
   await settle(300);
   await page.locator('#inspector .test-flow select').selectOption('pps');
@@ -1885,7 +1885,7 @@ await test('the load generator', async () => {
   ok(/pick or select where it all goes/.test(await gen()), 'incast asks for its target');
   await page.fill('#filter', 's3');
   await settle(400);
-  await page.locator('#tree .tree-row:not(.nomatch) .tree-name', { hasText: /^s3$/ }).first().click();
+  await page.locator('#tree .tree-row:not(.nomatch) .tree-name', { hasText: /^R01s3$/ }).first().click();
   await page.fill('#filter', '');
   await settle(400);
   ok(/all to R01\/s3 \(the selection\)/.test(await gen()) && /24 of 32 hosts send/.test(await gen()),
@@ -1917,7 +1917,25 @@ await test('the load as run files', async () => {
   await settle(400);
   await page.locator('#load-gen button.run-tool-mx').click();
   await settle(300);
-  ok(/two hosts are both called s1/.test(await files()), 'hosts of one name cannot go into a tool’s files, and it says why');
+  ok(/mx check --matrix matrix\.csv/.test(await files()) && !/ called /.test(await files()),
+     'examples/dual-plane.dc: its servers have names of their own (R01s1), so mx takes them (DV-047)');
+  await openLayout([
+    'dc D',
+    '  row A',
+    '    rack r[1..2] u=10',
+    '      node h[1..3] role=server',
+    '      node t role=tor +switch name={rack}tor',
+    '  row S',
+    '    rack SP u=4',
+    '      node spine role=spine +switch',
+    'net nic gbps=25',
+    'net up gbps=100',
+    'link nic scope=rack role=server role=tor',
+    'link up role=tor role=spine',
+  ].join('\n'));
+  await settle(400);
+  ok(/two hosts are both called h1 \(D\/A\/r1\/h1 and D\/A\/r2\/h1\), and 2 more names are shared: .*\(name=\{rack\}\{id\} tells all 6 apart\)/.test(await files()),
+     `hosts of one name cannot go into a tool’s files, and it says which, where, and the name= that tells them apart  (${(await files()).split('\n')[0]})`);
   await openLayout([
     'dc D',
     '  row A',
@@ -2786,8 +2804,8 @@ await test('buffers, latency and device models', async () => {
     }).nth(nth).click({ modifiers: ['Shift'] });
     await settle(200);
   };
-  await pick('s1', 0);   // R01/s1
-  await pick('s1', 1);   // R02/s1
+  await pick('R01s1', 0);   // R01/s1
+  await pick('R02s1', 0);   // R02/s1
   await page.fill('#filter', '');
   await settle(300);
   const picks = await page.evaluate(() => document.querySelector('#inspector').innerText);
@@ -2920,7 +2938,7 @@ await test('a server’s CPU and connections', async () => {
       for (let x = 4; x < r.width; x += 2) {
         c.dispatchEvent(new PointerEvent('pointermove', { clientX: r.left + x, clientY: r.top + y, bubbles: true }));
         const t = document.querySelector('#tooltip');
-        if (!t.hidden && /^s\d   \(node\)/.test(t.textContent)) return t.textContent;
+        if (!t.hidden && /^R0\ds\d   \(node\)/.test(t.textContent)) return t.textContent;
       }
     }
     return '';
@@ -2959,7 +2977,7 @@ await test('a server’s CPU busy elsewhere, as measured', async () => {
       for (let x = 4; x < r.width; x += 2) {
         c.dispatchEvent(new PointerEvent('pointermove', { clientX: r.left + x, clientY: r.top + y, bubbles: true }));
         const t = document.querySelector('#tooltip');
-        if (!t.hidden && /^s\d   \(node\)/.test(t.textContent)) return t.textContent;
+        if (!t.hidden && /^R0\ds\d   \(node\)/.test(t.textContent)) return t.textContent;
       }
     }
     return '';
@@ -3128,7 +3146,7 @@ await test('hovering a cable', async () => {
     ok(/flows over it: 384/.test(later) && /R01\/s\d → R0[2-4]\/s\d/.test(later),
        `once the pointer rests, the flows that cross it  (${later.split('\n').slice(-3).join(' | ')})`);
   }
-  const server = await sweep('^s\\d   \\(node\\)');
+  const server = await sweep('^R0\\ds\\d   \\(node\\)');
   ok(!!server, 'a server’s own box still shows the server');
   // And what the server itself sends and receives, in all and on each NIC.
   const own = server ? server.text : '';
@@ -3325,7 +3343,7 @@ await test('servers out of packets', async () => {
       for (let x = 4; x < r.width; x += 2) {
         c.dispatchEvent(new PointerEvent('pointermove', { clientX: r.left + x, clientY: r.top + y, bubbles: true }));
         const t = document.querySelector('#tooltip');
-        if (!t.hidden && /^s\d   \(node\)/.test(t.textContent)) return t.textContent;
+        if (!t.hidden && /^R0\ds\d   \(node\)/.test(t.textContent)) return t.textContent;
       }
     }
     return '';

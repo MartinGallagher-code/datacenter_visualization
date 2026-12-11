@@ -17,7 +17,7 @@ import {
   chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { dirname, join, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { expand, subst } from '../js/expand.js';
@@ -76,7 +76,8 @@ import {
   droppedLayoutsNotice, layoutNotice, prefixed, resultsFileNotice, slowLinksNotice, SLOW_LINKS_MS,
 } from '../js/report.js';
 import {
-  AREA_PORT_STEP, bindProblem, buildIperf, buildMx, buildNetmesh, hostConnections, hostToken, mergeAreas, mxSizes, mxWorkers, rateGroups, runPairs, runProblem, runScript, runTar, runWhy, scriptName, tagged, tarball, tarName, tcpPayloadShare,
+  AREA_PORT_STEP, apartPattern, bindProblem, buildIperf, buildMx, buildNetmesh, hostConnections, hostToken, mergeAreas, mxSizes, mxWorkers, rateGroups, RUN_BUILDERS, RUN_TOOLS,
+  runPairs, runProblem, runScript, runTar, runWhy, scriptName, tagged, tarball, tarName, tcpPayloadShare,
 } from '../js/runfiles.js';
 import { asFile, layoutSha, modelBlock, readStamp, runStamp, sha256 } from '../js/stamp.js';
 import {
@@ -1146,10 +1147,12 @@ ok(hits('u05 | u06') === hits('u05') + hits('u06'), 'filter OR');
   eq(servers('role=server in:DH1/A or role=server in:DH2/B'), 120 + 240, 'or binds looser than and');
   eq(servers('role=server in:DH1 not in:DH1/[A..D]'), 80, 'not: hall 1’s servers outside the compute rows are its storage');
   eq(servers('role=server and not (in:DH1 or in:DH2)'), 0, 'not over a group');
-  eq(n('name=u[01..02] in:DH1/A/R01'), 2, 'ranges in name=');
+  // small.dc's servers are named for where they are (DH1-A-R01-u05), so a
+  // name= range is written as the name is (DV-047).
+  eq(n('name=DH1-A-R01-u[01..02] in:DH1/A/R01'), 2, 'ranges in name=');
   eq(n('u[01..03] in:DH1/A/R01'), 3, 'and in a bare term: three servers by name');
   eq(n('u[1..3] in:DH1/A/R01'), 3, 'a number in a range matches however it is padded: [1..3] finds u01');
-  eq(n('name=u[1,5,9] in:DH1/A/R01'), 3, 'lists too, after name= as bare');
+  eq(n('name=DH1-A-R01-u[1,5,9] in:DH1/A/R01'), 3, 'lists too, after name= as bare');
   eq(n('u[1, 5, 9] in:DH1/A/R01'), 3, 'spaces inside the brackets are only spacing');
   eq(n('u[ 1 .. 3 ] in:DH1/A/R01'), 3, 'around a range too');
   eq(servers('role=server in:DH1/A/R[01, 02, 03]'), 60, 'and in in:');
@@ -7686,7 +7689,7 @@ link fabric role=server tor
   eq(['iperf_total_mbps', 'iperf_bidir_mbps', 'xfer_mbps', 'duplex_rate_mbps'].map((n) => bound(n).duplex), [false, true, true, false],
      'duplex is read from the name (bidir, duplex) or from duplex= on the !test line, which wins');
   const whole = hostsOf(bound('iperf_total_mbps'), m);
-  eq([whole.duplex, whole.over.length, whole.over[0] && whole.over[0].el.name, Math.round(whole.over[0].gbps)], [false, 1, 's1', 77],
+  eq([whole.duplex, whole.over.length, whole.over[0] && whole.over[0].el.name, Math.round(whole.over[0].gbps)], [false, 1, 'R01s1', 77],
      'read as sent, the 77G server reads past its 50G, and is counted');
   const halved = hostsOf(bound('iperf_total_mbps'), m, true);
   eq([halved.hosts.map((h) => h.value), halved.over.length], [[38500, 15000], 0], 'read as duplex, each is half, and none is past its cables');
@@ -11306,6 +11309,71 @@ if (python.error) {
   }
 }
 
+// ------------------------------- every example can be load-tested (DV-047)
+// The load generator writes each tool's files by host name -- mx's matrix and
+// netmesh's mesh label their rows and columns with it -- so a layout whose
+// hosts share a name is refused. Seven examples were, examples/mx/floor.dc
+// among them, the floor built for mx. Every example with hosts is held to it
+// here, the next one included.
+{
+  // Floors with no wired servers have nothing to load.
+  const NO_HOSTS = new Set(['fabric/fabric.dc', 'labels.dc', 'three-rows.dc']);
+  // Floors to look at, not to load-test: the gallery names its machines in
+  // words, as a floor plan for visitors would ("Database server 1"), which no
+  // tool takes as a host. They are refused for that, and never for a clash.
+  // Whether they should be load-testable too is the owner's to decide (DV-047).
+  const IN_WORDS = new Set(['gallery/ai-cluster/hall.dc', 'gallery/edge/comms-room.dc', 'gallery/enterprise/server-room.dc',
+    'gallery/hpc/cluster.dc', 'gallery/single-rack/rack.dc']);
+  const files = readdirSync(join(root, 'examples'), { recursive: true }).filter((f) => f.endsWith('.dc')).map((f) => f.split(sep).join('/')).sort();
+  ok(files.length >= 20, `every example layout is checked  (${files.length})`);
+  for (const file of files) {
+    const model = parseLayout(readFileSync(join(root, 'examples', file), 'utf8'));
+    const { hosts } = hostsFor(model);
+    const why = runProblem(hosts);
+    ok(!/ called /.test(why), `examples/${file}: no two of its ${hosts.length.toLocaleString()} hosts share a name${why ? `  (${why})` : ''}`);
+    if (NO_HOSTS.has(file)) eq(why, 'the load needs two hosts or more to run', `examples/${file} has no hosts to load, as expected`);
+    else if (IN_WORDS.has(file)) ok(/the tools cannot take/.test(why), `examples/${file} names its machines in words, which no tool takes  (${why})`);
+    else eq(why, '', `examples/${file}: the load generator can write all ${hosts.length.toLocaleString()} hosts into the tools' files`);
+  }
+
+  // The mx floor, end to end: all three tools' files, and dcprobe's.
+  const floor = parseLayout(readFileSync(join(root, 'examples/mx/floor.dc'), 'utf8'));
+  const { hosts } = hostsFor(floor);
+  eq(hosts.length, 118, 'examples/mx/floor.dc: 118 hosts, both halls and the service cage');
+  const made = runPairs(generateFlows(floor, { pattern: 'all', value: 1, unit: 'Gb/s' }).flows, { toGbps: 1, unit: 'Gb/s', sized: null });
+  eq(made.hosts.length, 118, 'a load between every one of them');
+  for (const tool of RUN_TOOLS) {
+    eq(runWhy(tool, made), '', `examples/mx/floor.dc: ${tool} takes the load`);
+    const built = RUN_BUILDERS[tool](made, { seconds: 60 });
+    const text = built.files.map((f) => f.text).join('\n');
+    ok(text.includes('wr02r05u01') && text.includes('wr02r01u01') && text.includes('wr01r01u01'),
+       `and its files name row B of Hall 2 apart from row A, and from Hall 1  (${built.files.map((f) => f.name).join(', ')})`);
+  }
+  eq(runProblem(hosts), '', 'dcprobe’s panel takes the same hosts');
+  const probe = probeFiles(hosts).files[0].text.split('\n').filter((line) => line && !line.startsWith('#'));
+  eq([probe.length, new Set(probe).size], [118, 118], 'and its hosts.txt lists each of them once');
+
+  // Renaming hosts must not move a reading: every results file that ships
+  // with a layout still lands every sample on exactly one element.
+  for (const [layout, results] of [
+    ['small.dc', ['small-results.tsv']],
+    ['hostnames.dc', ['hostnames-results.tsv']],
+    ['dual-plane.dc', ['dual-plane-counters.tsv', 'dual-plane-flows.tsv', 'dual-plane-health.tsv', 'dual-plane-hosts.tsv', 'dual-plane-peers.tsv']],
+    ['mx/floor.dc', ['mx/mx-results.tsv']],
+    ['iperf/floor.dc', ['iperf/results.tsv']],
+    ['fabric/fabric.dc', ['fabric/counters.tsv', 'fabric/rates.tsv']],
+    ['fabric-links/wired.dc', ['fabric/counters.tsv']],
+  ]) {
+    const model = parseLayout(readFileSync(join(root, 'examples', layout), 'utf8'));
+    for (const file of results) {
+      for (const [name, ov] of parseResults(readFileSync(join(root, 'examples', file), 'utf8'), new Map(), [], file)) {
+        const b = bindOverlay(ov, model);
+        eq([b.unresolved.length, b.ambiguous.length], [0, 0], `examples/${file} on ${layout}: every ${name} reading lands on one element  (${ov.samples.length})`);
+      }
+    }
+  }
+}
+
 // ------------------------------------------- the load, to run for real
 {
   const m = parseLayout([
@@ -11355,6 +11423,32 @@ if (python.error) {
      'two hosts of one name cannot both be in a tool’s files: their results would land on one');
   const spaced = parseLayout('dc D\n  node a role=server name="web 1"\n  node b role=server');
   ok(runProblem(spaced.all.filter((el) => el.kind === 'node')).includes('web 1'), 'nor a name with a space in it');
+
+  // DV-047: a clash says where the hosts are, and gives a name= that tells
+  // them apart in this layout. The fixed {rack}{id} it used to suggest still
+  // clashes where racks are numbered again in every row and every hall, as
+  // examples/small.dc's were.
+  eq(runProblem(same.all.filter((el) => el.kind === 'node')),
+     'two hosts are both called u1 (D/a/u1 and D/b/u1): the tools tell hosts apart by name, so give each its own (name={rack}{id} tells the two apart)',
+     'two hosts of one name: both their paths, and the name= that tells them apart');
+  const rowsOf = (name) => parseLayout(['dc D', '  room [H1,H2]', '    row [A,B]', '      rack R[1..2] u=4', '        node tor at=4 role=tor +switch',
+    `        node s[1..2] role=server${name ? ` ${name}` : ''}`, 'net nic', 'link nic scope=rack role=server role=tor'].join('\n'));
+  const rowHosts = hostsFor(rowsOf('')).hosts;
+  const told = runProblem(rowHosts);
+  ok(told.startsWith('8 hosts are all called s1 (D/H1/A/R1/s1, D/H1/A/R2/s1, …), and 1 more name is shared: '),
+     `many of one name: how many, the first two paths, and how many other names are shared  (${told})`);
+  ok(told.endsWith('(name={room}{row}{rack}{id} tells all 16 apart)'), 'and the fewest levels that tell every one of them apart here');
+  eq(apartPattern(rowHosts), 'name={room}{row}{rack}{id}', 'apartPattern: nearest first, a level at a time, until no two are alike');
+  ok(runProblem(hostsFor(rowsOf('name={rack}{id}')).hosts).startsWith('4 hosts are all called R1s1 (D/H1/A/R1/s1, D/H1/B/R1/s1, …)'),
+     'the old fixed hint, name={rack}{id}, still clashes on such a floor');
+  eq(runProblem(hostsFor(rowsOf('name={room}{row}{rack}{id}')).hosts), '', 'and the name= the refusal gives does not');
+  const held = parseLayout('dc D\n  rack a\n    node u1 role=server\n  rack b\n    node u1 role=server\n  rack c\n    node x role=server name=au1');
+  ok(runProblem(held.all.filter((el) => el.kind === 'node')).endsWith('(name={dc}{rack}{id} tells the two apart)'),
+     'a pattern that would give one of them a name another host already has goes a level further');
+  const apartNot = parseLayout('dc D\n  rack a\n    node u1 role=server\n  cage c\n    node u1 role=server');
+  ok(runProblem(apartNot.all.filter((el) => el.kind === 'node')).endsWith('so give each its own (with name=)'),
+     'and where no level they share tells them apart, it suggests none rather than one that does not work');
+  eq(apartPattern([]), '', 'no hosts, no pattern');
 
   // mx: a bit rate in full frames, a cell a pair's requests a second.
   const mx = buildMx(made, { seconds: 90, connections: 2, summary: 'all to all' });

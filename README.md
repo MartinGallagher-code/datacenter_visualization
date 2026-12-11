@@ -25,7 +25,7 @@ it and a nine-line layout written from nothing, frame by frame. It is built
 from `site/` and published by `.github/workflows/pages.yml` on every push to
 `main`, with its pictures retaken each time.
 
-Current version **3.3.0** — see [CHANGELOG.md](CHANGELOG.md). One number
+Current version **3.3.1** — see [CHANGELOG.md](CHANGELOG.md). One number
 covers the viewer, the file formats and the tools; the formats are the
 compatibility promise, so a file that loads today loads on every later 3.x
 ([how a release is cut](docs/releasing.md)). 2.0.0 changed one thing from
@@ -2784,7 +2784,15 @@ layout, and compare what ran with what the model said.
   `hosts.map` turns it back into the name for the export.
 - **Names must tell the hosts apart**, and be letters, digits, `.`, `_`
   and `-`: a layout whose racks all hold an `s1` cannot say which `s1` a
-  result is for, so the panel asks for names first (`name={rack}{id}`).
+  result is for, so the panel asks for names first. It says where the
+  hosts that share a name are, and the fewest levels whose ids tell them
+  apart in that layout: `name={rack}{id}` where every rack has an id of its
+  own, `name={room}{row}{rack}{id}` where racks are numbered again in every
+  row and every hall. A `-` between them reads more easily, and lets
+  **Compact** find the pattern again where a row's id is letters alone:
+  `examples/small.dc` writes `name={room}-{row}-{rack}-{id}`, so
+  `DH1-A-R01-u05`. Every example whose servers have names a tool can take
+  gives each its own, so it can be loaded and run.
 - **The cables carry exactly what the model shows.** iperf paces and reports
   TCP *payload*, and every packet also carries 52 bytes of TCP/IP headers
   (timestamps on, as Linux sends them) and 38 of Ethernet framing — 1448

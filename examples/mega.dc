@@ -2,23 +2,23 @@
 # expected to load, from the few dozen lines below.
 #
 # 16 halls of 12 rows x 80 racks, and a meet-me room: 517,967 elements and
-# 1,147,872 cables, 486,400 of the devices servers (counting disk shelves).
+# 1,147,872 cables, 486,400 of the devices servers (counting disk shelves),
+# each named for where it is, as a real campus's hosts are: H01-C-R05-u01
+# is hall H01, row C, rack R05, slot u01: each row numbers its racks anew.
 #
 # Why this size: a real site is usually loaded a hall or a building at a
 # time, a few thousand racks at most, and the biggest campuses run to a few
 # hundred thousand servers across several buildings. This is half a million
 # in one file, twice what it held before (8 halls, 255,679 elements), so a
-# real file stays well inside what the viewer is tested at. The tests hold
-# the viewer to its time budgets at this size (tests/run.mjs, "scale", and
-# tests/browser.mjs). Measured when the size was chosen (DV-043): about 12
-# seconds to open in a desktop browser, using some 600 MB, and about 7
-# seconds to parse in Node. Bigger again would ask too much of a browser.
+# real file stays well inside what the viewer is tested at: the tests hold
+# it to its time budgets at this size (tests/run.mjs, "scale", and
+# tests/browser.mjs). Measured at DV-043: about 12 s to open in a desktop
+# browser, some 600 MB, and 7 s to parse in Node; names add about a sixth.
 #
 # Every hall is a layout=tiles room, so the plan view (P, or ?view=plan)
 # draws the campus from above: each hall's racks on their 600 mm tiles,
-# 600 x 1200 mm deep, rows facing each other across cold aisles with the
-# hot aisles between their backs, fan walls along both end walls, and the
-# spine row at the bottom.
+# 600 x 1200 mm deep, rows facing each other across cold aisles, hot aisles
+# between their backs, fan walls on both end walls, the spine row below.
 
 dc MEGA name="Hyperscale MEGA-1" +prod region=us-west cols=4 footprint=600x1200mm
 
@@ -30,29 +30,29 @@ dc MEGA name="Hyperscale MEGA-1" +prod region=us-west cols=4 footprint=600x1200m
     row [C,K,S,AA] facing=south +compute +x86
       rack [05..84] id=R{id} u=42 grid={row}{id}
         node tor at=42 role=tor +switch model=tor-64x400
-        node u[01..40] role=server model=cpu-1u-2s cores=192
+        node u[01..40] role=server name={room}-{row}-{rack}-{id} model=cpu-1u-2s cores=192
     row [F,N,V,DD] facing=north +compute +x86
       rack [05..84] id=R{id} u=42 grid={row}{id}
         node tor at=42 role=tor +switch model=tor-64x400
-        node u[01..40] role=server model=cpu-1u-2s cores=192
+        node u[01..40] role=server name={room}-{row}-{rack}-{id} model=cpu-1u-2s cores=192
 
     # ...then accelerator and storage capacity...
     row II facing=south +accel +gpu
       rack [05..84] id=R{id} u=42 grid={row}{id}
         node tor at=42 role=tor +switch model=tor-64x400
-        node u[01..10] u=4 role=server model=gpu-4u-8x gpus=8
+        node u[01..10] u=4 role=server name={room}-{row}-{rack}-{id} model=gpu-4u-8x gpus=8
     row LL facing=north +accel +gpu
       rack [05..84] id=R{id} u=42 grid={row}{id}
         node tor at=42 role=tor +switch model=tor-64x400
-        node u[01..10] u=4 role=server model=gpu-4u-8x gpus=8
+        node u[01..10] u=4 role=server name={room}-{row}-{rack}-{id} model=gpu-4u-8x gpus=8
     row QQ facing=south +storage
       rack [05..84] id=R{id} u=42 grid={row}{id}
         node tor at=42 role=tor +switch
-        node d[01..20] u=2 role=server model=jbod-2u-102 disks=102
+        node d[01..20] u=2 role=server name={room}-{row}-{rack}-{id} model=jbod-2u-102 disks=102
     row TT facing=north +storage
       rack [05..84] id=R{id} u=42 grid={row}{id}
         node tor at=42 role=tor +switch
-        node d[01..20] u=2 role=server model=jbod-2u-102 disks=102
+        node d[01..20] u=2 role=server name={room}-{row}-{rack}-{id} model=jbod-2u-102 disks=102
 
     # ...and the hall's own spines.
     row YY name="Spines" facing=south +network
