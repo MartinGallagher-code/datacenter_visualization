@@ -50,6 +50,10 @@ It was 3.4.0 on its pull request, which was never published: DV-049 took
   - `footprint=`, `facing=` and `flush=` are kept, and a rack on a tile the
     file gives never moves. Only racks are packed: floor devices with no tile
     stay beside the grid.
+  - A cable tray round the walls of a room with no walls goes round the
+    racks pack stood there, and the run the inspector gives it is the length
+    of that ring (`trayRun` and `trayFloor` take the packed racks,
+    `packedIn` in `js/layout.js` finds them).
   - Each packed rack has a dashed edge, and the inspector reads
     `tile A2 · placed by pack, its line gives none`. Cables, aisles, the plan
     view and closed or filtered rows treat it as standing there. Export plan
@@ -65,9 +69,10 @@ It was 3.4.0 on its pull request, which was never published: DV-049 took
   anchor, flush, floors, trays and `tile_start=`. Packing is checked against
   the same racks given those tiles in the file, and every packed room for
   overlaps, columns, doors, `nogo=` and the floor's edge, on a 1,200-rack hall
-  in under 1.5 s. In the browser: the select and the checkbox, the keyboard
-  order, the address, the inspector lines, a cable to a packed rack, and the
-  place on the screen kept as either changes.
+  in under 1.5 s. A tray's run with pack on is the ring drawn, and as long
+  as the same racks given those tiles in the file make it. In the browser: the select and the checkbox, the keyboard
+  order, the address, the inspector lines, a tray's run, a cable to a packed
+  rack, and the place on the screen kept as either changes.
 - `README.md`: "Without the tiles: the tiles switch" describes the three
   settings, and a new section, "Every room on its tiles, and the racks with
   none packed in", describes every room and pack.

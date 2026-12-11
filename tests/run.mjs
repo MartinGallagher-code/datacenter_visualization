@@ -40,7 +40,7 @@ import {
   valueWithUnit, NO_VALUE, recomputeDomain, readNumber, clearOverlayCache,
   readingText, offScale, tailIsOdd, NORMAL_BEYOND_2SD, receivedFlow,
 } from '../js/results.js';
-import { drawnAs, layout, padOf, PLAN_PITCH, planSize, RACK_W, scaleBar, tileAisles, U_PX, wallsOf } from '../js/layout.js';
+import { drawnAs, layout, packedIn, padOf, PLAN_PITCH, planSize, RACK_W, scaleBar, tileAisles, U_PX, wallsOf } from '../js/layout.js';
 import { fitIn, pageBox, standingAt, standsText } from '../js/stand.js';
 import { routesBetween } from '../js/paths.js';
 import { elementsOnLines, lineAt, selectedLines } from '../js/lines.js';
@@ -2507,6 +2507,49 @@ const segsOf = (cache, net) => {
   check(bare, 'a file with no grid=');
   layout(bare.root, undefined, { pack: true, plan: true });
   eq(bare.byKey.get('D/H').tileView.grid.rows, 5, 'from above, five lines of tiles: three rows and the two aisles between');
+
+  // A cable tray round the walls (DV-032) of a room with no walls runs round
+  // the room as it is drawn: with pack on, round the racks pack stood in it
+  // too. Its run, as the inspector gives it, is the ring that is drawn, and
+  // as long as the same racks given those tiles in the file make it, from
+  // above and from the front. The file's own reading is unchanged.
+  const trayed = lines(
+    'dc D',
+    '  room H layout=tiles',
+    '    tray T perimeter=1',
+    '    row A',
+    '      rack r1 u=42 grid=A1',
+    '      rack r2 u=42',
+    '      rack r3 u=42 grid=A3',
+    '    row B',
+    '      rack r4 u=42',
+    '      rack r5 u=42');
+  const trayGiven = trayed.replace('rack r2 u=42', 'rack r2 u=42 grid=A2')
+    .replace('rack r4 u=42', 'rack r4 u=42 grid=C1').replace('rack r5 u=42', 'rack r5 u=42 grid=C2');
+  const runOf = (text, opts) => {
+    const tm = parseLayout(text);
+    layout(tm.root, undefined, opts);
+    const tray = tm.all.find((el) => el.id === 'T');
+    const packedHere = packedIn(tm.byKey.get('D/H'));
+    return [packedHere.map((el) => el.id), trayRun(tray, packedHere), tray.band ? tray.band.tiles : null, tm.warnings.length];
+  };
+  eq(runOf(trayed, { plan: true }), [[], { tiles: 2, mm: 1200 }, 2, 3], 'pack off: the tray runs round A1 to A3, the racks the file stands on tiles');
+  eq(runOf(trayed, { plan: true, pack: true }), [['r2', 'r4', 'r5'], { tiles: 8, mm: 4800 }, 8, 3],
+     'pack on: round A1 to C3, with r2 on A2 and row B on C1 and C2 -- the run the inspector gives is the 8 tiles of the ring drawn');
+  eq(runOf(trayGiven, { plan: true }), [[], { tiles: 8, mm: 4800 }, 8, 0], 'as long as the file giving them those tiles makes it');
+  eq(runOf(trayed, { pack: true }).slice(0, 3), [['r2', 'r4', 'r5'], { tiles: 8, mm: 4800 }, null], 'and the same from the front, where the tray is not drawn');
+  eq(trayRun(parseLayout(trayed).all.find((el) => el.id === 'T')), { tiles: 2, mm: 1200 }, 'read from the file alone, as Export plan and dcplan do: the racks it stands on tiles');
+  // A room whose only racks are packed has a grid only with pack on, and the
+  // tray round it then: its run is the ring drawn. The file's warning that
+  // it is not drawn stays, as every warning does.
+  const bareTray = lines('dc D', '  room H layout=tiles', '    tray T perimeter=1', '    row A', '      rack a1 u=42', '      rack a2 u=42',
+    '    row B', '      rack b1 u=42', '      rack b2 u=42');
+  eq(runOf(bareTray, { plan: true }).slice(1), [null, null, 5], 'nothing on a tile, pack off: no grid, no tray, no run');
+  eq(runOf(bareTray, { plan: true, pack: true }).slice(1), [{ tiles: 6, mm: 3600 }, 6, 5], 'pack on: the tray round A1 to C2, and its run the 6 tiles drawn');
+  // A room with walls is the same size either way, and so is its tray.
+  const walled = trayed.replace('room H layout=tiles', 'room H layout=tiles extent=A1..E6');
+  eq(runOf(walled, { plan: true, pack: true }).slice(1, 3), runOf(walled, { plan: true }).slice(1, 3), 'a room with walls: the same ring, pack or not');
+  eq(packedIn(parseLayout(trayed).byKey.get('D/H')), [], 'and packedIn of a room never laid out with pack on is empty');
 
   // Speed: packing a big tile room is a pass over its racks, not its tiles squared.
   const big = ['dc D', '  room H layout=tiles extent=A1..Z120'];

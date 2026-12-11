@@ -23,6 +23,7 @@ import { bindProblem, MTUS, RUN_LABELS, RUN_TOOLS, runScript, runTar, scriptName
 import { foldAll, foldRuns, makeFold, pane, setNote } from './fold.js';
 import { anchorText, facingOf, modelFor, shiftText, tileRowLetters } from './parse.js';
 import { lineText, runText, trayFloor, trayRun } from './trays.js';
+import { packedIn } from './layout.js';
 import { standsText } from './stand.js';
 import { colourSource, GROUP_COLORS, GROUP_KINDS, groupFill, isDevice } from './groups.js';
 
@@ -4096,18 +4097,21 @@ export function renderInspector(state, host, actions) {
   }
   // A cable tray round the walls (DV-032): which line of tiles it runs on,
   // how wide it is, overhead or under the floor, and how long it is round
-  // the room -- for ordering it -- or why it is not drawn.
+  // the room -- for ordering it -- or why it is not drawn. Round the room as
+  // it is drawn: with pack on (DV-048), a room with no walls is as big as the
+  // racks pack stood in it make it.
   if (node.tray) {
     const { depth, width, level } = node.tray;
     const room = node.parent;
-    const run = trayRun(node);
+    const packed = packedIn(room);
+    const run = trayRun(node, packed);
     const imperial = !!(room.tiles.size && room.tiles.size.imperial);
     structural.append(el('dt', null, 'tray'));
     structural.append(el('dd', null, `on ${lineText(depth)} · ${width.text} wide · ${level === 'overhead' ? 'overhead' : 'under the floor'}`));
     structural.append(el('dt', null, 'run'));
     structural.append(el('dd', null, run
       ? `${runText(run.mm, imperial)} round ${room.kind} ${room.name}${room.tiles.size ? '' : `, on ${room.tiles.mm} mm tiles (the room gives no tile=)`}`
-      : trayFloor(room.tiles) ? `not drawn: perimeter=${depth} is more lines of tiles in from the walls than the room has`
+      : trayFloor(room.tiles, packed) ? `not drawn: perimeter=${depth} is more lines of tiles in from the walls than the room has`
         : 'not drawn: the room has no extent= or outline=, and nothing on a tile to draw its grid round'));
   }
   // The labels on a tile room's floor (DV-034), with the tiles each stands over.

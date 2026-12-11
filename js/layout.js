@@ -710,6 +710,25 @@ function tileRacksIn(el, out = []) {
   return out;
 }
 
+/**
+ * The racks the pack switch stood on tiles in a tile room (DV-048), as the
+ * last layout drew it, in file order: none while pack is off or the room is
+ * drawn in rows, since every layout clears what the one before packed. A
+ * tile room inside it packs its own. The inspector measures a tray round
+ * them, as the drawing does.
+ */
+export function packedIn(room) {
+  const out = [];
+  const walk = (el) => {
+    for (const child of el.children) {
+      if (child.packed) out.push(child);
+      else if (child.kind !== 'rack' && !child.tray && !child.tile && !child.tiles) walk(child);
+    }
+  };
+  walk(room);
+  return out;
+}
+
 // Where a rack stands in a tile room, as this layout draws it: the tile, the
 // tiles and the place in them its line gives, or, for a rack with none,
 // those packing gave it (DV-048).

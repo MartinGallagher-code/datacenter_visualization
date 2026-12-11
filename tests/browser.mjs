@@ -4841,6 +4841,45 @@ await test('pack stands the racks with no tile inside the room, and back beside 
   eq(await inspected(at), 'r2', 'and fitted again, r2 is back beside the grid');
 });
 
+// A cable tray round the walls of a room with no walls (DV-032) is drawn
+// round the room as pack grows it (DV-048), and the run the inspector gives
+// for ordering it is that ring: 1.2 m round A1 to A3 with pack off, 4.8 m
+// round A1 to C3 with r2 and row B packed in.
+const TRAYED = [
+  'dc D',
+  '  room H layout=tiles',
+  '    tray T perimeter=1',
+  '    row A',
+  '      rack r1 u=42 grid=A1',
+  '      rack r2 u=42',
+  '      rack r3 u=42 grid=A3',
+  '    row B',
+  '      rack r4 u=42',
+  '      rack r5 u=42',
+  ''].join('\n');
+await test('pack: the run of a tray round a room with no walls is the ring drawn', async () => {
+  await drop('trayed.dc', TRAYED);
+  await settle(500);
+  const run = async () => {
+    await page.locator('#tree .tree-row:not(.nomatch) .tree-name', { hasText: /^T$/ }).first().click();
+    await settle(250);
+    const text = await page.evaluate(() => document.querySelector('#inspector').innerText);
+    return ((/\brun\s+([^\n]+)/.exec(text) || [])[1] || '').trim();
+  };
+  ok(/^1\.2 m round room H\b/.test(await run()), `pack off: round A1 to A3, the racks the file stands on tiles  (${await run()})`);
+  await setPack(true);
+  await settle(400);
+  ok(/^4\.8 m round room H\b/.test(await run()), `pack on: round A1 to C3, the racks pack stood in it too  (${await run()})`);
+  await key('p');
+  await settle(300);
+  ok(/^4\.8 m round room H\b/.test(await run()), `the same from above, where the ring is drawn  (${await run()})`);
+  await key('p');
+  await settle(300);
+  await setPack(false);
+  await settle(400);
+  ok(/^1\.2 m round room H\b/.test(await run()), `pack off again: back to 1.2 m  (${await run()})`);
+});
+
 await test('?tiles=all and ?pack=on', async () => {
   eq([await tilesSwitch(), await packSwitch(), await planButton()], [{ value: 'all', hidden: false, shown: true }, { checked: true, shown: true }, PLAN_ON],
      '?tiles=all&pack=on opens with every room tiled and pack on');
