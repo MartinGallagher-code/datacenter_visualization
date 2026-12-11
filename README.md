@@ -864,6 +864,9 @@ only while a room is drawn on its tiles. Ticked:
   as they were, and a rack on a tile the file gives is never moved.
 - **Only racks are packed.** A device standing on the floor with no tile
   stays beside the grid.
+- **A cable tray round the walls** of a room with no walls is drawn round
+  the tiles as pack grew them, but the length the inspector gives it still
+  counts only the racks the file stands on tiles.
 - **Turning it off puts them back** beside the grid, and the same place
   stays on the screen. `?pack=on` in the address opens with it ticked, as
   `?layout=examples/small.dc&tiles=all&pack=on`; a `?pack=` that is not

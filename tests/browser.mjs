@@ -4893,7 +4893,7 @@ await test('?tiles=all and ?pack=on', async () => {
       }
       eq(got.cards, tests.size, `${q}: a card for each of its ${tests.size} tests`);
       if (params.get('view') === 'plan') eq((await planButton()).pressed, 'true', `${q}: drawn from above`);
-      if (params.get('tiles') === 'off') eq((await tilesSwitch()).checked, false, `${q}: with its tile rooms in rows`);
+      if (params.get('tiles') === 'off') eq((await tilesSwitch()).value, 'off', `${q}: with its tile rooms in rows`);
     }
   });
 }
