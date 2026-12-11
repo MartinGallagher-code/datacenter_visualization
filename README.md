@@ -25,7 +25,16 @@ it and a nine-line layout written from nothing, frame by frame. It is built
 from `site/` and published by `.github/workflows/pages.yml` on every push to
 `main`, with its pictures retaken each time.
 
-Current version **3.7.0** — see [CHANGELOG.md](CHANGELOG.md). One number
+**The book, *Datacenter Layout Viewer: A Guide and Reference*,** is this
+manual as a paperback and an eBook for [Lulu](https://www.lulu.com): a guide
+that starts from an empty file, and a reference to every key, results
+column, URL parameter, command, flag and key press, with a glossary and an
+index. It is built from `book/` by `node book/build.mjs OUT`, with its
+examples read by the viewer's own parser and its pictures taken from the
+viewer each time; [book/README.md](book/README.md) says how, and how an
+edition is published. Its text is licensed CC BY-SA 4.0.
+
+Current version **3.7.1** — see [CHANGELOG.md](CHANGELOG.md). One number
 covers the viewer, the file formats and the tools; the formats are the
 compatibility promise, so a file that loads today loads on every later 3.x
 ([how a release is cut](docs/releasing.md)). 2.0.0 changed one thing from
@@ -1730,11 +1739,12 @@ What is on it, room by room:
   on the room itself, the nearest one winning:
 
   ```text
-  dc B42 name="Building 42" company="Acme Data Ltd" project="Hall C fit-out"
-         drawn_by="M. Gallagher" checked_by="J. Doe" approved_by="A. Lee"
-    room HC42 layout=tiles drawing_no=FP-042 drawing_rev=C
-              drawing_title="HALL C, GROUND FLOOR" drawing_date=2026-12-01
+  dc B42 name="Building 42" company="Acme Data Ltd" project="Hall C fit-out" drawn_by="M. Gallagher" checked_by="J. Doe" approved_by="A. Lee"
+    room HC42 layout=tiles drawing_no=FP-042 drawing_rev=C drawing_title="HALL C, GROUND FLOOR" drawing_date=2026-12-01
   ```
+
+  Each element is one line, however long: a `.dc` line does not run on to
+  the next, and an indented line under it is an element of its own.
 
   `company=`, `project=`, `drawing_title=`, `drawing_no=`, `drawing_rev=`,
   `drawing_date=`, `drawn_by=`, `checked_by=` and `approved_by=` are all
@@ -3619,8 +3629,10 @@ which a top-level `[ ... ]` array would lose:
 ```
 
 An object with `!test` is the JSON spelling of a `!test` line. Everything
-else needs `test`, `target` and `value`; `meta` is optional and shows up in
-the inspector. A number stays a number and a string that reads as one is
+else needs `test`, `target` and `value`; `meta` is optional, and of what is
+in it the viewer reads `peer`, `link`, `net` and `dir` (the other end of a
+flow, or the switch link a counter was read on, and which way) and keeps
+the rest without showing it. A number stays a number and a string that reads as one is
 treated as numeric, so a value quoted by whatever generated the file behaves
 the same as an unquoted one.
 
@@ -5143,7 +5155,13 @@ tests/browser.mjs         the same for the page itself (node tests/browser.mjs) 
                           dependencies.
 .github/workflows/        both suites plus a package build on every push and
                           pull request; release.yml on a v* tag; pages.yml
-                          builds the project site and publishes it from main
+                          builds the project site and publishes it from main;
+                          book.yml builds the book and keeps it as an artifact
+book/                     the book (book/README.md): book.json, the chapters
+                          and parts, the Pandoc filter and LaTeX templates,
+                          figures.mjs (its pictures), coverage.mjs (the book
+                          against the code), check.mjs (Lulu's rules) and
+                          build.mjs (all of it); nothing it makes is committed
 site/                     the project site: index.html and 404.html (each
                           field in double braces is filled in at build),
                           site.css, site.js (the copy buttons and the
@@ -5154,6 +5172,8 @@ site/                     the project site: index.html and 404.html (each
 .github/release_notes.py  the release notes: every changelog section since
                           the last release
 LICENSE                   GNU General Public License v3
+LICENSES/                 the licence texts REUSE.toml names: GPL-3.0-or-later
+                          for the code, CC-BY-SA-4.0 for the book's text
 ```
 
 ## License

@@ -1,0 +1,101 @@
+{
+  "title": "Datacenter Layout Viewer",
+  "subtitle": "A Guide and Reference",
+  "author": "Martin J. Gallagher",
+  "edition": "First edition",
+  "year": 2026,
+  "imprint": "Published through Lulu.com.",
+  "isbn": {
+    "print": "",
+    "ebook": "",
+    "placeholder": "to be assigned"
+  },
+  "ai-note": "Drafted with the help of an AI model from the project's own documentation; every layout in it is read by the viewer's own parser when the book is built.",
+  "blurb": [
+    "The Datacenter Layout Viewer draws a data centre from a plain-text file: the site, its halls and rows, every rack and device, and the cables between them, to scale, from the front or from above. Load a test's results and the readings are painted over the floor, so the hot rack, the full cable and the failing link stand out at a glance.",
+    "This book is its guide and its reference. The guide builds a hall from an empty file, line by line, then brings in data from other tools, loads traffic onto the network and prints the floor plan to scale. The reference sets out every key of the layout format, every column of the results files, every URL parameter, command and flag, and every key and click, with a glossary and an index.",
+    "The viewer is free software and runs in any browser, with nothing to install. Every layout in this book was read by the viewer itself when the book was made, and every picture was taken from the version it describes."
+  ],
+  "uuid": "urn:uuid:2dd5a25e-d170-42b1-9497-e9859f20c4c6",
+  "cover": {
+    "title-lines": ["Datacenter", "Layout Viewer"],
+    "kicker": "A guide and reference",
+    "tagline": "A whole data centre, drawn from one text file.",
+    "notes": [
+      "Rooms, rows, racks and every cable between them, from a plain-text `.dc` file.",
+      "Readings from a `.tsv` painted over them: heat, power, traffic, faults.",
+      "Runs in a browser from one folder: nothing to install, and nothing leaves the machine."
+    ],
+    "key": { "results": "examples/gallery/ai-cluster/results.tsv", "test": "gpu_temp_c" },
+    "category": "Computing · Data centres",
+    "headline": "Every rack, every cable, every reading, on one sheet.",
+    "detail": "The gallery's hyperscale hall from above, its rack inlet temperatures painted over it.",
+    "source": "github.com/MartinGallagher-code/datacenter_visualization"
+  },
+  "licence": "CC-BY-SA-4.0",
+  "print": {
+    "size": "Crown Quarto",
+    "trim": [7.44, 9.68],
+    "bleed": 0.125,
+    "safety": 0.5,
+    "binding": "perfect-bound paperback",
+    "interior": "Standard Colour",
+    "paper": "60# white",
+    "margins": { "outer": 0.75, "top": 0.95, "bottom": 0.9 },
+    "gutter": [[60, 0], [150, 0.125], [400, 0.5], [600, 0.625], [800, 0.75]],
+    "pages": [32, 800],
+    "spine": { "pagesPerInch": 444, "plus": 0.06, "textFrom": 80 }
+  },
+  "front": [
+    "chapters/00-preface.md"
+  ],
+  "parts": [
+    {
+      "file": "parts/1-getting-started.md",
+      "chapters": [
+        "chapters/01-what-the-viewer-is.md",
+        "chapters/02-installing-and-running.md",
+        "chapters/03-a-first-layout.md",
+        "chapters/04-loading-results.md",
+        "chapters/05-the-gallery.md"
+      ]
+    },
+    {
+      "file": "parts/2-guide.md",
+      "chapters": [
+        "chapters/06-describing-a-site.md",
+        "chapters/07-arranging-the-front-view.md",
+        "chapters/08-floor-tiles.md",
+        "chapters/09-racks-on-the-floor.md",
+        "chapters/10-the-floor-itself.md",
+        "chapters/11-drawings-on-paper.md",
+        "chapters/12-networks-and-cables.md",
+        "chapters/13-capacity-and-cable-load.md",
+        "chapters/14-device-models.md",
+        "chapters/15-load-generator.md",
+        "chapters/16-measured-against-the-model.md",
+        "chapters/17-results-files.md",
+        "chapters/18-results-from-other-tools.md",
+        "chapters/19-converting-data.md",
+        "chapters/20-bringing-data-in.md",
+        "chapters/21-writing-it-shorter.md",
+        "chapters/22-live-dashboards.md",
+        "chapters/23-the-viewers-panels.md"
+      ]
+    },
+    {
+      "file": "parts/3-reference.md",
+      "chapters": [
+        "chapters/24-syntax-at-a-glance.md",
+        "chapters/25-keys-a-to-z.md",
+        "chapters/26-the-detail-lines.md",
+        "chapters/27-results-formats.md",
+        "chapters/28-url-parameters.md",
+        "chapters/29-commands.md",
+        "chapters/30-keyboard-and-mouse.md",
+        "chapters/31-files-in-the-repository.md",
+        "chapters/32-glossary.md"
+      ]
+    }
+  ]
+}

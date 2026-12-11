@@ -12,6 +12,53 @@ command-line tools**. A file that loads today loads on every later 1.x. The
 JavaScript modules are internal: they are read, forked and patched freely, but
 their shapes are not a promise.
 
+## 3.7.1 — 2026-12-11
+
+DV-051: **a book on using the viewer.** Datacenter Layout Viewer: A Guide and Reference is
+the manual as a book, for print and eBook through Lulu, built from the new
+`book/` directory by `node book/build.mjs OUT` into the three files Lulu
+takes: `interior.pdf` (Crown Quarto, colour), `cover.pdf` (back, spine and
+front in one piece) and `book.epub` (EPUB 3). Part I starts from an empty
+file, Part II is the guide (the README's sections, made chapters), and
+Part III the reference: every key, Syntax panel row, `#~` line, results
+column, URL parameter, command and flag, key and click, a glossary and an
+index, in page numbers in print and links in the eBook. Nothing about the
+viewer, the formats or the tools changes.
+
+- **Checked against the code.** Every `dc`, `tsv` and `json` example in the
+  book is read by the viewer's own parsers when it is built, and one that
+  warns fails the build; every link must land and every picture be taken.
+  `tests/run.mjs` checks these on every run, and reports whether the
+  reference covers every key the editor completes, every Syntax panel row
+  and every flag of every command's `--help`; `--edition` refuses to build
+  an edition until it does.
+- **Pictures from the viewer.** `book/figures.mjs` takes every picture from
+  the viewer in the checkout, in the light theme at 300 DPI or better, with
+  the floor plan drawing as vector art; the cover's two from the gallery in
+  the dark theme. The cover is drawn as the viewer's blueprint: the drafting
+  grid, a drawing sheet's frame and zones, the AI cluster's plan with a key
+  to its colours, and a title block.
+- **Lulu's rules, checked.** `book/check.mjs` checks the trim, the page
+  count, the inside margin for that count, the safety margin, embedded fonts,
+  every picture's resolution, the cover's size and spine, and the eBook
+  against EPUBCheck 5 and Lulu's eBook rules. `book/README.md` has the steps
+  to publish an edition, which stays a person's job.
+- **`.github/workflows/book.yml`** builds and checks the book when `book/`
+  changes, or by hand (with *edition* for one to publish), and keeps the
+  files as an artifact. It publishes nothing.
+- The book's text is CC BY-SA 4.0 (`LICENSES/CC-BY-SA-4.0.txt`,
+  `REUSE.toml`); the code that builds it is GPL-3.0-or-later.
+- The README said a JSON result's `meta` shows in the inspector; it does
+  not. It now says what the viewer reads from it (`peer`, `link`, `net`,
+  `dir`) and that the rest is kept unshown.
+- The README's title block example ran the `dc` and `room` lines on to a
+  second line each, which the viewer reads as two more elements, so five of
+  the fields never reached the drawing. Each is one line now, and the README
+  says a `.dc` line does not run on.
+- `js/hints.js` exports `completedWords()`, the kinds, keys and `#~` lines
+  the editor completes, and `site/shots.mjs` exports its browser, server and
+  waiting, for the book to use.
+
 ## 3.7.0 — 2026-12-11
 
 DV-050: **settings by selector, with `apply`.** `apply kind=rack,id=A_HC_*

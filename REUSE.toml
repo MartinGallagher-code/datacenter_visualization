@@ -13,3 +13,13 @@ path = "**"
 precedence = "closest"
 SPDX-FileCopyrightText = "2026 Martin J. Gallagher"
 SPDX-License-Identifier = "GPL-3.0-or-later"
+
+# The book's text (DV-051): the chapters, the parts and the words in
+# book.json are CC BY-SA 4.0, so that anyone may print, share and adapt
+# the manual. The code that builds the book (book/*.mjs, book/filters/,
+# book/tex/, book/epub/) carries its own GPL-3.0-or-later header.
+[[annotations]]
+path = ["book/chapters/**", "book/parts/**", "book/book.json"]
+precedence = "closest"
+SPDX-FileCopyrightText = "2026 Martin J. Gallagher"
+SPDX-License-Identifier = "CC-BY-SA-4.0"

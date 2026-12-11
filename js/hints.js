@@ -129,6 +129,17 @@ const CABLE_DETAIL_KEYS = [
   ['note=', 'anything else about this one cable, shown when it is hovered'],
 ];
 
+/**
+ * Every word the editor completes: the line kinds, the keys of each line
+ * type and the details lines. The book's reference is held to these
+ * (book/coverage.mjs), as the Syntax panel is held to the parser.
+ */
+export const completedWords = () => ({
+  kinds: KINDS.map(([k]) => k),
+  keys: [...new Set([...ELEMENT_KEYS, ...NET_KEYS, ...LINK_KEYS, ...CABLE_DETAIL_KEYS].map(([k]) => k.replace(/=.*$/, '=')))],
+  details: DETAIL_LINES.map(([k]) => k),
+});
+
 const MODES = ['star', 'mesh', 'chain', 'ring', 'pair'];
 const SPLICES = ['4', '2', '8'];   // the usual breakout ratios
 const STYLES = ['solid', 'dashed'];

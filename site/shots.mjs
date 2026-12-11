@@ -20,6 +20,9 @@
 //                                    balloons from it, so they point at the
 //                                    real control however the page moves)
 //
+// The book's figures (book/figures.mjs) are taken with the same browser,
+// server and waiting, imported from here rather than copied.
+//
 // Playwright is found the way tests/browser.mjs finds it, and is never a
 // dependency of the repository. Like that suite, it serves the checkout
 // over http, because the viewer is ES modules and a file:// URL loads none.
@@ -140,7 +143,7 @@ export const frameName = (i) => `type-${String(i + 1).padStart(2, '0')}`;
 
 // ------------------------------------------------------------------ playwright
 
-async function loadChromium() {
+export async function loadChromium() {
   const tries = ['playwright-core', 'playwright'];
   const globalRoot = spawnSync('npm', ['root', '-g'], { encoding: 'utf8' });
   if (!globalRoot.error && globalRoot.stdout) {
@@ -166,7 +169,7 @@ const MIME = {
   '.tsv': 'text/tab-separated-values', '.dc': 'text/plain', '.json': 'application/json',
 };
 
-function serve() {
+export function serve() {
   const server = createServer((req, res) => {
     const path = decodeURIComponent(new URL(req.url, 'http://localhost').pathname);
     let file = join(root, normalize(path));
@@ -182,7 +185,7 @@ function serve() {
 // ------------------------------------------------------------------ waiting
 
 /** Until the page has drawn what it was asked to: no requests, and two frames. */
-async function quiet(page, ms = 400) {
+export async function quiet(page, ms = 400) {
   await page.waitForLoadState('networkidle');
   await page.waitForTimeout(ms);
   await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));

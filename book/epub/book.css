@@ -1,0 +1,105 @@
+/*
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ * SPDX-FileCopyrightText: 2026 Martin J. Gallagher
+ */
+
+/*
+ * The eBook's look: book/build.mjs gives it to Pandoc in place of Pandoc's
+ * own. The print edition's, as far as a reading app lets it be: a serif for
+ * the text, a sans for headings in the book's blue, code in a light frame
+ * that wraps. Sizes are in em and colours few, because the reader chooses
+ * the font, its size and often a dark page; nothing here fixes a width or
+ * a background the reader cannot change.
+ */
+
+body {
+  margin: 0 3%;
+  line-height: 1.45;
+  font-family: "TeX Gyre Pagella", "Palatino Linotype", Palatino, "Book Antiqua", Georgia, serif;
+  orphans: 2;
+  widows: 2;
+}
+
+h1, h2, h3, h4, h5, h6, .ix-letter {
+  font-family: Inter, "Helvetica Neue", Helvetica, Arial, sans-serif;
+  font-weight: bold;
+  line-height: 1.2;
+  page-break-after: avoid;
+  break-after: avoid;
+  hyphens: none;
+  -epub-hyphens: none;
+}
+h1 { font-size: 1.9em; margin: 2.5em 0 1.2em; text-align: center; color: #1f5f8b; }
+h2 { font-size: 1.55em; margin: 1.5em 0 1em; padding-bottom: 0.3em; border-bottom: 1px solid #9db7cc; color: #1f5f8b; }
+h3 { font-size: 1.2em; margin: 1.6em 0 0.5em; }
+h4 { font-size: 1.05em; margin: 1.3em 0 0.4em; }
+h5, h6 { font-size: 1em; margin: 1.1em 0 0.3em; }
+h1, h2 { page-break-before: always; break-before: page; }
+
+/* "Part I", "4", "4.2": the numbers the filter writes before a heading. */
+.secnum { color: #1f5f8b; margin-right: 0.35em; }
+h1 .secnum { display: block; font-size: 0.6em; margin: 0 0 0.4em; letter-spacing: 0.08em; text-transform: uppercase; }
+
+p { margin: 0 0 0.6em; text-align: left; }
+a { color: #1f5f8b; text-decoration: none; }
+strong { font-weight: bold; }
+
+ul, ol { margin: 0.3em 0 0.8em; padding-left: 1.6em; }
+li { margin: 0.15em 0; }
+dl { margin: 0.5em 0 1em; }
+dt { font-weight: bold; margin-top: 0.6em; }
+dd { margin: 0.15em 0 0.4em 1.4em; }
+
+code, pre, kbd, samp {
+  font-family: "JetBrains Mono", Menlo, Consolas, "DejaVu Sans Mono", monospace;
+  font-size: 0.85em;
+}
+code { hyphens: none; -epub-hyphens: none; }
+pre {
+  margin: 0.6em 0 1em;
+  padding: 0.6em 0.8em;
+  border: 1px solid #c9d7e6;
+  border-left: 3px solid #9db7cc;
+  background-color: #f3f6f9;
+  color: #1a2633;
+  line-height: 1.35;
+  white-space: pre-wrap;
+  word-wrap: break-word;
+  overflow-wrap: break-word;
+  page-break-inside: auto;
+}
+pre code { font-size: 1em; }
+
+blockquote { margin: 0.8em 1.5em; font-style: italic; }
+
+table { border-collapse: collapse; margin: 0.8em 0 1.2em; font-size: 0.9em; width: 100%; }
+th, td { border-bottom: 1px solid #c9d7e6; padding: 0.3em 0.5em; vertical-align: top; text-align: left; }
+th { font-family: Inter, "Helvetica Neue", Helvetica, Arial, sans-serif; border-bottom: 2px solid #9db7cc; }
+caption { caption-side: top; font-size: 0.9em; margin-bottom: 0.3em; }
+
+figure { margin: 1em 0 1.4em; text-align: center; page-break-inside: avoid; break-inside: avoid; }
+/* A tall picture (a panel) fits the screen as well as its width. */
+figure img, p > img { max-width: 100%; max-height: 90vh; width: auto; height: auto; }
+figcaption { font-size: 0.88em; margin-top: 0.4em; text-align: left; color: #44505c; }
+
+.footnotes { font-size: 0.88em; }
+.footnotes hr { margin: 2em 0 1em; width: 30%; }
+
+/* The copyright page. */
+.copyright-page { font-size: 0.85em; margin-top: 2em; }
+.copyright-page p { margin-bottom: 0.8em; }
+
+/* The index: letters, entries, and their sub-entries indented under them. */
+.ix-letter { margin: 1.2em 0 0.3em; color: #1f5f8b; }
+.ix-entry, .ix-sub, .ix-subsub { margin: 0; text-indent: -1.5em; line-height: 1.35; }
+.ix-entry { padding-left: 1.5em; }
+.ix-sub { padding-left: 3em; }
+.ix-subsub { padding-left: 4.5em; }
+
+/* The title page Pandoc writes. */
+#title-block-header { text-align: center; margin-top: 20%; }
+#title-block-header .title { font-size: 2em; color: #1f5f8b; }
+#title-block-header .subtitle { font-size: 1.3em; margin-top: 0.5em; }
+#title-block-header .author { margin-top: 2em; }
+
+nav#toc ol, nav#landmarks ol { list-style-type: none; padding-left: 1.2em; }
