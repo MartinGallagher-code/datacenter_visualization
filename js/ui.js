@@ -4004,6 +4004,18 @@ export function renderInspector(state, host, actions) {
     structural.append(el('dt', null, 'model'));
     structural.append(el('dd', null, `${def.name}, line ${def.line}: a pattern model=${node.attrs.model} matches`));
   }
+  // What apply rules gave it (DV-050): each rule line whose selector picked
+  // it, and what it took from that line -- not what its own line says, nor
+  // what a later rule says instead.
+  const applied = state.model.applied ? state.model.applied.get(node) : null;
+  if (applied) {
+    const parts = [...new Set(applied.lines)].map((line) => {
+      const took = applied.took.filter((t) => t[2] === line).map(([k, v]) => (v === null ? k : `${k}=${v}`));
+      return `line ${line}: ${took.length ? took.join(' ') : 'nothing its own line or a later rule does not say'}`;
+    });
+    structural.append(el('dt', null, 'applied'));
+    structural.append(el('dd', null, parts.join(' · ')));
+  }
   // Which way a rack faces (DV-023), and what says so: its own facing=, or
   // the row -- or anything else above it -- it takes it from.
   const facing = node.kind === 'rack' ? facingOf(node) : null;
@@ -4067,7 +4079,9 @@ export function renderInspector(state, host, actions) {
     if (a && a.from !== node) parts.push(`anchor=${a.from.attrs.anchor} from ${a.from.kind} ${a.from.name}`);
     if (a && !a.tile) parts.push(`anchor= not used: it has no facing=, so its ${key}= is the corner nearest tile A1`);
     const from = node.spanFrom;
+    const ruled = applied ? applied.took.find(([k]) => k === 'footprint') : null;
     if (from && from !== node) parts.push(`footprint=${from.attrs.footprint} from ${from.kind} ${from.name}`);
+    else if (from && ruled) parts.push(`footprint=${ruled[1]} from apply line ${ruled[2]}`);
     else if (from && def && def.attrs.footprint === node.attrs.footprint) {
       parts.push(`footprint=${node.attrs.footprint} from model ${def.name}`);
     }

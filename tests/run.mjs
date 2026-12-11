@@ -31,7 +31,7 @@ import {
   FLOOR_KEYS, readTileArea, tileOutside, LAYOUTS,
   coverFrom, flushOf, footprintFrom, FLUSH_DEPTHS, FLUSH_SIDES, flushFrom, readFlush,
   ANCHORS, anchorFrom, anchorText, frontLeftOf, readAnchor,
-  readTrayDepth, TRAY_LEVELS, TRAY_WIDTH_MM, modelFor,
+  readTrayDepth, TRAY_LEVELS, TRAY_WIDTH_MM, modelFor, APPLY_REFUSED,
 } from '../js/parse.js';
 import { bandOf, erode, lineText, longestRun, outlineOf, runText, trayPath, trayRun } from '../js/trays.js';
 import {
@@ -7300,6 +7300,86 @@ dc D
   const short = compactLayout(text).text;
   eq(sameDrawing(short, text), null, 'dccompact’s shorter file draws the same');
   ok(['model A_HC_* ', 'model A_HC_8? ', 'model b_?? '].every((l) => short.includes(l)), 'and keeps the pattern model lines as written');
+}
+
+// ------------------------------------------------------ apply rules (DV-050)
+// apply SELECTOR settings: every element the selector picks takes the
+// settings where its own line does not say -- over its model's and a row's.
+// The later rule wins setting by setting, tags add up, and a rule may give a
+// model=, whose settings then apply.
+{
+  const text = `model NET800 footprint=800x1200mm color=orange
+apply kind=rack,id=A_HC_* footprint=600x1200mm color=teal +hc
+apply kind=rack,id=A_HC_8? footprint=600x1070mm +eighty
+apply kind=rack,id=*_NET_*,!+legacy model=NET800
+apply kind=rack,id=R_[1..2] facing=north
+apply kind=rack,role=tor|role=spine u=44
+dc D
+  room HC42 layout=tiles tile=600mm
+    row R facing=south footprint=2x2
+      rack A_HC_45 u=48 grid=R154
+        node s1 role=server
+      rack A_HC_65 u=48 grid=R156 footprint=1x1 color=red
+      rack A_HC_80 u=48 grid=R158
+      rack R_NET_1 u=48 grid=R160
+      rack R_NET_2 u=48 grid=R163 +legacy
+      rack R_1 grid=R166 role=tor
+      rack R_3 grid=R169 role=spine
+#~detail D/HC42/R/A_HC_80 color=gold
+`;
+  const m = parseLayout(text);
+  const at = (id) => m.all.find((el) => el.id === id);
+  const foot = (id) => { const f = footprintFrom(at(id)); return f ? [f.id, f.attrs.footprint] : null; };
+  const said = (t) => parseLayout(t).warnings.join('\n');
+  eq(m.warnings, [], 'apply rules and what they pick parse clean');
+  eq(foot('A_HC_45'), ['A_HC_45', '600x1200mm'], 'a rule’s footprint= is the rack’s own, over its row’s');
+  eq([at('A_HC_45').attrs.color, at('A_HC_45').tagsAll.has('hc')], ['teal', true], 'and its other settings and its tags');
+  eq([foot('A_HC_65'), at('A_HC_65').attrs.color], [['A_HC_65', '1x1'], 'red'], 'a rack’s own line wins over every rule');
+  eq([foot('A_HC_80'), at('A_HC_80').attrs.color], [['A_HC_80', '600x1070mm'], 'gold'],
+     'the later rule wins setting by setting, and a #~detail line wins over a rule');
+  eq(['hc', 'eighty'].map((t) => at('A_HC_80').tags.has(t)), [true, true], 'tags add up, rule after rule');
+  eq([foot('R_NET_1'), at('R_NET_1').attrs.color], [['R_NET_1', '800x1200mm'], 'orange'], 'a rule may give a model=, and the model applies');
+  eq(foot('R_NET_2'), ['R', '2x2'], '! leaves out what it names: the legacy rack keeps its row’s');
+  eq([at('R_1').facing, at('R_3').facing], ['north', 'south'], 'a range picks what the same range makes');
+  eq([at('R_1').attrs.u, at('R_3').attrs.u, at('A_HC_45').attrs.u], ['44', '44', '48'], '| picks either, and a rack’s own u= still wins');
+  eq([at('s1').attrsEff.color, at('s1').tagsAll.has('hc'), m.applied.has(at('s1'))], ['teal', true, false],
+     'what a rule gives a rack inherits to what is in it, as the rack’s own does');
+  eq(m.applied.get(at('A_HC_80')), { lines: [2, 3], took: [['footprint', '600x1070mm', 3], ['+hc', null, 2], ['+eighty', null, 3]] },
+     'what each rule line gave, and only what the element did not say');
+  eq(m.applied.get(at('A_HC_65')).took, [['+hc', null, 2]], 'an element that says it all itself took only the tag');
+
+  const lines = (n) => elementsOnLines(m, n).map((el) => el.id);
+  eq([lines(2), lines(3), lines(4), lines(5), lines(6)],
+     [['A_HC_45', 'A_HC_65', 'A_HC_80'], ['A_HC_80'], ['R_NET_1'], ['R_1'], ['R_1', 'R_3']],
+     'Edit layout: a rule’s line is every element its selector picked');
+  eq(colourSource(null, at('A_HC_45'), m).text, 'teal — color= from apply line 2', 'colour by names the rule a colour came from');
+  eq(colourSource(null, at('R_NET_1'), m).text, 'orange — color= from its model NET800', 'and the model, for a model a rule gave');
+
+  ok(/line 1: apply "kind=rack,id=Z\*": its selector picks no element/.test(said('apply kind=rack,id=Z* u=4\ndc D\n  rack A u=42')),
+     'a rule that picks nothing is reported on its line');
+  const refused = said('apply kind=rack id=x if={rack}=1 seq=room u=4\ndc D\n  rack A u=42');
+  ok(['id=', 'if=', 'seq='].every((k) => refused.includes(`apply "kind=rack": ${k} decides which elements there are`)) && parseLayout('apply kind=rack id=x u=4\ndc D\n  rack A').resolve('A').attrs.u === '4',
+     'id=, if= and seq= are refused on the rule’s line, the rest given');
+  eq([...APPLY_REFUSED], ['id', 'if', 'seq'], 'and those are all it refuses');
+  ok(/line 1: apply "kind=rack" gives nothing/.test(said('apply kind=rack\ndc D\n  rack A')), 'a rule with no settings is reported');
+  ok(/line 1: apply needs a selector/.test(said('apply\ndc D\n  rack A')), 'and one with no selector');
+  ok(/line 1: apply "kind=rack": color=nope/.test(said('apply kind=rack color=nope\ndc D\n  rack A\n  rack B')), 'a setting that cannot be read is named on the rule’s line');
+  const under = parseLayout('apply kind=rack u=4\n  rack A\ndc D');
+  ok(/line 1: apply holds nothing, so the lines under it \(from line 2\)/.test(under.warnings.join('\n')), 'and lines indented under a rule');
+  ok(/footprint= is the floor/.test(said('apply A_HC_* footprint=1x2\ndc D\n  room H layout=tiles\n    rack A_HC_1 grid=A1\n      node n1')),
+     'a bare name picks what is in the rack too, and a footprint= given to a device in it is reported');
+  ok(looksLikeLayout('apply kind=rack u=42\ndc D'), 'a file that starts with an apply line is a layout');
+
+  const offer = (t) => (suggestionsFor(t, t.length) || { options: [] }).options.map((o) => o.text);
+  ok(offer('apply ').includes('kind=rack,id=') && offer(`${text}apply `).includes('+hc'), 'the editor offers a selector after apply');
+  const settings = offer(`${text}apply kind=rack `);
+  ok(settings.includes('footprint=') && !settings.some((o) => /^(id|if|seq)=/.test(o)), 'then settings, never id=, if= or seq=');
+  ok(!offer(`${text}  rack x role=`).includes('role=rack,id=A_HC_*') && offer('').includes('apply'), 'a selector is not harvested as a value, and apply is a kind the editor offers');
+  ok(referenceSnippets().some((t) => /^apply kind=rack,id=A_HC_\* footprint=600x1200mm/.test(t)), 'and the Syntax panel shows it');
+
+  const short = compactLayout(text).text;
+  eq(sameDrawing(short, text), null, 'dccompact’s shorter file draws the same');
+  ok(text.split('\n').filter((l) => l.startsWith('apply ')).every((l) => short.includes(l)), 'and keeps the apply lines as written');
 }
 
 // ------------------------------------------------------------------- ports

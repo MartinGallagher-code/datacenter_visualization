@@ -25,7 +25,7 @@ it and a nine-line layout written from nothing, frame by frame. It is built
 from `site/` and published by `.github/workflows/pages.yml` on every push to
 `main`, with its pictures retaken each time.
 
-Current version **3.6.0** — see [CHANGELOG.md](CHANGELOG.md). One number
+Current version **3.7.0** — see [CHANGELOG.md](CHANGELOG.md). One number
 covers the viewer, the file formats and the tools; the formats are the
 compatibility promise, so a file that loads today loads on every later 3.x
 ([how a release is cut](docs/releasing.md)). 2.0.0 changed one thing from
@@ -342,6 +342,11 @@ made either. A condition that cannot be read is reported and ignored, and
   So, in its own way, does [`footprint`](#how-big-tile-and-footprint): on a
   row or a room, it is the floor every rack in it covers that does not give
   its own.
+- An element's attributes and tags may also come from an
+  [`apply` rule](#settings-by-selector-apply), which gives them to every
+  element its selector picks, or from its
+  [model](#device-models-a-datasheet-written-once). Its own line wins over
+  both, and a rule over a model.
 - Attributes the viewer does not draw are still worth writing: they show in
   the inspector, and other tools read the same file. `nic_gbps=` on servers
   and `uplinks=` / `uplink_gbps=` on racks are the hardware binnacle's
@@ -404,6 +409,74 @@ made either. A condition that cannot be read is reported and ignored, and
   and a net's `width` between 0.1 and 100. Anything else
   is reported and ignored rather than quietly coerced — `u=1e9` used to read
   as 1 and `u=-5` drew a rack of negative height.
+
+### Settings by selector: `apply`
+
+An `apply` line gives settings to every element a selector picks, so racks
+named alike say what they share once, with nothing written on their own
+lines (3.7.0). The selector comes first, written as a
+[link rule's](#networks) is; the settings and tags after it are the ones an
+element's own line takes:
+
+```text
+model NET800 footprint=800x1200mm
+
+apply kind=rack,id=A_HC_*            footprint=600x1200mm facing=south
+apply kind=rack,id=A_HC_8?           footprint=600x1070mm
+apply kind=rack,id=*_NET_*,!+legacy  model=NET800
+
+room HC42 layout=tiles tile=600mm
+  row R
+    rack A_HC_45 u=48 grid=R154                  # 600 x 1200 mm, facing south
+    rack A_HC_80 u=48 grid=R156                  # 600 x 1070 mm: the later rule
+    rack A_HC_65 u=48 grid=R158 footprint=1x1    # its own line wins
+    rack R_NET_1 u=48 grid=R160                  # NET800's 800 x 1200 mm
+    rack R_NET_2 u=48 grid=R163 +legacy          # one tile: no rule picks it
+```
+
+- **What it picks** is what a `link` selector picks: `*`, `?` and ranges in
+  any part, `kind=`, `id=`, `name=`, `path=`, `+tag`, `^tag`, any
+  `key=value` (inherited values count), `!` for "not", `|` for "or" and `,`
+  for "and". Write `kind=rack,id=...` rather than a bare `A_HC_*`: a bare
+  name also picks everything in a rack it names, and a `footprint=` given to
+  a device in a rack is reported, as it would be on the device's own line.
+- **An element's own line wins**, its `#~detail` line included. Then come its
+  rules, then its [model](#device-models-a-datasheet-written-once), then what
+  the lines above it say: a rule's `footprint=` is the rack's own, over its
+  row's, and a rule may give a `model=`, whose settings then apply as if the
+  rack's line named it. What a rule gives inherits downward as the rack's
+  own attributes do, so a `color=` on the racks colours what is in them.
+- **Where two rules say one setting, the later line wins**, setting by
+  setting: a rule for a few racks goes below the one for all of them. Tags
+  add up.
+- **A rule picks elements by what their lines say**, and by their models:
+  not by what another rule gives them. So a rule may not give `id=`, `if=` or
+  `seq=`, which decide which elements there are and what they are called;
+  one that does is reported and the setting ignored.
+- **A file with `apply` lines is made twice**: once without them, to find
+  what each picks, and once with what they give. It takes about twice as
+  long to open, however many rules it has: `examples/mega.dc`, half a
+  million elements, takes 6.6 s to read here as it is and 11.6 s with one
+  rule, 12.2 s with twenty. A floor of a few thousand racks is still well
+  under a second.
+- **It is checked once, on its own line**, as a model line is: a setting
+  that cannot be read, a rule with no selector or no settings, and one whose
+  selector picks nothing are each reported there. An `apply` line holds
+  nothing: lines indented under one are read as if they were not.
+- `apply` goes where `net`, `link` and `model` go: at the top of the file or
+  among them, not indented under an element. Before 3.7.0 it was a kind like
+  any other word (a container called `apply`); a file that used it so now
+  reads it as a rule.
+- **The inspector says what each element took**: `applied  line 1:
+  footprint=600x1200mm`, the rule's line and only what its own line or a
+  later rule does not say instead. In a tile room the footprint's line says
+  so too: `covers  Q154 to R154 · … · footprint=600x1200mm from apply line 1`.
+  Edit layout highlights, for a rule's line, every element its selector
+  picked, and colour by says `color= from apply line N`.
+- The editor completes a selector after `apply` and the settings after it,
+  never `id=`, `if=` or `seq=`, and its Syntax panel has a **Rules: apply**
+  section. `dccompact` keeps `apply` lines as written, and every attribute a
+  selector reads on its elements' lines.
 
 ### As wide as the parent: `spread=`
 
@@ -1006,7 +1079,9 @@ put the real sizes in:
   keeps both on their lines, and a
   [`model`](#device-models-a-datasheet-written-once) line may give a rack
   model its `footprint=`: one whose name is a pattern, `model A_HC_*
-  footprint=600x1200mm`, a whole family of them.
+  footprint=600x1200mm`, a whole family of them. So may an
+  [`apply`](#settings-by-selector-apply) rule, to the racks its selector
+  picks by name: `apply kind=rack,id=A_HC_* footprint=600x1200mm`.
 - **Before 2.0.0** a rack's tile was always its footprint's corner nearest
   A1, whatever it faced, a real size was drawn from that corner, and
   `footprint=` on a row was reported and ignored. A rack that faces, with a

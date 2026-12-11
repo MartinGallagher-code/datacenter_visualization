@@ -5511,6 +5511,44 @@ await test('a pattern model: its footprint, and the inspector names it', async (
      `and the nearer pattern r80 took  (${t80.slice(0, 400).replace(/\n/g, ' | ')})`);
 }, { url: '?layout=examples/tiles.dc&view=plan' });
 
+// apply rules (DV-050): one rule gives the A_HC_ racks a footprint, a later
+// one gives A_HC_80 another, each over the row's. The inspector says which
+// rule lines picked each rack and what it took from each.
+const APPLY_HALL = [
+  'apply kind=rack,id=A_HC_* footprint=600x1200mm +hc',
+  'apply kind=rack,id=A_HC_8? footprint=800x1200mm',
+  'dc D',
+  '  room H layout=tiles tile=600mm',
+  '    row R facing=south footprint=1x1',
+  '      rack A_HC_45 u=42 grid=B1',
+  '      rack A_HC_80 u=42 grid=B3',
+].join('\n');
+
+await test('apply rules: their footprints, and the inspector says what each rack took', async () => {
+  await openLayout(APPLY_HALL);
+  eq(await page.evaluate(() => document.querySelector('#editor-warnings').textContent), '', 'apply rules load with no warning');
+  eq((await planButton()).text, 'Front view', 'still from above');
+  await key('0');
+  await settle(300);
+  const g = await geometryOf(APPLY_HALL, true);
+  const [a45, a80] = ['D/H/R/A_HC_45', 'D/H/R/A_HC_80'].map((k) => g.boxOf(k));
+  ok(a45.h > 1.5 * a45.w && a80.w > 1.25 * a45.w && a80.h > 1.5 * a45.w,
+     `worked out with the modules, A_HC_45 is a tile across and two deep, A_HC_80 wider  (${JSON.stringify(a45)}, ${JSON.stringify(a80)})`);
+  const read = async (k) => {
+    await page.mouse.click(g.centre(k).x, g.centre(k).y);
+    await settle(250);
+    return page.evaluate(() => document.querySelector('#inspector').innerText);
+  };
+  const t45 = await read('D/H/R/A_HC_45');
+  ok(/^A_HC_45/.test(t45.trim()) && /applied\s+line 1: footprint=600x1200mm \+hc/.test(t45)
+    && /covers\s+A1 to B1 · its front-left tile B1 · footprint=600x1200mm from apply line 1/.test(t45),
+     `the inspector shows the rule A_HC_45 took its footprint and tag from  (${t45.slice(0, 400).replace(/\n/g, ' | ')})`);
+  const t80 = await read('D/H/R/A_HC_80');
+  ok(/^A_HC_80/.test(t80.trim()) && /applied\s+line 1: \+hc · line 2: footprint=800x1200mm/.test(t80)
+    && /covers\s+A3 to B4 · its front-left tile B3 · footprint=800x1200mm from apply line 2/.test(t80),
+     `and A_HC_80 the later rule's footprint, the earlier one's tag  (${t80.slice(0, 400).replace(/\n/g, ' | ')})`);
+}, { url: '?layout=examples/tiles.dc&view=plan' });
+
 // Where in its tiles a rack stands, flush= (DV-038): racks 800 mm wide and
 // 1000 mm deep on 600 mm tiles, each covering two tiles by two. Row N says
 // flush=right, so each rack in it stands on the right edge of its tiles, seen
