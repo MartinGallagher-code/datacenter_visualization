@@ -202,6 +202,13 @@ export function checkEpub(file, { isbn = '', placeholder = '', epubcheck = null 
   const names = [...files.keys()];
   if (files.get('mimetype')?.toString() !== 'application/epub+zip') problems.push('book.epub: its mimetype is not application/epub+zip');
   if (!names.some((n) => n.endsWith('.ncx'))) problems.push('book.epub: no NCX table of contents');
+  // A stylesheet or picture given to Pandoc two ways is carried twice.
+  const seen = new Map();
+  for (const n of names.filter((x) => /\.(?:css|png|jpe?g|svg)$/.test(x))) {
+    const same = [...seen].find(([, data]) => data.equals(files.get(n)));
+    if (same) problems.push(`book.epub: ${n} is a second copy of ${same[0]}`);
+    else seen.set(n, files.get(n));
+  }
   const pages = names.filter((n) => /\.x?html$/.test(n));
   const ids = new Map();
   for (const n of pages) ids.set(n.split('/').pop(), new Set([...files.get(n).toString().matchAll(/\sid="([^"]+)"/g)].map((m) => m[1])));

@@ -322,7 +322,6 @@ function ebookEdition({ work, figures, meta, files, log }) {
     publisher: meta.author,
     description: meta.blurb,
     'cover-image': join(work, 'cover-front.png'),
-    css: join(here, 'epub/book.css'),
   };
   writeFileSync(join(work, 'meta-epub.json'), JSON.stringify(epubMeta, null, 2));
   const [first, ...rest] = files;
