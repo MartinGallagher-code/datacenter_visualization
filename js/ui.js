@@ -23,6 +23,7 @@ import { bindProblem, MTUS, RUN_LABELS, RUN_TOOLS, runScript, runTar, scriptName
 import { foldAll, foldRuns, makeFold, pane, setNote } from './fold.js';
 import { anchorText, facingOf, modelFor, shiftText, tileRowLetters } from './parse.js';
 import { lineText, runText, trayFloor, trayRun } from './trays.js';
+import { packedIn } from './layout.js';
 import { standsText } from './stand.js';
 import { colourSource, GROUP_COLORS, GROUP_KINDS, groupFill, isDevice } from './groups.js';
 
@@ -4028,9 +4029,12 @@ export function renderInspector(state, host, actions) {
   // attributes, as they always did.
   const tiles = node.tiles;
   const above = (p) => p && p !== node;
-  if (tiles && (above(tiles.from) || above(tiles.startFrom) || (above(tiles.sizeFrom) && tiles.size))) {
+  // One the file does not tile, tiled by the View menu's tiles switch set to
+  // every room (DV-048), says so.
+  if (tiles && (tiles.forced || above(tiles.from) || above(tiles.startFrom) || (above(tiles.sizeFrom) && tiles.size))) {
     const line = (p) => `${p.kind} ${p.name}`;
-    const parts = [above(tiles.from) ? `tiles · from ${line(tiles.from)}` : 'tiles'];
+    const parts = [tiles.forced ? 'tiles · every room, from the View menu: its file does not tile it'
+      : above(tiles.from) ? `tiles · from ${line(tiles.from)}` : 'tiles'];
     if (above(tiles.startFrom)) parts.push(`tile_start=${tiles.start} from ${line(tiles.startFrom)}`);
     if (above(tiles.sizeFrom) && tiles.size) parts.push(`tile=${tiles.size.text.replace(' ', '')} from ${line(tiles.sizeFrom)}`);
     structural.append(el('dt', null, 'floor'));
@@ -4046,6 +4050,17 @@ export function renderInspector(state, host, actions) {
     const now = node.anchor && node.anchor.tile ? node.anchor.tile : node.tile;
     structural.append(el('dt', null, 'tile'));
     structural.append(el('dd', null, `${tile(now)} · ${tile(node.tileGiven)} on its line, moved ${shiftText(node.tileShift)} by ${by}`));
+  }
+  // Stood on a free tile by the pack switch (DV-048), for want of one of its
+  // own: where, and that its line does not put it there.
+  if (node.packed) {
+    const tile = (r, c) => `${tileRowLetters(r)}${c}`;
+    const { r0, c0, r1, c1 } = node.packed.cover;
+    const key = ['grid', 'front_grid'].find((k) => node.attrs[k] !== undefined);
+    const why = key ? `as it cannot stand at its ${key}=${node.attrs[key]}` : 'its line gives none';
+    const covers = r0 === r1 && c0 === c1 ? '' : ` · covers ${tile(r0, c0)} to ${tile(r1, c1)}`;
+    structural.append(el('dt', null, 'tile'));
+    structural.append(el('dd', null, `${tile(node.packed.tile.row, node.packed.tile.col)} · placed by pack, ${why}${covers}`));
   }
   // The tiles a footprint covers (DV-033): for a rack that says which way it
   // faces, from its front-left tile; and the line it takes the footprint
@@ -4096,18 +4111,21 @@ export function renderInspector(state, host, actions) {
   }
   // A cable tray round the walls (DV-032): which line of tiles it runs on,
   // how wide it is, overhead or under the floor, and how long it is round
-  // the room -- for ordering it -- or why it is not drawn.
+  // the room -- for ordering it -- or why it is not drawn. Round the room as
+  // it is drawn: with pack on (DV-048), a room with no walls is as big as the
+  // racks pack stood in it make it.
   if (node.tray) {
     const { depth, width, level } = node.tray;
     const room = node.parent;
-    const run = trayRun(node);
+    const packed = packedIn(room);
+    const run = trayRun(node, packed);
     const imperial = !!(room.tiles.size && room.tiles.size.imperial);
     structural.append(el('dt', null, 'tray'));
     structural.append(el('dd', null, `on ${lineText(depth)} · ${width.text} wide · ${level === 'overhead' ? 'overhead' : 'under the floor'}`));
     structural.append(el('dt', null, 'run'));
     structural.append(el('dd', null, run
       ? `${runText(run.mm, imperial)} round ${room.kind} ${room.name}${room.tiles.size ? '' : `, on ${room.tiles.mm} mm tiles (the room gives no tile=)`}`
-      : trayFloor(room.tiles) ? `not drawn: perimeter=${depth} is more lines of tiles in from the walls than the room has`
+      : trayFloor(room.tiles, packed) ? `not drawn: perimeter=${depth} is more lines of tiles in from the walls than the room has`
         : 'not drawn: the room has no extent= or outline=, and nothing on a tile to draw its grid round'));
   }
   // The labels on a tile room's floor (DV-034), with the tiles each stands over.

@@ -1325,6 +1325,9 @@ function readTileStart(raw, what, model, line) {
  *
  * `below` says whether the file has a room line beneath this one; whether
  * one was made there is known only once its children are, and checked then.
+ * With every room tiled from the viewer (model.tilesAll, DV-048), each such
+ * line reads as if it said layout=tiles, and model.tilesForced says whether
+ * that read anything the file does not.
  */
 function readTileRoom(el, attrs, what, model, line, below) {
   const raw = attrs.layout;
@@ -1350,8 +1353,23 @@ function readTileRoom(el, attrs, what, model, line, below) {
       if (p.layoutSaid) { from = p; break; }
     }
   }
-  const layoutOf = from === el ? own : from ? from.layoutSaid : null;
+  let layoutOf = from === el ? own : from ? from.layoutSaid : null;
   if (own) el.layoutSaid = own;
+  // Every room tiled from the viewer (DV-048): each room line, and each line
+  // above room lines, read as if it said layout=tiles. What the file says is
+  // still what is passed down (layoutSaid), and what it said wrong is still
+  // said, so where forcing changes nothing -- no room the file does not tile,
+  // no tile_start=, tile= or floor key on a line above them the file would
+  // not read -- this reading is the file's own, warnings and all, and
+  // model.tilesForced stays false: the viewer then needs no second reading
+  // for the file's warnings.
+  let forced = false;
+  if (model.tilesAll && (isRoom || below) && layoutOf !== 'tiles') {
+    layoutOf = 'tiles';
+    forced = true;
+    if (isRoom || attrs.tile_start !== undefined || attrs.tile !== undefined
+      || FLOOR_KEYS.some((key) => attrs[key] !== undefined)) model.tilesForced = true;
+  }
   if (layoutOf === 'tiles') {
     // Said here, on a tile room's line or one above rooms that says
     // layout=tiles: passed down to every tile room beneath, nearest first.
@@ -1393,8 +1411,10 @@ function readTileRoom(el, attrs, what, model, line, below) {
       trays: [],            // its cable trays round the walls (DV-032), in the order they were listed
       labels: [],           // its #~label lines (DV-034): { r0, c0, r1, c1, text, at, line }, in file order
       // The lines that made it one and gave its tile_start= and tile=: its
-      // own, or one above it (DV-029), for the inspector. Null where none did.
-      from,
+      // own, or one above it (DV-029), for the inspector. Null where none did,
+      // and where the viewer's tiles switch did (forced, DV-048).
+      from: forced ? null : from,
+      forced,
       startFrom,
       sizeFrom,
     };
@@ -2993,11 +3013,26 @@ function unusedPatterns(model, used) {
 
 // `scan`: wire every link rule by testing every element, as before the index
 // (buildLinks). For the tests, which compare the two; nothing else sets it.
+//
+// `tiles: 'all'` reads every room as a tile room (DV-048): the viewer's tiles
+// switch set to every room, for a file that does not say layout=tiles, or
+// says it of only some rooms. It is as if every room line, and every line
+// with room lines beneath it, said layout=tiles in place of whatever layout=
+// it says -- so a rack's grid= places it, and tile_start=, tile= and the
+// floor's keys are read from the lines that write them, nearest first, as in
+// any tile room. The warnings it raises are this reading's, not the file's:
+// the viewer shows the file's own (app.js). Anything else reads the file as
+// it is.
+//
 // `probe`: make the elements and stop, with no apply rules (DV-050): what
 // a file's apply rules are matched against. Nothing outside this file sets it.
-export function parseLayout(text, { scan = false, probe = false } = {}) {
+export function parseLayout(text, { scan = false, tiles = null, probe = false } = {}) {
   const warnings = [];
   const model = {
+    // Every room read as a tile room (DV-048), whatever the file says; and
+    // whether that made any room one, or read anything, the file does not.
+    tilesAll: tiles === 'all',
+    tilesForced: false,
     byKey: new Map(),
     all: [],
     nets: new Map(),
@@ -3188,7 +3223,7 @@ const truthy = (value) => {
 
   // Apply rules (DV-050) are matched against the elements the file makes
   // without them, and what they give is then part of each as it is made.
-  if (applyRules.length && !probe) model.applyByKey = matchApplyRules(applyRules, parseLayout(text, { probe: true }), model);
+  if (applyRules.length && !probe) model.applyByKey = matchApplyRules(applyRules, parseLayout(text, { probe: true, tiles }), model);
   model.modelsUsed = new Set();
   if (elementNodes.length) materialize(rootSyn, null, model);
   if (probe) return model;

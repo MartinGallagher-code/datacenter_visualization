@@ -251,8 +251,13 @@ export function longestRun(runs) {
  * of tiles: the room's outline, or its extent; or, where it gives neither,
  * the one rectangle its grid is from above -- as far as anything stands on
  * a tile or is marked on the floor. Null when there is nothing to go round.
+ *
+ * `packed` is the racks the viewer's pack switch stood on tiles in the room
+ * (DV-048), each with its tiles in `el.packed.cover`: a room with no walls
+ * grows round them as it is drawn, so its trays do too. The file's own
+ * reading of the room (its warnings, dcplan) passes none.
  */
-export function trayFloor(tiles) {
+export function trayFloor(tiles, packed = []) {
   const floor = tiles.floor;
   if (floor && floor.shape) return floor.shape;
   let r0 = Infinity;
@@ -269,6 +274,10 @@ export function trayFloor(tiles) {
     const { row, col } = el.tile;
     reach(row, col, row + (el.span ? el.span.rows : 1) - 1, col + (el.span ? el.span.cols : 1) - 1);
   }
+  for (const el of packed) {
+    const { cover } = el.packed;
+    reach(cover.r0, cover.c0, cover.r1, cover.c1);
+  }
   if (floor) for (const a of [...floor.columns, ...floor.doors, ...floor.nogo]) reach(a.r0, a.c0, a.r1, a.c1);
   return r0 <= r1 ? [{ r0, c0, r1, c1 }] : null;
 }
@@ -279,12 +288,13 @@ export const asShape = (areas) => areas.map((a) => ({ i0: a.r0, i1: a.r1, j0: a.
 /**
  * How long a tray is, round its ring: { tiles, mm }, or null when it is not
  * drawn -- deeper than its floor goes, or a floor with nothing to go round.
- * The same whichever corner tile_start= puts tile A1 in.
+ * The same whichever corner tile_start= puts tile A1 in. `packed` as for
+ * trayFloor: the ring the drawing gives the tray, with pack on (DV-048).
  */
-export function trayRun(tray) {
+export function trayRun(tray, packed = []) {
   const room = tray.parent;
   if (!tray.tray || !room || !room.tiles) return null;
-  const floor = trayFloor(room.tiles);
+  const floor = trayFloor(room.tiles, packed);
   if (!floor) return null;
   const path = trayPath(asShape(floor), tray.tray.depth);
   if (!path.runs.length) return null;

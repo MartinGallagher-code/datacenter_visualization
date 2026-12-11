@@ -12,7 +12,7 @@ command-line tools**. A file that loads today loads on every later 1.x. The
 JavaScript modules are internal: they are read, forked and patched freely, but
 their shapes are not a promise.
 
-## 3.6.0 — 2026-12-11
+## 3.7.0 — 2026-12-11
 
 DV-050: **settings by selector, with `apply`.** `apply kind=rack,id=A_HC_*
 footprint=600x1200mm` gives every rack whose id starts `A_HC_` that
@@ -44,7 +44,74 @@ line takes.
 - `apply` is now a directive, as `model` is. Before, it was a kind like any
   other word; a file that used it as one now reads it as a rule. No example
   in this repository did.
-- 3.4.0 is DV-048's number, on a pull request still open; 3.5.0 was DV-049.
+- It was 3.6.0 on its pull request, which was never published: DV-048
+  took 3.6.0 on `main` first, so `main` was merged into the pull request and
+  it ships as 3.7.0. 3.5.0 was DV-049.
+
+## 3.6.0 — 2026-12-11
+
+DV-048: **the tiles switch can tile a file that does not say
+`layout=tiles`, and a new pack switch stands the racks with no tile inside
+their room.** Neither changes the file, and each is off until it is chosen:
+a layout opens drawn exactly as before.
+
+It was 3.4.0 on its pull request, which was never published: DV-049 took
+3.5.0 on `main` first, so the pull request was rebased onto it and ships as
+3.6.0.
+
+- **The tiles switch has three settings** in place of a tick: **as the file
+  says** (the default, what ticked used to be), **every room**, and **off**
+  (what unticked used to be). Every room reads each room as if its line said
+  `layout=tiles` — `layout=rows` rooms too — with the same tiles, floor and
+  `tile_start=` corner the file would give it written in. The switch is now
+  there with any layout, since any layout with a room can be tiled.
+  - **The warnings stay the file's**: switching to every room adds and
+    removes none. Where forcing changes nothing, the file is not read twice.
+  - **Plan view and Export plan** are there for a forced room as for any tile
+    room. Export plan draws the forced rooms; `dcplan`, which reads only the
+    file, is unchanged.
+  - The room's **floor** line in the inspector says it was tiled from the View
+    menu, not by its file.
+- **pack**, under tiles, shown while a room is drawn on its tiles: the racks
+  with no tile (no `grid=`, or one they cannot stand at) stand on free tiles
+  inside their room in place of beside the grid.
+  - A rack in a row whose other racks are on tiles takes the nearest free
+    tile along that row's line, next to the rack listed before it.
+  - A row with no rack on a tile gets a free line of its own with an aisle
+    either side, its racks in file order.
+  - Anything left takes the first free tiles, line by line.
+  - Never off the floor, on a column, door, `nogo=` tile or taken tile. A
+    room with no walls grows to fit, and a full room leaves the rest beside
+    the grid.
+  - `footprint=`, `facing=` and `flush=` are kept, and a rack on a tile the
+    file gives never moves. Only racks are packed: floor devices with no tile
+    stay beside the grid.
+  - A cable tray round the walls of a room with no walls goes round the
+    racks pack stood there, and the run the inspector gives it is the length
+    of that ring (`trayRun` and `trayFloor` take the packed racks,
+    `packedIn` in `js/layout.js` finds them).
+  - Each packed rack has a dashed edge, and the inspector reads
+    `tile A2 · placed by pack, its line gives none`. Cables, aisles, the plan
+    view and closed or filtered rows treat it as standing there. Export plan
+    never draws it.
+- **The address:** `?tiles=all` opens with every room tiled and `?pack=on`
+  with pack ticked; a `?pack=` that is neither `on` nor `off` is reported, as
+  a `?tiles=` that is not `on`, `off` or `all` is. Neither is kept for next
+  time.
+- **The View menu's dot** lights while tiles is not as the file says, or
+  pack is ticked.
+- **Tests:** forcing a room gives exactly the drawing of the same file with
+  `layout=tiles` written in, front and plan, across footprints, facing,
+  anchor, flush, floors, trays and `tile_start=`. Packing is checked against
+  the same racks given those tiles in the file, and every packed room for
+  overlaps, columns, doors, `nogo=` and the floor's edge, on a 1,200-rack hall
+  in under 1.5 s. A tray's run with pack on is the ring drawn, and as long
+  as the same racks given those tiles in the file make it. In the browser: the select and the checkbox, the keyboard
+  order, the address, the inspector lines, a tray's run, a cable to a packed
+  rack, and the place on the screen kept as either changes.
+- `README.md`: "Without the tiles: the tiles switch" describes the three
+  settings, and a new section, "Every room on its tiles, and the racks with
+  none packed in", describes every room and pack.
 
 ## 3.5.0 — 2026-12-11
 

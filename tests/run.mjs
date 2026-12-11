@@ -40,7 +40,7 @@ import {
   valueWithUnit, NO_VALUE, recomputeDomain, readNumber, clearOverlayCache,
   readingText, offScale, tailIsOdd, NORMAL_BEYOND_2SD, receivedFlow,
 } from '../js/results.js';
-import { drawnAs, layout, padOf, PLAN_PITCH, planSize, RACK_W, scaleBar, tileAisles, U_PX, wallsOf } from '../js/layout.js';
+import { drawnAs, layout, packedIn, padOf, PLAN_PITCH, planSize, RACK_W, scaleBar, tileAisles, U_PX, wallsOf } from '../js/layout.js';
 import { fitIn, pageBox, standingAt, standsText } from '../js/stand.js';
 import { routesBetween } from '../js/paths.js';
 import { elementsOnLines, lineAt, selectedLines } from '../js/lines.js';
@@ -2229,6 +2229,341 @@ const segsOf = (cache, net) => {
   ok(r156.box.x - r154.box.x === p151.x - p150.x && r154.box.y === r156.box.y,
      `in rows, R156 stands right beside R154, a rack's step along as P151 is from P150  (${r156.box.x - r154.box.x}, ${p151.x - p150.x})`);
   ok(trays.every((el) => !el.band && el.box && drawnAs(el) === el), 'and each tray is a box of its own, drawn and outlined as one');
+}
+
+// ---------------------------------- every room tiled, and packing (DV-048)
+// parseLayout(text, { tiles: 'all' }) reads every room as a tile room: as if
+// every room line, and every line with room lines beneath it, said
+// layout=tiles. Every element is then where that file puts it, front and
+// plan, whatever it was written with. layout(..., { pack: true }) stands
+// each rack a tile room would draw beside the grid on free tiles inside the
+// room instead, as el.packed, leaving the file's own reading alone.
+{
+  const lines = (...l) => l.join('\n');
+  // Every line that can say layout= saying layout=tiles: what tiling every room means.
+  const sayTiles = (text) => {
+    const rows = text.split('\n');
+    const indent = (l) => l.length - l.trimStart().length;
+    return rows.map((l, i) => {
+      const t = l.trim();
+      if (!t || t.startsWith('#')) return l;
+      let above = false;
+      for (let j = i + 1; j < rows.length && (!rows[j].trim() || indent(rows[j]) > indent(l)); j++) {
+        if (/^room\b/.test(rows[j].trim())) above = true;
+      }
+      if (!/^room\b/.test(t) && !above) return l;
+      const bare = l.replace(/\s+layout=\S+/g, '');
+      const [head, ...rest] = bare.trim().split(/\s+/);
+      return `${' '.repeat(indent(l))}${[head, rest[0], 'layout=tiles', ...rest.slice(1)].filter((w) => w !== undefined).join(' ')}`;
+    }).join('\n');
+  };
+  const drawn = (m) => {
+    const out = [];
+    const walk = (el) => {
+      out.push([el.key, el.box && [el.box.x, el.box.y, el.box.w, el.box.h], !!el.tileView]);
+      for (const child of el.shown || []) walk(child);
+    };
+    walk(m.root);
+    return JSON.stringify(out);
+  };
+  const placed = (m) => JSON.stringify(m.all.filter((el) => el.tile).map((el) => [el.key, el.tile, el.cover, el.spot]));
+  const cases = [
+    ['racks on tiles, one with no grid=', lines(
+      'dc D',
+      '  room H',
+      '    row A',
+      '      rack r1 u=42 grid=A1',
+      '      rack r2 u=42',
+      '      rack r3 u=42 grid=A3')],
+    ['footprint=, facing=, anchor= and flush=', lines(
+      'dc D',
+      '  room H extent=A1..F12',
+      '    row A facing=south footprint=1x2 flush=right',
+      '      rack a1 u=42 grid=B1',
+      '      rack a2 u=42 grid=B2 anchor=back-right',
+      '    row C facing=north footprint=800x1200mm',
+      '      rack c1 u=42 grid=D1',
+      '      rack c2 u=42 grid=D3 flush=magnetic',
+      '    rack lone u=42 grid=F6 facing=east footprint=1x2',
+      '    crah k1 u=40 grid=F10 footprint=2x1')],
+    ['a floor: extent=, outline=, columns=, doors= and nogo=, and tile_start= and tile= on the dc line', lines(
+      'dc D tile_start=bottom-right tile=24in',
+      '  room H extent=A1..H20 outline=A1..H10,A11..D20 columns=C5 doors=A1..A2 nogo=H9..H10',
+      '    row A',
+      '      rack a1 u=42 grid=B3',
+      '      rack a2 u=42 grid=B4',
+      '    tray T perimeter=1 width=300mm')],
+    ['a room that says layout=rows, under a building that says it too', lines(
+      'dc D',
+      '  building B layout=rows tile_start=bottom-left',
+      '    room R1 layout=rows',
+      '      rack x u=42 grid=C2',
+      '    room R2',
+      '      rack y u=42 grid=A1',
+      '      rack z u=42 grid=A1')],
+  ];
+  for (const [name, text] of cases) {
+    const forced = parseLayout(text, { tiles: 'all' });
+    const said = parseLayout(sayTiles(text));
+    const file = parseLayout(text);
+    ok(forced.all.filter((el) => el.kind === 'room').every((el) => el.tiles), `${name}: every room is a tile room`);
+    eq(placed(forced), placed(said), `${name}: every rack and device stands where the file with layout=tiles written in puts it`);
+    for (const plan of [false, true]) {
+      layout(forced.root, undefined, { plan });
+      layout(said.root, undefined, { plan });
+      eq(drawn(forced), drawn(said), `${name}: and is drawn there, ${plan ? 'from above' : 'from the front'}`);
+    }
+    ok(forced.tilesForced, `${name}: which reads the file otherwise than it is`);
+    eq(JSON.stringify(file.all.filter((el) => el.tiles).map((el) => el.key)), JSON.stringify(parseLayout(text).all.filter((el) => el.tiles).map((el) => el.key)),
+       `${name}: the default reading is the file's, as before`);
+  }
+  // The rows room says what it is to the inspector: tiled by the switch, not by a line.
+  const rowsRoom = parseLayout(cases[3][1], { tiles: 'all' }).byKey.get('D/B/R1').tiles;
+  eq([rowsRoom.forced, rowsRoom.from, rowsRoom.start], [true, null, 'bottom-left'],
+     'a room tiled by the switch is marked so, names no line as making it one, and takes tile_start= from the line above it');
+  const mixed = parseLayout(lines('dc D', '  room T layout=tiles', '    rack t1 u=42 grid=A1', '  room P', '    rack p1 u=42 grid=B2'), { tiles: 'all' });
+  eq([mixed.byKey.get('D/T').tiles.forced, mixed.byKey.get('D/P').tiles.forced], [false, true], 'a room the file tiles is not marked as forced');
+
+  // Where every room is tiled already, tiling every room reads the file as it
+  // is: the same model, warnings and all, and no second reading is needed.
+  for (const f of ['examples/tiles.dc', 'examples/labels.dc', 'examples/gallery/hyperscale/hall.dc', 'examples/gallery/colocation/floor.dc']) {
+    const text = readFileSync(join(root, f), 'utf8');
+    const a = parseLayout(text, { tiles: 'all' });
+    const b = parseLayout(text);
+    ok(!a.tilesForced, `${f}: every room tiled already, so tiling every room changes nothing`);
+    eq([JSON.stringify(a.warnings), placed(a)], [JSON.stringify(b.warnings), placed(b)], `${f}: the same warnings, and every rack where it was`);
+  }
+  const small = readFileSync(join(root, 'examples/small.dc'), 'utf8');
+  ok(parseLayout(small, { tiles: 'all' }).tilesForced, 'examples/small.dc, with rooms it does not tile, is read otherwise');
+  // tile_start= on a line above the rooms is read only when tiling it changes something.
+  ok(parseLayout(lines('dc D tile_start=bottom-left', '  room T layout=tiles', '    rack t1 u=42 grid=A1'), { tiles: 'all' }).tilesForced,
+     'a tile_start= the file does not read, on a line above tile rooms, is read otherwise');
+  ok(!parseLayout(lines('dc D layout=tiles tile_start=bottom-left', '  room T', '    rack t1 u=42 grid=A1'), { tiles: 'all' }).tilesForced,
+     'and one it reads is not');
+  // A file with no room line has nothing to tile.
+  const roomless = parseLayout(lines('dc D', '  row R', '    rack a u=42 grid=A1'), { tiles: 'all' });
+  ok(!roomless.all.some((el) => el.tiles) && !roomless.tilesForced, 'a layout with no room line has no room to tile');
+
+  // ------------------------------------------------------------- packing
+  const probe = lines(
+    'dc D',
+    '  room H layout=tiles extent=A1..C6',
+    '    row A',
+    '      rack r1 u=42 grid=A1',
+    '      rack r2 u=42',
+    '      rack r3 u=42 grid=A3',
+    '    row B',
+    '      rack r4 u=42');
+  const at = (m, id) => {
+    const el = m.all.find((e) => e.id === id);
+    const t = el.packed ? el.packed.tile : el.tile;
+    return t ? `${tileRowLetters(t.row)}${t.col}` : 'beside';
+  };
+  const ids = (m) => m.all.filter((el) => el.kind === 'rack').map((el) => el.id);
+  const where = (m) => ids(m).map((id) => `${id} ${at(m, id)}`);
+  const m = parseLayout(probe);
+  const warnings = JSON.stringify(m.warnings);
+  layout(m.root);
+  eq(where(m), ['r1 A1', 'r2 beside', 'r3 A3', 'r4 beside'], 'pack off: the racks with no tile are drawn beside the grid, as before');
+  ok(!!m.byKey.get('D/H').tileView.side, 'in the block right of the tiles');
+  const off = drawn(m);
+  layout(m.root, undefined, { pack: false });
+  eq(drawn(m), off, 'pack: false is the default');
+  layout(m.root, undefined, { pack: true });
+  eq(where(m), ['r1 A1', 'r2 A2', 'r3 A3', 'r4 C1'],
+     'pack on: r2, listed between A1 and A3, fills the gap at A2; row B, with no tile, takes a line of its own inside the extent, an aisle from row A');
+  eq(m.byKey.get('D/H').tileView.side, null, 'and nothing is left beside the grid');
+  const r2 = m.all.find((el) => el.id === 'r2');
+  eq([r2.tile, r2.cover, r2.spot], [undefined, undefined, undefined], 'the file’s reading is untouched: r2 still has no tile of its own');
+  eq(JSON.stringify(m.warnings), warnings, 'nor are its warnings');
+  // Packed, a rack is drawn exactly as one the file stands on that tile is.
+  const given = parseLayout(probe.replace('rack r2 u=42', 'rack r2 u=42 grid=A2').replace('rack r4 u=42', 'rack r4 u=42 grid=C1'));
+  for (const plan of [false, true]) {
+    layout(m.root, undefined, { pack: true, plan });
+    layout(given.root, undefined, { plan });
+    eq(drawn(m), drawn(given), `packed, r2 and r4 are drawn as if their lines said grid=A2 and grid=C1, ${plan ? 'from above' : 'from the front'}`);
+  }
+  layout(m.root, undefined, { pack: true, plan: true });
+  const fromAbove = where(m);
+  layout(m.root, undefined, { pack: true });
+  eq(where(m), fromAbove, 'packing puts each rack on the same tile from the front and from above');
+  const once = drawn(m);
+  layout(m.root, undefined, { pack: true });
+  eq(drawn(m), once, 'laid out again, it packs the same');
+  layout(m.root);
+  eq([drawn(m), m.all.some((el) => el.packed)], [off, false], 'pack off again: as before, with no packing left on any rack');
+  // Hidden, closed or open, nothing else moves: packing is over every rack, shown or not.
+  layout(m.root, undefined, { pack: true });
+  const boxOf = (mm, id) => JSON.stringify(mm.all.find((el) => el.id === id).box);
+  const before = ['r1', 'r3', 'r4'].map((id) => boxOf(m, id));
+  layout(m.root, (el) => el.id !== 'r2', { pack: true });
+  eq(['r1', 'r3', 'r4'].map((id) => boxOf(m, id)), before, 'filtering r2 out moves no other rack');
+  eq(at(m, 'r4'), 'C1', 'and r4 keeps its tile');
+  m.byKey.get('D/H/A').collapsed = true;
+  layout(m.root, undefined, { pack: true });
+  eq(boxOf(m, 'r4'), before[2], 'closing row A moves nothing in row B');
+  m.byKey.get('D/H/A').collapsed = false;
+
+  // The rules: never on what the file stands on a tile, never on a column, a
+  // door or a tile kept clear, never off the floor; whole tiles, no overlap,
+  // each footprint honoured; what fits nowhere stays beside the grid.
+  const roomOf = (el) => { let p = el.parent; while (p && !p.tiles) p = p.parent; return p; };
+  const check = (mm, name) => {
+    let fine = true;
+    for (const room of mm.all.filter((el) => el.tiles)) fine = checkRoom(mm, room, name) && fine;
+    ok(fine, `${name}: every packed rack on whole free tiles of the floor, none overlapping, each footprint honoured`);
+  };
+  const checkRoom = (mm, room, name) => {
+    const floor = room.tiles.floor;
+    const tilesOf = (c) => { const out = []; for (let r = c.r0; r <= c.r1; r++) for (let k = c.c0; k <= c.c1; k++) out.push([r, k]); return out; };
+    const inside = (a, [r, c]) => r >= a.r0 && r <= a.r1 && c >= a.c0 && c <= a.c1;
+    const seen = new Map();
+    for (const el of [...room.tiles.racks, ...room.tiles.devices]) for (const t of tilesOf(el.cover)) seen.set(t.join(), el.id);
+    let fine = true;
+    for (const el of mm.all.filter((e) => e.packed && roomOf(e) === room)) {
+      const { cover } = el.packed;
+      const want = el.span ? [el.span.rows, el.span.cols] : [1, 1];
+      if (cover.r1 - cover.r0 + 1 !== want[0] || cover.c1 - cover.c0 + 1 !== want[1]) { fine = false; ok(false, `${name}: ${el.id} covers its footprint`); }
+      for (const t of tilesOf(cover)) {
+        const why = seen.has(t.join()) ? `on ${seen.get(t.join())}`
+          : floor && floor.shape && !floor.shape.some((a) => inside(a, t)) ? 'off the floor'
+            : floor && [...floor.columns, ...floor.doors, ...floor.nogo].some((a) => inside(a, t)) ? 'on a column, door or tile kept clear' : null;
+        if (why) { fine = false; ok(false, `${name}: ${el.id} stands ${why} at ${tileRowLetters(t[0])}${t[1]}`); }
+        seen.set(t.join(), el.id);
+      }
+    }
+    return fine;
+  };
+  const floor = parseLayout(lines(
+    'dc D',
+    '  room H layout=tiles outline=A1..D8,E1..F4 columns=C3 doors=A8 nogo=A6..A7',
+    '    crah k1 u=40 grid=D8',
+    '    row A facing=south',
+    '      rack a1 u=42 grid=A1',
+    '      rack a2 u=42',
+    '      rack a3 u=42',
+    '      rack a4 u=42 grid=A4',
+    '      rack a5 u=42',
+    '      rack a6 u=42',
+    '      rack a7 u=42',
+    '      rack a8 u=42',
+    '    row C facing=north footprint=1x2',
+    '      rack c1 u=42',
+    '      rack c2 u=42',
+    '      rack c3 u=42',
+    '    rack taken u=42 grid=A1',
+    '    rack off u=42 grid=A1 shift=north:3'));
+  layout(floor.root, undefined, { pack: true });
+  check(floor, 'a floor with an outline, a column, a door, tiles kept clear and a device');
+  eq(where(floor).slice(0, 8), ['a1 A1', 'a2 A2', 'a3 A3', 'a4 A4', 'a5 A5', 'a6 F1', 'a7 F2', 'a8 F3'],
+     'row A fills its gaps along its line; with the rest of it kept clear and a door, it goes on along a new line, F, an aisle from the CRAH on D');
+  eq(where(floor).slice(8, 11).map((s) => s.split(' ')[1] !== 'beside'), [true, true, true],
+     'row C, with no line left that has an aisle either side, takes the first free tiles there are');
+  ok(!floor.byKey.get('D/H').tileView.side, 'and every rack found a place');
+  for (const plan of [true, false]) {
+    layout(floor.root, undefined, { pack: true, plan });
+    check(floor, `the same, ${plan ? 'from above' : 'from the front'}`);
+  }
+  const full = parseLayout(lines(
+    'dc D',
+    '  room H layout=tiles extent=A1..A3',
+    '    row A',
+    '      rack r1 u=42 grid=A1',
+    '      rack r2 u=42',
+    '      rack r3 u=42 grid=A3',
+    '      rack r4 u=42',
+    '    rack r5 u=42 grid=A1'));
+  layout(full.root, undefined, { pack: true });
+  eq(where(full), ['r1 A1', 'r2 A2', 'r3 A3', 'r4 beside', 'r5 beside'],
+     'in a full room, what finds no free tile stays beside the grid, the second rack on a taken tile among them');
+  ok(!!full.byKey.get('D/H').tileView.side, 'under "no tile"');
+  check(full, 'a full room');
+  const second = parseLayout(lines('dc D', '  room H layout=tiles extent=A1..B4', '    rack r1 u=42 grid=A1', '    rack r2 u=42 grid=A1'));
+  layout(second.root, undefined, { pack: true });
+  eq(where(second), ['r1 A1', 'r2 A2'], 'a second rack on a taken tile is packed: in a room two lines deep, with no line an aisle from A, on the first free tile');
+  const roomy = parseLayout(lines('dc D', '  room H layout=tiles extent=A1..E4', '    rack r1 u=42 grid=A1', '    rack r2 u=42 grid=A1'));
+  layout(roomy.root, undefined, { pack: true });
+  eq(where(roomy), ['r1 A1', 'r2 C1'], 'and in a deeper one on a new line, an aisle after the last');
+
+  // With every room tiled, a file with no grid= at all is packed a row to a
+  // line, an empty line between each, from tile A1 -- a room with no walls
+  // grows to hold them.
+  const bare = parseLayout(lines(
+    'dc D',
+    '  room H',
+    '    row A',
+    '      rack a1 u=42',
+    '      rack a2 u=42',
+    '    row B',
+    '      rack b1 u=42',
+    '      rack b2 u=42',
+    '      rack b3 u=42',
+    '    rack lone u=42',
+    '  room G',
+    '    row X',
+    '      rack x1 u=42'), { tiles: 'all' });
+  layout(bare.root, undefined, { pack: true });
+  eq(where(bare), ['a1 A1', 'a2 A2', 'b1 C1', 'b2 C2', 'b3 C3', 'lone E1', 'x1 A1'], 'every row a line of tiles, an aisle between each');
+  check(bare, 'a file with no grid=');
+  layout(bare.root, undefined, { pack: true, plan: true });
+  eq(bare.byKey.get('D/H').tileView.grid.rows, 5, 'from above, five lines of tiles: three rows and the two aisles between');
+
+  // A cable tray round the walls (DV-032) of a room with no walls runs round
+  // the room as it is drawn: with pack on, round the racks pack stood in it
+  // too. Its run, as the inspector gives it, is the ring that is drawn, and
+  // as long as the same racks given those tiles in the file make it, from
+  // above and from the front. The file's own reading is unchanged.
+  const trayed = lines(
+    'dc D',
+    '  room H layout=tiles',
+    '    tray T perimeter=1',
+    '    row A',
+    '      rack r1 u=42 grid=A1',
+    '      rack r2 u=42',
+    '      rack r3 u=42 grid=A3',
+    '    row B',
+    '      rack r4 u=42',
+    '      rack r5 u=42');
+  const trayGiven = trayed.replace('rack r2 u=42', 'rack r2 u=42 grid=A2')
+    .replace('rack r4 u=42', 'rack r4 u=42 grid=C1').replace('rack r5 u=42', 'rack r5 u=42 grid=C2');
+  const runOf = (text, opts) => {
+    const tm = parseLayout(text);
+    layout(tm.root, undefined, opts);
+    const tray = tm.all.find((el) => el.id === 'T');
+    const packedHere = packedIn(tm.byKey.get('D/H'));
+    return [packedHere.map((el) => el.id), trayRun(tray, packedHere), tray.band ? tray.band.tiles : null, tm.warnings.length];
+  };
+  eq(runOf(trayed, { plan: true }), [[], { tiles: 2, mm: 1200 }, 2, 3], 'pack off: the tray runs round A1 to A3, the racks the file stands on tiles');
+  eq(runOf(trayed, { plan: true, pack: true }), [['r2', 'r4', 'r5'], { tiles: 8, mm: 4800 }, 8, 3],
+     'pack on: round A1 to C3, with r2 on A2 and row B on C1 and C2 -- the run the inspector gives is the 8 tiles of the ring drawn');
+  eq(runOf(trayGiven, { plan: true }), [[], { tiles: 8, mm: 4800 }, 8, 0], 'as long as the file giving them those tiles makes it');
+  eq(runOf(trayed, { pack: true }).slice(0, 3), [['r2', 'r4', 'r5'], { tiles: 8, mm: 4800 }, null], 'and the same from the front, where the tray is not drawn');
+  eq(trayRun(parseLayout(trayed).all.find((el) => el.id === 'T')), { tiles: 2, mm: 1200 }, 'read from the file alone, as Export plan and dcplan do: the racks it stands on tiles');
+  // A room whose only racks are packed has a grid only with pack on, and the
+  // tray round it then: its run is the ring drawn. The file's warning that
+  // it is not drawn stays, as every warning does.
+  const bareTray = lines('dc D', '  room H layout=tiles', '    tray T perimeter=1', '    row A', '      rack a1 u=42', '      rack a2 u=42',
+    '    row B', '      rack b1 u=42', '      rack b2 u=42');
+  eq(runOf(bareTray, { plan: true }).slice(1), [null, null, 5], 'nothing on a tile, pack off: no grid, no tray, no run');
+  eq(runOf(bareTray, { plan: true, pack: true }).slice(1), [{ tiles: 6, mm: 3600 }, 6, 5], 'pack on: the tray round A1 to C2, and its run the 6 tiles drawn');
+  // A room with walls is the same size either way, and so is its tray.
+  const walled = trayed.replace('room H layout=tiles', 'room H layout=tiles extent=A1..E6');
+  eq(runOf(walled, { plan: true, pack: true }).slice(1, 3), runOf(walled, { plan: true }).slice(1, 3), 'a room with walls: the same ring, pack or not');
+  eq(packedIn(parseLayout(trayed).byKey.get('D/H')), [], 'and packedIn of a room never laid out with pack on is empty');
+
+  // Speed: packing a big tile room is a pass over its racks, not its tiles squared.
+  const big = ['dc D', '  room H layout=tiles extent=A1..Z120'];
+  for (let r = 0; r < 12; r++) {
+    big.push(`    row R${r}`);
+    for (let c = 1; c <= 100; c++) big.push(`      rack r${r}_${c} u=42${c % 3 ? ` grid=${tileRowLetters(2 * r + 1)}${c}` : ''}`);
+  }
+  const bm = parseLayout(big.join('\n'));
+  const t0 = performance.now();
+  layout(bm.root, undefined, { pack: true });
+  const ms = performance.now() - t0;
+  eq(bm.all.filter((el) => el.packed).length, 12 * 33, 'a hall of 1,200 racks, a third with no tile: every one packed');
+  ok(ms < 1500, `and laid out, packing them, in ${ms.toFixed(0)} ms`);
+  check(bm, 'the big hall');
 }
 
 // ------------------------------------------ tile size and footprints (DV-022)
