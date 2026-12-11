@@ -3,7 +3,10 @@
 
 // Geometry. Turns the element tree into absolute world-space boxes.
 
-import { NUMBERS, intAttr, tileRowLetters } from './parse.js';
+import {
+  NUMBERS, TILE_COL_MAX, TILE_ROW_LETTERS, coverFrom, flushFrom, flushOf, intAttr, tileRowLetters,
+} from './parse.js';
+import { depthAxis, fitIn, pageBox } from './stand.js';
 import { bandOf, longestRun, outlineOf, trayPath } from './trays.js';
 //
 // Layout is recomputed whenever collapse state or the visibility predicate
@@ -35,11 +38,18 @@ export const labelOf = (kind) => pick(LABEL, kind);
  * @param plan       true: every layout=tiles room is drawn from above (DV-021)
  * @param tiles      false: every layout=tiles room is laid out in rows, as if
  *                   no line said layout=tiles (DV-039); plan then changes nothing
+ * @param pack       true: in each tile room, the racks that would be drawn
+ *                   beside the grid for want of a tile stand on free tiles
+ *                   inside the room instead, where there are any (DV-048)
  * @returns          {w, h} of the root box
  */
-export function layout(root, isVisible = () => true, { plan = false, tiles = true } = {}) {
+export function layout(root, isVisible = () => true, { plan = false, tiles = true, pack = false } = {}) {
   spreadSeen = false;
   tilesOn = tiles !== false;
+  packOn = !!pack;
+  // Where the last layout packed a rack is that layout's alone (DV-048).
+  for (const el of packedLast) el.packed = undefined;
+  packedLast = [];
   planView = !!plan;
   planDepth = 0;
   measure(root, isVisible);
@@ -500,6 +510,18 @@ let planDepth = 0;      // > 0 while measuring inside such a room
 let tilesOn = true;
 const tileRoom = (el) => tilesOn && !!el.tiles;
 
+// Packing (DV-048): a rack in a tile room with no tile to stand on -- none
+// given, one it cannot be read from, one another rack already fills, one
+// shift= moves off the floor -- is drawn beside the grid, outside the room's
+// walls. With pack on it stands on free tiles inside the room instead, where
+// there are any. Like tiling turned off, it is a way of looking: the file,
+// and what the parser made of it (el.tile, el.cover), are not changed, so the
+// inspector, Export plan and dccompact go on reading the file. Where a rack
+// was packed is el.packed, this layout's only: cleared at the start of every
+// layout, and set again by the next one that packs.
+let packOn = false;
+let packedLast = [];
+
 /**
  * A rack's size from above (DV-022): the square of its tile, or with a
  * footprint= as much of the floor as that says -- whole tiles touching, as
@@ -679,13 +701,298 @@ export function tileAisles(tiles, grid = null) {
   return out;
 }
 
-/** Every rack, or device on the floor (DV-024), beneath `el` that stands on a tile, shown or not. */
+/** Every rack, or device on the floor (DV-024), beneath `el` that stands on a tile, shown or not -- a packed one included (DV-048). */
 function tileRacksIn(el, out = []) {
   for (const child of el.children) {
-    if (child.tile) out.push(child);
+    if (child.tile || child.packed) out.push(child);
     else if (child.kind !== 'rack' && !tileRoom(child)) tileRacksIn(child, out);
   }
   return out;
+}
+
+// Where a rack stands in a tile room, as this layout draws it: the tile, the
+// tiles and the place in them its line gives, or, for a rack with none,
+// those packing gave it (DV-048).
+const tileOf = (el) => el.tile || (el.packed ? el.packed.tile : null);
+const coverOf = (el) => (el.tile ? el.cover : el.packed ? el.packed.cover : null);
+
+// A tile as one number, for the sets below: rows and numbers never reach it.
+const TILE_KEY = TILE_COL_MAX + 1;
+const tileKey = (r, c) => r * TILE_KEY + c;
+const LAST_ROW = TILE_ROW_LETTERS * 26;
+
+/**
+ * Packs a tile room (DV-048): stands every rack in it that has no tile of its
+ * own on free tiles inside the room, as `el.packed` = { tile, cover, spot,
+ * how }, in the order the file lists them, and returns them. Every rack is
+ * packed, shown or not, so filtering one or closing a row moves no other.
+ *
+ * - The room's floor is its outline= or extent=. A room with neither has no
+ *   walls: its floor is as big as it needs to be, and grows by new lines.
+ * - A free tile is on that floor, not a column, a door or a tile kept clear
+ *   (nogo=), and no rack or device the file places -- or packing placed
+ *   before -- stands on it, even in part. A packed rack takes whole tiles of
+ *   its own, as many as its footprint covers.
+ * - A rack whose row has racks on tiles takes the free tile nearest its
+ *   place along that row's line: after the rack listed before it, or before
+ *   the one listed after it. So a gap in a row fills first.
+ * - The rest -- racks directly under the room, the racks of a row with no
+ *   tile at all, and a row's racks with no room left on its line -- go on new
+ *   lines, one row to a line, from the first tile of the floor, with an
+ *   empty line as an aisle either side: after the last line anything stands
+ *   on, or in a room with walls anywhere else on its floor there is room.
+ * - In a room with walls and no such line left, what is left takes the
+ *   first free tiles there are, line by line, aisle or not.
+ * - What finds no free tile stays beside the grid, as it is drawn unpacked.
+ */
+function packRoom(room) {
+  const t = room.tiles;
+  const { flipX, flipY } = t;
+  const floor = t.floor;
+  const shape = floor && floor.shape ? floor.shape : null;
+  // What has no tile: every rack in the room, but not in a tile room of its
+  // own, nor in a rack, nor a cable tray, in the order the file lists them.
+  const loose = [];
+  const walk = (el) => {
+    for (const child of el.children) {
+      if (child.kind === 'rack') {
+        if (!child.tile) loose.push(child);
+      } else if (!child.tray && !child.tile && !tileRoom(child)) {
+        walk(child);
+      }
+    }
+  };
+  walk(room);
+  if (!loose.length) return [];
+  // A room laid out twice in one layout (spread=yes) packs afresh each time.
+  for (const el of loose) el.packed = undefined;
+
+  // What already stands on the floor, by tile, and the tiles it marks to be
+  // kept clear; and how far, along each way, anything stands.
+  const taken = new Set();
+  let rowMin = Infinity;
+  let rowMax = -Infinity;
+  let colMin = Infinity;
+  let colMax = -Infinity;
+  const usedLines = new Set();
+  const take = ({ r0, c0, r1, c1 }) => {
+    for (let r = r0; r <= r1; r++) {
+      usedLines.add(r);
+      for (let c = c0; c <= c1; c++) taken.add(tileKey(r, c));
+    }
+    rowMin = Math.min(rowMin, r0);
+    rowMax = Math.max(rowMax, r1);
+    colMin = Math.min(colMin, c0);
+    colMax = Math.max(colMax, c1);
+  };
+  for (const el of [...t.racks, ...t.devices]) take(el.cover);
+  const marked = new Set();
+  if (floor) {
+    for (const a of [...floor.columns, ...floor.doors, ...floor.nogo]) {
+      for (let r = a.r0; r <= a.r1; r++) for (let c = a.c0; c <= a.c1; c++) marked.add(tileKey(r, c));
+    }
+  }
+  // The floor's own reach, with walls: the lines and the tiles along them it has.
+  let floorRows = null;
+  let floorCols = null;
+  if (shape) {
+    floorRows = [Infinity, -Infinity];
+    floorCols = [Infinity, -Infinity];
+    for (const a of shape) {
+      floorRows = [Math.min(floorRows[0], a.r0), Math.max(floorRows[1], a.r1)];
+      floorCols = [Math.min(floorCols[0], a.c0), Math.max(floorCols[1], a.c1)];
+    }
+  }
+  const onFloor = (r, c) => {
+    if (r < 1 || c < 1 || r > LAST_ROW || c > TILE_COL_MAX) return false;
+    if (!shape) return true;
+    for (const a of shape) if (r >= a.r0 && r <= a.r1 && c >= a.c0 && c <= a.c1) return true;
+    return false;
+  };
+  const free = (cover) => {
+    for (let r = cover.r0; r <= cover.r1; r++) {
+      for (let c = cover.c0; c <= cover.c1; c++) {
+        const k = tileKey(r, c);
+        if (taken.has(k) || marked.has(k) || !onFloor(r, c)) return false;
+      }
+    }
+    return true;
+  };
+
+  const sizeOf = (el) => ({ rows: el.span ? el.span.rows : 1, cols: el.span ? el.span.cols : 1 });
+  const packed = [];
+  // Stands a rack on `cover`, its own tile `tile`: where in those tiles, as
+  // the parser stands one there with nothing else on them (stand.js).
+  const stand = (el, tile, cover, how) => {
+    const facing = el.facing || null;
+    const w = el.span ? el.span.w : 1;
+    const h = el.span ? el.span.d : 1;
+    const f = flushOf(facing, flipX, flipY, el.span ? flushFrom(el) : null);
+    const box = pageBox(cover, flipX, flipY);
+    const at = fitIn(box, w, h, [], { right: f.right, bottom: f.bottom, first: depthAxis(facing) }) || { x: box.x0, y: box.y0 };
+    // (+ 0: never -0, which reads as a place of its own.)
+    el.packed = { tile, cover, spot: { x: at.x - box.x0 + 0, y: at.y - box.y0 + 0, w, h }, how };
+    take(cover);
+    packed.push(el);
+  };
+
+  // 1. A row with racks on tiles: the line most of them stand on (the first
+  // listed of those, on a tie), and which way along it the row runs.
+  const lines = new Map();
+  const lineOf = (row) => {
+    if (lines.has(row)) return lines.get(row);
+    const count = new Map();
+    let first = null;
+    let last = null;
+    for (const c of row.children) {
+      if (!c.tile || c.kind !== 'rack') continue;
+      count.set(c.tile.row, (count.get(c.tile.row) || 0) + 1);
+      if (!first) first = c;
+      last = c;
+    }
+    let line = null;
+    if (first) {
+      let best = 0;
+      for (const [r, n] of count) if (n > best) [line, best] = [r, n];
+      line = { row: line, dir: last.tile.col < first.tile.col ? -1 : 1, start: first.tile.col };
+    }
+    lines.set(row, line);
+    return line;
+  };
+  // The nearest rack listed before `el` in its row that stands on a tile,
+  // and the nearest after it, packed ones included.
+  const neighbours = (el) => {
+    const kids = el.parent.children;
+    const at = kids.indexOf(el);
+    let before = null;
+    let after = null;
+    for (let i = at - 1; i >= 0 && !before; i--) if (kids[i].kind === 'rack' && tileOf(kids[i])) before = kids[i];
+    for (let i = at + 1; i < kids.length && !after; i++) if (kids[i].kind === 'rack' && tileOf(kids[i])) after = kids[i];
+    return { before, after };
+  };
+  // How far along a line to look for a free tile: the floor's tiles on it,
+  // or, with no walls, as far beyond what stands there as the racks to pack.
+  const reachAlong = () => (floorCols ? floorCols
+    : [Math.max(1, (colMin <= colMax ? colMin : 1) - loose.length * 2), Math.min(TILE_COL_MAX, (colMax >= colMin ? colMax : 1) + loose.length * 4)]);
+  const later = [];
+  for (const el of loose) {
+    const line = el.parent !== room ? lineOf(el.parent) : null;
+    if (!line) {
+      later.push(el);
+      continue;
+    }
+    const { before, after } = neighbours(el);
+    const target = before ? tileOf(before).col + line.dir : after ? tileOf(after).col - line.dir : line.start;
+    const { rows, cols } = sizeOf(el);
+    const [lo, hi] = reachAlong();
+    let done = false;
+    // Outward from where it belongs, a step along the row first.
+    for (let d = 0; !done && (target - d >= lo || target + d <= hi); d++) {
+      for (const col of d ? [target + d * line.dir, target - d * line.dir] : [target]) {
+        if (col < lo || col > hi) continue;
+        const cover = coverFrom(line.row, col, rows, cols, el.facing || null, flipX, flipY);
+        if (!free(cover)) continue;
+        stand(el, { row: line.row, col }, cover, 'row');
+        done = true;
+        break;
+      }
+    }
+    if (!done) later.push(el);
+  }
+  if (!later.length) return packed;
+
+  // 2. New lines, one row to a line, an empty line either side. In a room
+  // with walls, after the last line anything stands on, then from the floor's
+  // first line; with none, after the last line, as far as it takes.
+  const groups = [];
+  const byRow = new Map();
+  for (const el of later) {
+    let g = byRow.get(el.parent);
+    if (!g) {
+      g = [];
+      byRow.set(el.parent, g);
+      groups.push(g);
+    }
+    g.push(el);
+  }
+  // Whether a line, and the lines either side of it, have nothing on them.
+  const lineFree = (r) => !usedLines.has(r - 1) && !usedLines.has(r) && !usedLines.has(r + 1);
+  // The lines a new one may be, in the order they are tried, from `from`:
+  // with walls, each of the floor's once, round to its first; with none, on
+  // past the last.
+  const linesFrom = function* (from) {
+    if (floorRows) {
+      for (let r = Math.max(from, floorRows[0]); r <= floorRows[1]; r++) yield r;
+      for (let r = floorRows[0]; r < Math.min(from, floorRows[1] + 1); r++) yield r;
+      return;
+    }
+    for (let r = Math.max(1, from); r <= LAST_ROW; r++) yield r;
+  };
+  // The tile front-left of a rack on `cover`: the corner its line would give.
+  const tileFor = (el, cover, rows, cols) => {
+    for (const row of [cover.r0, cover.r1]) {
+      for (const col of [cover.c0, cover.c1]) {
+        const c = coverFrom(row, col, rows, cols, el.facing || null, flipX, flipY);
+        if (c.r0 === cover.r0 && c.c0 === cover.c0 && c.r1 === cover.r1 && c.c1 === cover.c1) return { row, col };
+      }
+    }
+    return { row: cover.r0, col: cover.c0 };
+  };
+  const firstCol = () => (floorCols ? floorCols[0] : colMin <= colMax ? colMin : 1);
+  // With no walls, a new line is as long as its row: never longer than every
+  // rack to pack side by side, past what stands there and what is marked.
+  const spare = loose.reduce((n, el) => n + sizeOf(el).cols, 0) + marked.size;
+  const lastCol = floorCols ? floorCols[1] : Math.min(TILE_COL_MAX, Math.max(colMax, 1) + spare);
+  // Stands `el` on line `line`, at the first free tiles from `col` on; true if it fits.
+  const along = (el, line, col) => {
+    const { rows, cols } = sizeOf(el);
+    for (let c = col; c + cols - 1 <= lastCol; c++) {
+      const cover = { r0: line, c0: c, r1: line + rows - 1, c1: c + cols - 1 };
+      if (!free(cover)) continue;
+      stand(el, tileFor(el, cover, rows, cols), cover, 'line');
+      return true;
+    }
+    return false;
+  };
+  let from = rowMax >= rowMin ? rowMax + 2 : floorRows ? floorRows[0] : 1;
+  const stranded = [];
+  for (const group of groups) {
+    let line = null;   // the line this row is on, once it has one
+    let col = 0;       // and where along it the next rack goes
+    let deepest = 0;   // the last line its racks reach
+    for (const el of group) {
+      if (line !== null && along(el, line, col)) {
+        col = el.packed.cover.c1 + 1;
+        deepest = Math.max(deepest, el.packed.cover.r1);
+        continue;
+      }
+      // A new line: the first free one, after what this row has used.
+      for (const r of linesFrom(line === null ? from : deepest + 2)) {
+        if (!lineFree(r) || !along(el, r, firstCol())) continue;
+        line = r;
+        col = el.packed.cover.c1 + 1;
+        deepest = el.packed.cover.r1;
+        break;
+      }
+      // No line with an aisle either side: the next step, below, and the
+      // row goes on where it was.
+      if (!el.packed) stranded.push(el);
+    }
+    if (line !== null) from = deepest + 2;
+  }
+
+  // 3. A room with walls and no such line left: what is left stands on the
+  // first free tiles there are, line by line, as near the last as it fits,
+  // aisle or not. Only what finds none stays beside the grid.
+  let at = floorRows ? floorRows[0] : 1;
+  for (const el of stranded) {
+    for (const r of linesFrom(at)) {
+      if (!along(el, r, firstCol())) continue;
+      at = r;
+      break;
+    }
+  }
+  return packed;
 }
 
 /**
@@ -711,6 +1018,10 @@ function measureTiles(room, kids, isVisible) {
 function tileLayout(room, kids, isVisible, plan) {
   const t = room.tiles;
   const floor = t.floor;
+  // With pack on (DV-048), the racks with no tile stand on free ones first,
+  // so the grid, the rows' frames and the aisles are worked out with them.
+  const packed = packOn ? packRoom(room) : [];
+  for (const el of packed) packedLast.push(el);
   // The grid is every rack in the room with a tile, shown or not, so closing
   // a row or filtering never moves a rack: what is hidden leaves a gap.
   let rowMin = Infinity;
@@ -730,11 +1041,12 @@ function tileLayout(room, kids, isVisible, plan) {
   // does a device on the floor (DV-024), which from the front is a cabinet
   // as tall as its u=.
   const stand = (el) => {
-    const { row } = el.tile;
-    if (plan) reach(el.cover.r0, el.cover.c0, el.cover.r1, el.cover.c1);
-    else reach(row, el.cover.c0, row, el.cover.c1);
+    const { row } = tileOf(el);
+    const cover = coverOf(el);
+    if (plan) reach(cover.r0, cover.c0, cover.r1, cover.c1);
+    else reach(row, cover.c0, row, cover.c1);
   };
-  for (const rack of t.racks) {
+  for (const rack of [...t.racks, ...packed]) {
     stand(rack);
     tallest = Math.max(tallest, rackHeight(rack));
   }
@@ -781,9 +1093,9 @@ function tileLayout(room, kids, isVisible, plan) {
   // (el.spot, stand.js, DV-041) -- against the edges flush= names, or the
   // racks before it, or between the racks beside it. A footprint smaller
   // than its tiles leaves the rest as floor.
-  const spotOf = (el) => el.spot || { x: 0, y: 0, w: 1, h: 1 };
+  const spotOf = (el) => el.spot || (el.packed && el.packed.spot) || { x: 0, y: 0, w: 1, h: 1 };
   const planAt = (el) => {
-    const { r0, c0, r1, c1 } = el.cover;
+    const { r0, c0, r1, c1 } = coverOf(el);
     const cell = cellOf({ row: t.flipY ? r1 : r0, col: t.flipX ? c1 : c0 });
     const s = spotOf(el);
     return { x: cell.x + s.x * colPitch, y: cell.y + s.y * rowPitch };
@@ -794,8 +1106,8 @@ function tileLayout(room, kids, isVisible, plan) {
   // tile, RACK_W wide; two that share a tile side by side, each as wide as
   // it is; an 800 mm row on 600 mm tiles end to end.
   const frontOf = (el) => {
-    const { c0, c1 } = el.cover;
-    const cell = cellOf({ row: el.tile.row, col: t.flipX ? c1 : c0 });
+    const { c0, c1 } = coverOf(el);
+    const cell = cellOf({ row: tileOf(el).row, col: t.flipX ? c1 : c0 });
     const s = spotOf(el);
     return { x: cell.x + s.x * colPitch, y: cell.y, w: Math.max(4, s.w * colPitch - colGap) };
   };
@@ -821,11 +1133,11 @@ function tileLayout(room, kids, isVisible, plan) {
   // grid, or null when nothing.
   const visit = (el) => {
     if (el.kind === 'rack' || el.tile) {
-      const front = !plan && el.tile ? frontOf(el) : null;
+      const front = !plan && tileOf(el) ? frontOf(el) : null;
       if (front) frontWide = front.w;
       measure(el, isVisible);
       frontWide = 0;
-      if (!el.tile) {
+      if (!tileOf(el)) {
         beside.push(el);
         return null;
       }
@@ -938,10 +1250,17 @@ function tileLayout(room, kids, isVisible, plan) {
   // the racks either side, each with a space for its name. Which are hot and
   // which cold is the floor's, worked out the same from either side.
   const aisles = [];
+  // Packed racks mark the aisles beside them as the file's do (DV-048),
+  // where they say which way they face.
+  const aisleTiles = !packed.length ? t : {
+    racks: [...t.racks, ...packed.map((el) => ({ tile: el.packed.tile, cover: el.packed.cover, facing: el.facing }))],
+    flipX: t.flipX,
+    flipY: t.flipY,
+  };
   if (plan) {
     // From above, the name is clear of the rows' frames: the padding of the
     // line before the aisle, and the band of the line after it.
-    for (const a of tileAisles(t, { rowMin, rowMax, colMin, colMax })) {
+    for (const a of tileAisles(aisleTiles, { rowMin, rowMax, colMin, colMax })) {
       const across = a.along === 'x';
       const [pitchOn, pitchAlong] = across ? [rowPitch, colPitch] : [colPitch, rowPitch];
       const near = (across ? gridY : gridX) + a.from * pitchOn - PLAN_GAP;
@@ -970,7 +1289,7 @@ function tileLayout(room, kids, isVisible, plan) {
     const lineAt = (i) => gridY + i * rowPitch;
     const lineFull = rowPitch - rowGap;
     const colAt = (i) => gridX + i * colPitch;
-    for (const a of tileAisles(t, { rowMin, rowMax, colMin, colMax })) {
+    for (const a of tileAisles(aisleTiles, { rowMin, rowMax, colMin, colMax })) {
       const across = a.along === 'x';
       const { from, to } = a;
       const { start, end } = across ? a : a.own;

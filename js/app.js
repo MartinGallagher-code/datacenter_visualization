@@ -103,8 +103,11 @@ const state = {
   zSpread: 3,
   activeOverlays: [],
   showValues: true,
-  plan: false,              // layout=tiles rooms drawn from above (DV-021)
-  tiles: true,              // false: layout=tiles rooms drawn in rows instead (DV-039)
+  plan: false,              // tile rooms drawn from above (DV-021)
+  // The tiles switch (DV-039, DV-048): 'file' tiles the rooms the file says
+  // layout=tiles of, 'all' every room, whatever the file says, and 'off' none.
+  tiles: 'file',
+  pack: false,              // racks with no tile stood on free tiles in their room (DV-048)
   hideUnmatched: false,
   dimUnmatched: false,
   filterActive: false,
@@ -555,11 +558,60 @@ let litQuiet = false;
 // (DV-028): not greyed out, as DV-021 first had it, but hidden, so Tab and a
 // screen reader pass it by too. It comes back the moment a tile room does.
 //
-// The tiles switch beside it (DV-039) turns tiling off: every tile room is
-// then drawn in rows, as the same file with layout=tiles taken out would be,
-// without the file changing. It is there by the same rule. With tiling off
-// the plan view has nothing to draw, so its button goes too, and P does
-// nothing, until tiling is back on.
+// The tiles switch in the View menu (DV-039, DV-048) chooses which rooms are
+// drawn on their tiles: as the file says, every room -- a room whose line
+// says nothing of layout=tiles, or says layout=rows, drawn as if it said
+// layout=tiles -- or none, every room in rows, as the same file with
+// layout=tiles taken out would be. The file never changes. It is there for
+// any layout, since any room can be tiled. With tiling off the plan view has
+// nothing to draw, so its button goes too, and P does nothing, until tiling
+// is back on. The pack switch under it (DV-048) is there while any room is
+// drawn on its tiles: it stands the racks with no tile on free tiles inside
+// their room, in place of beside the grid.
+
+const TILES_MODES = ['file', 'all', 'off'];
+
+/**
+ * The layout as the tiles switch reads it: with every room tiled, every room
+ * a tile room (DV-048). Its warnings are always the file's own, as the file
+ * is read, so the warnings panel never changes with the switch. Where tiling
+ * every room reads the file otherwise (model.tilesForced), they come from
+ * `fileWarnings` -- the warnings of a reading of the same text as the file
+ * is -- or from a second reading. A file that tiles every room already is
+ * read once.
+ */
+function parseShown(text, fileWarnings = null) {
+  if (state.tiles !== 'all') return parseLayout(text);
+  const model = parseLayout(text, { tiles: 'all' });
+  if (model.tilesForced) model.warnings = fileWarnings || parseLayout(text).warnings;
+  return model;
+}
+
+/**
+ * Reads the layout again for the tiles switch, when it turns every room's
+ * tiling on or back off (DV-048): the same text, so every element has the
+ * same path, and what was open or closed, selected, picked, lit or bound to
+ * an overlay carries over by its path. The warnings, the editor and the
+ * report are left as they are: nothing in the file changed.
+ */
+function reparseShown() {
+  const old = state.model;
+  // Read as the file is, the model being left has the file's warnings.
+  const model = parseShown(state.layoutText, old.tilesAll ? null : old.warnings);
+  for (const el of model.all) {
+    const was = old.byKey.get(el.key);
+    if (was) el.collapsed = was.collapsed;
+  }
+  state.model = model;
+  syncColour();
+  applyNetOverrides(state.model, state.netOverrides);
+  state.selected = state.selected ? model.byKey.get(state.selected.key) || null : null;
+  state.picked = state.picked.map((p) => model.byKey.get(p.key)).filter(Boolean);
+  state.lit = litFor(state.model, { reveal: false });
+  renderer.hover = null;
+  renderer.hoverCable = null;
+  rebindOverlays();
+}
 
 let tileRoomCache = { model: null, any: false };
 
@@ -575,12 +627,18 @@ function syncPlanButton() {
   const button = $('btn-plan');
   if (!button) return;
   const tiles = hasTileRoom();
+  const tiling = tiles && state.tiles !== 'off';
   const wrap = $('opt-tiles-wrap');
   if (wrap) {
-    wrap.hidden = !tiles;
-    $('opt-tiles').checked = state.tiles;
+    wrap.hidden = !state.model.all.length;
+    $('opt-tiles').value = state.tiles;
   }
-  button.hidden = !tiles || !state.tiles;
+  const pack = $('opt-pack-wrap');
+  if (pack) {
+    pack.hidden = !tiling;
+    $('opt-pack').checked = state.pack;
+  }
+  button.hidden = !tiling;
   // Drawn as the two halves of a switch (DV-044), the view in force lit; to
   // a screen reader, the one button it always was, named for what it does.
   button.innerHTML = `<span class="seg-front" data-view="front">${ICONS.front}Front</span>`
@@ -589,16 +647,18 @@ function syncPlanButton() {
   button.setAttribute('aria-pressed', String(state.plan));
   button.title = state.plan
     ? 'Draw the tile rooms from the front again, each rack with its devices in their slots (P)'
-    : 'Draw the layout=tiles rooms from above, as a floor plan: each rack the square of its tile (P)';
+    : 'Draw the tile rooms from above, as a floor plan: each rack the square of its tile (P)';
   // Export plan (DV-025) draws the same rooms, so it is off by the same rule:
   // still shown, greyed out and saying why, where there is no tile room. It
-  // draws from the file, not the screen, so tiling turned off leaves it be.
+  // draws from the file, not the screen, so tiling turned off leaves it be;
+  // with every room tiled (DV-048) it draws every room, as the screen does,
+  // and never a rack the pack switch placed, since the file places none.
   const exporter = $('btn-export');
   if (exporter) {
     exporter.disabled = !tiles;
     exporter.title = tiles
-      ? 'Save the layout=tiles rooms as a floor plan drawing, to scale in millimetres: DXF for a CAD program, or an SVG sheet to print'
-      : 'Export plan draws layout=tiles rooms, and this layout has none';
+      ? 'Save the tile rooms as a floor plan drawing, to scale in millimetres: DXF for a CAD program, or an SVG sheet to print'
+      : 'Export plan draws tile rooms, and this layout has none -- set tiles to every room in the View menu to draw its rooms';
   }
 }
 
@@ -1201,7 +1261,7 @@ function refresh({ panels = true, keepCamera = true } = {}) {
     ? `${hits.toLocaleString()} / ${state.model.all.length.toLocaleString()}`
     : `${state.model.all.length.toLocaleString()} elements`;
 
-  if (state.model.root) layout(state.model.root, state.isVisible, { plan: state.plan, tiles: state.tiles });
+  if (state.model.root) layout(state.model.root, state.isVisible, { plan: state.plan, tiles: state.tiles !== 'off', pack: state.pack });
   state.version++;
   if (!keepCamera) renderer.fit();
   syncPlanButton();
@@ -1280,7 +1340,7 @@ const actions = {
   // otherwise whatever is under the middle of the canvas, at the same zoom.
   setPlan(on, { focus = null } = {}) {
     on = !!on;
-    if (on && (!hasTileRoom() || !state.tiles)) return;
+    if (on && (!hasTileRoom() || state.tiles === 'off')) return;
     if (on === state.plan && !focus) return;
     const anchor = focus ? null : planAnchor();
     state.plan = on;
@@ -1291,17 +1351,37 @@ const actions = {
     invalidate();
   },
 
-  // The tiles switch (DV-039): every layout=tiles room drawn on its tiles, or
-  // in rows, as the file would be with layout=tiles taken out. Only the
+  // The tiles switch (DV-039, DV-048): 'file', the rooms the file says
+  // layout=tiles of drawn on their tiles; 'all', every room; 'off', every
+  // room in rows, as the file would be with layout=tiles taken out. Only the
   // drawing changes: the file, its warnings and the panels stay as they are.
-  // Turned off from the plan view, it returns to the front view, which is the
-  // only one rows have. The same place stays on the screen, as with setPlan.
-  setTiles(on) {
-    on = !!on;
-    if (on === state.tiles) return;
+  // Every room, or back from it, reads the file again (parseShown). Turned
+  // off from the plan view -- or to a reading with no tile room in it -- it
+  // returns to the front view, which is the only one rows have. The same
+  // place stays on the screen, as with setPlan.
+  setTiles(mode) {
+    if (!TILES_MODES.includes(mode) || mode === state.tiles) return;
     const anchor = planAnchor();
-    state.tiles = on;
-    if (!on) state.plan = false;
+    const reread = (mode === 'all') !== (state.tiles === 'all');
+    state.tiles = mode;
+    if (reread) {
+      reparseShown();
+      if (anchor) anchor.el = state.model.byKey.get(anchor.el.key) || null;
+    }
+    if (mode === 'off' || !hasTileRoom()) state.plan = false;
+    refresh();
+    if (anchor && anchor.el) keepAnchor(anchor);
+    invalidate();
+  },
+
+  // The pack switch (DV-048): in every room drawn on its tiles, the racks
+  // with no tile stood on free tiles inside the room, or drawn beside the
+  // grid as the file leaves them. The same place stays on the screen.
+  setPack(on) {
+    on = !!on;
+    if (on === state.pack) return;
+    const anchor = planAnchor();
+    state.pack = on;
     refresh();
     if (anchor) keepAnchor(anchor);
     invalidate();
@@ -2302,7 +2382,7 @@ function loadLayoutText(text, { keepCamera = false, name = '', generated = false
   // one place that can tell the two apart.
   state.autoLayout = generated;
   if (!generated) state.autoHosts = '';
-  state.model = parseLayout(text);
+  state.model = parseShown(text);
   // Colour by is a way of looking, not part of the file: it carries over
   // to the next layout, and its groups are worked out again for this one.
   syncColour();
@@ -2651,10 +2731,17 @@ async function boot() {
   const which = view === null ? 'front' : view.trim().toLowerCase();
   // ?tiles=off opens with tiling off (DV-039): every layout=tiles room drawn
   // in rows. It wins over ?view=plan, which then has nothing to draw.
+  // ?tiles=all opens with every room tiled (DV-048), and ?tiles=on is the
+  // default, as the file says.
   const tilesParam = params.get('tiles');
   const tilesSaid = tilesParam === null ? 'on' : tilesParam.trim().toLowerCase();
-  if (tilesSaid === 'off') state.tiles = false;
-  if (which === 'plan' && state.tiles) state.plan = true;
+  if (tilesSaid === 'off') state.tiles = 'off';
+  if (tilesSaid === 'all') state.tiles = 'all';
+  if (which === 'plan' && state.tiles !== 'off') state.plan = true;
+  // ?pack=on opens with the racks that have no tile packed into their rooms (DV-048).
+  const packParam = params.get('pack');
+  const packSaid = packParam === null ? 'off' : packParam.trim().toLowerCase();
+  if (packSaid === 'on') state.pack = true;
   // ?colorby=role opens with the devices coloured by role (DV-031): kind,
   // name, tag, or any attribute. One no device has is reported, the same way.
   const colourBy = (params.get('colorby') ?? params.get('colourby') ?? '').trim();
@@ -2673,9 +2760,14 @@ async function boot() {
     showWarnings();
   };
   const reportTiles = () => {
-    if (tilesSaid === 'on' || tilesSaid === 'off') return;
-    note('warn', `?tiles=${tilesParam}: not a setting -- write ?tiles=off, or ?tiles=on (the default); `
-      + 'the layout=tiles rooms are drawn on their tiles');
+    if (!['on', 'off', 'all'].includes(tilesSaid)) {
+      note('warn', `?tiles=${tilesParam}: not a setting -- write ?tiles=off, ?tiles=all, or ?tiles=on (the default); `
+        + 'the layout=tiles rooms are drawn on their tiles');
+      showWarnings();
+    }
+    if (packSaid === 'on' || packSaid === 'off') return;
+    note('warn', `?pack=${packParam}: not a setting -- write ?pack=on, or ?pack=off (the default); `
+      + 'racks with no tile are drawn beside the grid');
     showWarnings();
   };
   const reportColourBy = () => {
@@ -4224,7 +4316,8 @@ $('btn-plan').addEventListener('click', (e) => {
   if (half && (half.dataset.view === 'plan') === state.plan) return;
   actions.setPlan(!state.plan);
 });
-$('opt-tiles').addEventListener('change', (e) => actions.setTiles(e.target.checked));
+$('opt-tiles').addEventListener('change', (e) => actions.setTiles(e.target.value));
+$('opt-pack').addEventListener('change', (e) => actions.setPack(e.target.checked));
 $('btn-load').addEventListener('click', () => pickFiles());
 $('notices-btn').addEventListener('click', () => actions.toggleNotices());
 // Restart empties the viewer as surely as a reload, so it asks first while
@@ -4386,10 +4479,12 @@ $('view-menu').addEventListener('focusout', (e) => {
   if (!$('view-pop').hidden && e.relatedTarget && !$('view-menu').contains(e.relatedTarget)) setViewMenu(false);
 });
 // While it is closed, the View button says whether anything in it is not as
-// it starts -- non-matching hidden, values off, tiles off -- with a dot.
+// it starts -- non-matching hidden, values off, tiles other than as the file
+// says, pack on -- with a dot.
 function syncViewDot() {
   const changed = $('opt-hide').checked || !$('opt-values').checked
-    || (!$('opt-tiles-wrap').hidden && !$('opt-tiles').checked);
+    || (!$('opt-tiles-wrap').hidden && $('opt-tiles').value !== 'file')
+    || (!$('opt-pack-wrap').hidden && $('opt-pack').checked);
   const button = $('btn-view');
   if (button.classList.contains('changed') === changed) return;
   button.classList.toggle('changed', changed);

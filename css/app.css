@@ -279,7 +279,7 @@ svg.i { width: 16px; height: 16px; flex: none; display: block; fill: none; strok
 
 /* Front or Plan (DV-028): one button, drawn as the two halves of a switch,
    the view in force lit. */
-#btn-plan[hidden], #opt-tiles-wrap[hidden] { display: none; }
+#btn-plan[hidden], #opt-tiles-wrap[hidden], #opt-pack-wrap[hidden] { display: none; }
 #btn-plan.seg {
   display: inline-flex; align-items: stretch; gap: 2px;
   height: 34px; padding: 2px;
@@ -324,6 +324,13 @@ svg.i { width: 16px; height: 16px; flex: none; display: block; fill: none; strok
   padding: 4px 8px 2px; font-size: 9.5px; letter-spacing: 0.14em; text-transform: uppercase; color: var(--ink-faint);
 }
 .menu-pop select { width: 100%; height: 32px; margin-top: 2px; }
+/* A switch of more than two ways (the tiles switch, DV-048): its name, then its choice. */
+.menu-pop .choice {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  padding: 3px 4px 3px 8px; border-radius: 5px; color: var(--ink); white-space: nowrap; cursor: pointer;
+}
+.menu-pop .choice:hover { background: var(--hover); }
+.menu-pop .choice select { width: auto; height: 28px; margin-top: 0; }
 /* Export plan (DV-025): a menu that looks like the buttons beside it. */
 #btn-export { cursor: pointer; }
 #btn-export:hover:not(:disabled) { border-color: var(--line-strong); background: var(--hover-2); }

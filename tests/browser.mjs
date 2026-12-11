@@ -4455,35 +4455,53 @@ await test('the Plan view button follows Edit layout as layout=tiles is typed an
   await page.click('#btn-edit');
 });
 
-// The tiles switch (DV-039): a checkbox beside Plan view, there only while
-// the layout has a layout=tiles room, as Plan view is (DV-028). Unticked,
-// every tile room is drawn in rows, as the same file with layout=tiles taken
-// out would be -- R156 right beside R154, no row letters, tile numbers or
-// aisles -- and Plan view goes, with nothing to draw. Ticked again, the tiles
+// The tiles switch (DV-039, DV-048): a choice in the View menu (DV-044) of
+// which rooms are drawn on their tiles -- as the file says, every room, or
+// off -- there for any layout, and not in the empty viewer. Off, every tile
+// room is drawn in rows, as the same file with layout=tiles taken out would
+// be -- R156 right beside R154, no row letters, tile numbers or aisles -- and
+// Plan view goes, with nothing to draw. As the file says again, the tiles
 // come back. Where the page puts each rack, either way, is worked out with
-// the viewer's own modules (planGeometry), then clicked.
-// In the View menu (DV-044): `shown` is whether it is there to be seen once
-// the menu is opened, and the menu is closed again after.
+// the viewer's own modules (planGeometry), then clicked. `shown` is whether
+// it is there to be seen once the menu is opened, and the menu is closed
+// again after; `pack` is the pack switch under it, there while a room is
+// drawn on its tiles.
 const tilesSwitch = async () => {
   await viewMenu(true);
   const got = {
-    ...await page.evaluate(() => {
-      const box = document.querySelector('#opt-tiles');
-      return { checked: box.checked, hidden: document.querySelector('#opt-tiles-wrap').hidden };
-    }),
+    ...await page.evaluate(() => ({
+      value: document.querySelector('#opt-tiles').value,
+      hidden: document.querySelector('#opt-tiles-wrap').hidden,
+    })),
     shown: await page.locator('#opt-tiles').isVisible(),
   };
   await viewMenu(false);
   return got;
 };
-const setTiles = async (on) => {
+const packSwitch = async () => {
   await viewMenu(true);
-  if (on) await page.locator('#opt-tiles').check();
-  else await page.locator('#opt-tiles').uncheck();
+  const got = {
+    checked: await page.evaluate(() => document.querySelector('#opt-pack').checked),
+    shown: await page.locator('#opt-pack').isVisible(),
+  };
+  await viewMenu(false);
+  return got;
+};
+const setTiles = async (mode) => {
+  await viewMenu(true);
+  await page.locator('#opt-tiles').selectOption(mode);
   await viewMenu(false);
 };
-const TILES_ON = { checked: true, hidden: false, shown: true };
-const TILES_GONE = { checked: true, hidden: true, shown: false };
+const setPack = async (on) => {
+  await viewMenu(true);
+  if (on) await page.locator('#opt-pack').check();
+  else await page.locator('#opt-pack').uncheck();
+  await viewMenu(false);
+};
+const TILES_ON = { value: 'file', hidden: false, shown: true };
+const TILES_GONE = { value: 'file', hidden: true, shown: false };
+const PACK_OFF = { checked: false, shown: true };
+const PACK_GONE = { checked: false, shown: false };
 // Every text the page writes as it draws the floor again, fitted to it --
 // and then, given a screen point `at`, zoomed in on it, close enough for the
 // tile numbers and row letters to be written (`steps` of the wheel; more
@@ -4523,26 +4541,35 @@ const tileMarks = async (g) => {
   };
 };
 
-await test('the tiles switch is there only with a tile room, beside Plan view', async () => {
-  eq(await tilesSwitch(), TILES_GONE, 'the empty viewer has no tiles switch');
+await test('the tiles switch is there with any layout; pack only while a room is tiled', async () => {
+  eq([await tilesSwitch(), await packSwitch()], [TILES_GONE, PACK_GONE], 'the empty viewer has no tiles switch, and no pack switch');
   await drop('small.dc', LAYOUT);
   await settle(500);
-  eq(await tilesSwitch(), TILES_GONE, 'nor does a layout with no tile room');
+  eq(await tilesSwitch(), TILES_ON, 'a layout with no tile room has the tiles switch, as the file says (DV-048)');
+  eq(await packSwitch(), PACK_GONE, 'but no pack switch: no room is drawn on its tiles');
   await viewMenu(true);
-  // Export plan is off too, with no tile room to draw, so Tab goes on out of
+  // Export plan is off, with no tile room to draw, so Tab goes on out of
   // the menu, which closes behind it.
-  eq(await tabFrom('opt-values'), 'btn-edit', 'and Tab passes it by in the View menu, from values on to Edit layout');
+  eq(await tabFrom('opt-values'), 'opt-tiles', 'Tab reaches it after values');
+  eq(await tabFrom('opt-tiles'), 'btn-edit', 'and passes pack and Export plan by, on to Edit layout');
   ok(await page.evaluate(() => document.querySelector('#view-pop').hidden), 'and the menu closes behind it');
   await drop('tiles.dc', readFileSync(join(root, 'examples/tiles.dc'), 'utf8'));
   await settle(500);
-  eq(await tilesSwitch(), TILES_ON, 'a tile room brings it, ticked: drawn on the tiles');
+  eq([await tilesSwitch(), await packSwitch()], [TILES_ON, PACK_OFF], 'a tile room: drawn on the tiles as the file says, and the pack switch, off');
   await viewMenu(true);
   eq(await tabFrom('opt-values'), 'opt-tiles', 'Tab reaches it after values');
-  eq(await tabFrom('opt-tiles'), 'btn-export', 'and goes on to Export plan, below it');
-  eq(await page.getByRole('checkbox', { name: 'tiles', exact: true }).count(), 1, 'a screen reader is told of a checkbox called tiles');
+  eq(await tabFrom('opt-tiles'), 'opt-pack', 'then pack');
+  eq(await tabFrom('opt-pack'), 'btn-export', 'and goes on to Export plan, below them');
+  eq(await page.getByRole('combobox', { name: 'tiles', exact: true }).count(), 1, 'a screen reader is told of a choice called tiles');
+  eq(await page.evaluate(() => [...document.querySelectorAll('#opt-tiles option')].map((o) => [o.value, o.textContent])),
+     [['file', 'as the file says'], ['all', 'every room'], ['off', 'off']], 'of three: as the file says, every room, and off');
+  eq(await page.getByRole('checkbox', { name: 'pack', exact: true }).count(), 1, 'and of a checkbox called pack');
   await viewMenu(false);
   const tip = await page.evaluate(() => document.querySelector('#opt-tiles-wrap').title);
-  ok(/layout=tiles/.test(tip) && /rows/.test(tip) && /not changed/.test(tip), `its tooltip says what it does  (${tip})`);
+  ok(/layout=tiles/.test(tip) && /every room/.test(tip) && /rows/.test(tip) && /not changed/.test(tip), `its tooltip says what it does  (${tip})`);
+  const packTip = await page.evaluate(() => document.querySelector('#opt-pack-wrap').title);
+  ok(/no tile/.test(packTip) && /free tiles inside their room/.test(packTip) && /beside the grid/.test(packTip) && /dashed/.test(packTip)
+     && /not changed/.test(packTip), `and so does pack's  (${packTip})`);
 
   await page.click('#btn-edit');
   const room = ['dc D', '  room H1', '    rack a grid=A1', '    rack b grid=A2', ''].join('\n');
@@ -4556,11 +4583,13 @@ await test('the tiles switch is there only with a tile room, beside Plan view', 
     await settle(500);
   };
   await type(room);
-  eq(await tilesSwitch(), TILES_GONE, 'Edit layout: a room without layout=tiles, no switch');
+  eq([await tilesSwitch(), await packSwitch()], [TILES_ON, PACK_GONE], 'Edit layout: a room without layout=tiles, the tiles switch and no pack');
   await type(room.replace('room H1', 'room H1 layout=tiles'));
-  eq(await tilesSwitch(), TILES_ON, 'layout=tiles typed on its line: the switch is there');
+  eq([await tilesSwitch(), await packSwitch()], [TILES_ON, PACK_OFF], 'layout=tiles typed on its line: pack is there too');
   await type(room);
-  eq(await tilesSwitch(), TILES_GONE, 'deleted again: it goes');
+  eq(await packSwitch(), PACK_GONE, 'deleted again: pack goes');
+  await type('');
+  eq(await tilesSwitch(), TILES_GONE, 'and with nothing left, so does the tiles switch');
   await page.click('#btn-edit');
 });
 
@@ -4573,10 +4602,11 @@ await test('tiles off draws the hall in rows; on again, on its tiles', async () 
   eq(await inspected(spotIn(tiled, 'AI_HC_42_R154_73', step)), 'R', 'on the tiles, R155 is an empty tile beside R154: the row is what is there');
   eq(await tileMarks(tiled), { numbers: true, rowO: true, aisles: true }, 'with tile numbers, row letters and aisles drawn');
 
-  await setTiles(false);
+  await setTiles('off');
   await settle(400);
-  eq(await tilesSwitch(), { checked: false, hidden: false, shown: true }, 'unticked, the switch stays, saying tiling is off');
+  eq(await tilesSwitch(), { value: 'off', hidden: false, shown: true }, 'off, the switch stays, saying tiling is off');
   eq(await planButton(), PLAN_OFF, 'and Plan view goes: it has nothing to draw');
+  eq(await packSwitch(), PACK_GONE, 'and so does pack');
   ok(!(await page.evaluate(() => document.querySelector('#btn-export').disabled)), 'Export plan, which draws from the file, still works');
   await key('0');
   await settle(300);
@@ -4594,9 +4624,9 @@ await test('tiles off draws the hall in rows; on again, on its tiles', async () 
   eq(await planButton(), PLAN_OFF, 'P does nothing while tiling is off');
   eq(await inspected(spotIn(rows, 'AI_HC_42_R154_73', rowStep)), 'AI_HC_42_R156_74', 'and the hall is still in rows');
 
-  await setTiles(true);
+  await setTiles('file');
   await settle(400);
-  eq(await tilesSwitch(), TILES_ON, 'ticked again');
+  eq(await tilesSwitch(), TILES_ON, 'as the file says again');
   eq(await planButton(), PLAN_ON, 'Plan view is back');
   await key('0');
   await settle(300);
@@ -4613,11 +4643,11 @@ await test('tiles off from the plan view goes to the front view; ?tiles=off', as
   const b = g.boxOf('AI_HC_42_R154_73');
   const before = g.toScreen(b.x + b.w / 2, b.y + b.h / 2);
   eq(await inspected(before), 'AI_HC_42_R154_73', 'R154 selected on its square');
-  await setTiles(false);
+  await setTiles('off');
   await settle(400);
   eq(await planButton(), PLAN_OFF, 'tiling off leaves the plan view: no Plan view button, the front view drawn');
   ok((await inspected(before) || '').startsWith('AI_HC_42_R154_73'), 'and R154, selected, is still under the pointer, in its row');
-  await setTiles(true);
+  await setTiles('file');
   await settle(400);
   eq(await planButton(), PLAN_ON, 'on again, it stays in the front view, with Plan view offered');
   ok((await inspected(before) || '').startsWith('AI_HC_42_R154_73'), 'with R154 still where it was on the screen');
@@ -4631,21 +4661,205 @@ await test('tiles off from the plan view goes to the front view; ?tiles=off', as
     return inspected(rows.toScreen(r.x + r.w / 2 + rowStep, r.y + r.h / 2));
   };
   await open('?layout=examples/tiles.dc&tiles=off');
-  eq([await tilesSwitch(), await planButton()], [{ checked: false, hidden: false, shown: true }, PLAN_OFF], '?tiles=off opens with tiling off');
+  eq([await tilesSwitch(), await planButton()], [{ value: 'off', hidden: false, shown: true }, PLAN_OFF], '?tiles=off opens with tiling off');
   eq(await rowsAt(), 'AI_HC_42_R156_74', 'and the hall in rows');
   ok(await page.evaluate(() => document.querySelector('#notices').hidden), 'with nothing to report');
   await open('?layout=examples/tiles.dc&view=plan&tiles=OFF');
-  eq([await tilesSwitch(), await planButton()], [{ checked: false, hidden: false, shown: true }, PLAN_OFF], '?tiles=off wins over ?view=plan');
+  eq([await tilesSwitch(), await planButton()], [{ value: 'off', hidden: false, shown: true }, PLAN_OFF], '?tiles=off wins over ?view=plan');
   eq(await rowsAt(), 'AI_HC_42_R156_74', 'and draws the hall in rows');
   let report = await page.evaluate(() => document.querySelector('#notices').innerText);
   ok(/\?view=plan: the plan view draws the layout=tiles rooms from above, and \?tiles=OFF draws them in rows -- the front view is drawn/.test(report),
      `which says why the plan view was not drawn  (${report.slice(0, 160).replace(/\n/g, ' | ')})`);
   await open('?layout=examples/tiles.dc&tiles=sideways');
   report = await page.evaluate(() => document.querySelector('#notices').innerText);
-  ok(/\?tiles=sideways: not a setting -- write \?tiles=off, or \?tiles=on \(the default\)/.test(report),
-     `a ?tiles= that is not on or off is reported  (${report.slice(0, 160).replace(/\n/g, ' | ')})`);
+  ok(/\?tiles=sideways: not a setting -- write \?tiles=off, \?tiles=all, or \?tiles=on \(the default\)/.test(report),
+     `a ?tiles= that is not on, all or off is reported  (${report.slice(0, 160).replace(/\n/g, ' | ')})`);
   eq(await tilesSwitch(), TILES_ON, 'and the tiles are drawn');
 }, { url: '?layout=examples/tiles.dc&view=plan' });
+
+// Every room tiled, and pack (DV-048). A file with grid= values and no
+// layout=tiles: as the file says, it is drawn in rows; with tiles set to
+// every room, its room is drawn on its tiles -- row letters, tile numbers,
+// what has no tile beside the grid under "no tile" -- and Plan view is
+// there. Its warnings are the file's either way. Pack stands r2, listed
+// between r1 on A1 and r3 on A3, on A2, and row B, with no tile at all, on a
+// line of its own; unticked, they go back beside the grid. Where the page
+// puts each, either way, is worked out with the viewer's own modules, as
+// planGeometry does for tiles.dc, then clicked.
+const UNTILED = [
+  'dc D',
+  '  room H extent=A1..C6',
+  '    row A facing=south',
+  '      rack r1 u=42 grid=A1',
+  '        node s1 at=1 u=2 role=server',
+  '      rack r2 u=42',
+  '        node t2 at=40 role=tor',
+  '      rack r3 u=42 grid=A3',
+  '    row B facing=north',
+  '      rack r4 u=42',
+  '      rack r5 u=42',
+  'net data label="Data" color=#4fa3ff',
+  'link data role=server role=tor',
+  ''].join('\n');
+const geometryFor = async (text, { parse = {}, ...opts } = {}) => {
+  const { parseLayout: read } = await import(join(root, 'js/parse.js'));
+  const { layout } = await import(join(root, 'js/layout.js'));
+  const model = read(text, parse);
+  layout(model.root, undefined, opts);
+  const view = await page.evaluate(() => {
+    const c = document.querySelector('#view');
+    const r = c.getBoundingClientRect();
+    return { left: r.left, top: r.top, w: c.clientWidth, h: c.clientHeight };
+  });
+  const b = model.root.box;
+  const scale = Math.min((view.w - 48) / b.w, (view.h - 48) / b.h);
+  const camX = b.x + b.w / 2 - view.w / 2 / scale;
+  const camY = b.y + b.h / 2 - view.h / 2 / scale;
+  const toScreen = (x, y) => ({ x: view.left + (x - camX) * scale, y: view.top + (y - camY) * scale });
+  const boxOf = (id) => model.all.find((el) => el.id === id).box;
+  const mid = (id, dx = 0) => { const r = boxOf(id); return toScreen(r.x + r.w / 2 + dx, r.y + r.h / 2); };
+  return { model, boxOf, toScreen, mid };
+};
+const viewDot = () => page.evaluate(() => {
+  const b = document.querySelector('#btn-view');
+  return [b.classList.contains('changed'), b.getAttribute('aria-label')];
+});
+const warningsChip = () => page.evaluate(() => document.querySelector('#notices-btn').textContent.trim());
+
+await test('tiles set to every room draws a file without layout=tiles on its tiles', async () => {
+  await drop('untiled.dc', UNTILED);
+  await settle(500);
+  eq([await tilesSwitch(), await packSwitch(), await planButton()], [TILES_ON, PACK_GONE, PLAN_OFF],
+     'as the file says: no room is a tile room, so no pack switch and no Plan view');
+  const chip = await warningsChip();
+  await key('0');
+  await settle(300);
+  const rows = await geometryFor(UNTILED);
+  eq(await inspected(rows.mid('r3')), 'r3', 'r3 is where rows put it');
+  eq(await viewDot(), [false, 'View'], 'and the View menu has no dot');
+
+  await setTiles('all');
+  await settle(400);
+  eq([await tilesSwitch(), await packSwitch(), await planButton()], [{ value: 'all', hidden: false, shown: true }, PACK_OFF, PLAN_ON],
+     'every room: drawn on its tiles, with the pack switch, off, and Plan view');
+  eq(await viewDot(), [true, 'View (changed)'], 'the View menu’s dot lights');
+  eq(await warningsChip(), chip, 'the warnings are the file’s, as before');
+  await key('0');
+  await settle(300);
+  const tiled = await geometryFor(UNTILED, { parse: { tiles: 'all' } });
+  const step = tiled.boxOf('r3').x - tiled.boxOf('r1').x;
+  ok(step > 1.5 * tiled.boxOf('r1').w, `r3 is two tiles along from r1  (${step})`);
+  eq(await inspected(tiled.mid('r3')), 'r3', 'r3 stands on A3');
+  eq(await inspected(tiled.mid('r1', step / 2)), 'A', 'and A2 between them is an empty tile of row A');
+  const texts = await drawnTexts();
+  ok(texts.includes('no tile') && texts.includes('A') && texts.includes('C') && texts.includes('6'),
+     'with row letters, tile numbers, and "no tile" over r2 and row B, beside the grid');
+  await page.locator('#tree .tree-row:not(.nomatch) .tree-name', { hasText: /^H$/ }).first().click();
+  await settle(250);
+  const room = await page.evaluate(() => document.querySelector('#inspector').innerText);
+  ok(/floor\s+tiles · every room, from the View menu: its file does not tile it/.test(room),
+     `the room says in the inspector what tiled it  (${(/floor[^\n]*\n?[^\n]*/.exec(room) || [''])[0].replace(/\n/g, ' ')})`);
+
+  await key('p');
+  await settle(300);
+  eq((await planButton()).text, 'Front view', 'P draws it from above');
+  await key('p');
+  await settle(300);
+  await setTiles('off');
+  await settle(400);
+  eq([await tilesSwitch(), await packSwitch(), await planButton()], [{ value: 'off', hidden: false, shown: true }, PACK_GONE, PLAN_OFF],
+     'off: every room in rows again, no pack switch, no Plan view');
+  await key('0');
+  await settle(300);
+  eq(await inspected(rows.mid('r3')), 'r3', 'r3 back where rows put it');
+  await setTiles('file');
+  await settle(400);
+  eq([await tilesSwitch(), await viewDot()], [TILES_ON, [false, 'View']], 'as the file says again, the dot out');
+  await key('0');
+  await settle(300);
+  eq(await inspected(rows.mid('r3')), 'r3', 'and in rows, as the file says');
+  eq(await warningsChip(), chip, 'and the warnings never changed');
+});
+
+await test('pack stands the racks with no tile inside the room, and back beside the grid', async () => {
+  await drop('untiled.dc', UNTILED);
+  await settle(500);
+  await setTiles('all');
+  await settle(400);
+  await key('0');
+  await settle(300);
+  const beside = await geometryFor(UNTILED, { parse: { tiles: 'all' } });
+  const step = beside.boxOf('r3').x - beside.boxOf('r1').x;
+  eq(await inspected(beside.mid('r2')), 'r2', 'pack off: r2 is beside the grid');
+  const at = beside.mid('r2');
+
+  await setPack(true);
+  await settle(400);
+  eq(await packSwitch(), { checked: true, shown: true }, 'pack ticked');
+  eq(await viewDot(), [true, 'View (changed)'], 'the dot lit');
+  ok((await page.evaluate(() => document.querySelector('#inspector').innerText)).startsWith('r2'),
+     'and r2, selected, still the selection');
+  await key('0');
+  await settle(300);
+  const packed = await geometryFor(UNTILED, { parse: { tiles: 'all' }, pack: true });
+  eq(Math.round(packed.boxOf('r2').x - packed.boxOf('r1').x), Math.round(step / 2), 'r2 stands one tile along from r1: on A2');
+  eq(await inspected(packed.mid('r2')), 'r2', 'and is drawn there');
+  const text = await page.evaluate(() => document.querySelector('#inspector').innerText);
+  ok(/tile\s+A2 · placed by pack, its line gives none/.test(text), `the inspector says pack placed it  (${(/tile[^\n]*\n?[^\n]*/.exec(text) || [''])[0].replace(/\n/g, ' ')})`);
+  eq(await inspected(packed.mid('r4')), 'r4', 'row B, with no tile at all, has a line of its own: r4 on it');
+  eq(await inspected(packed.mid('r5')), 'r5', 'and r5 beside it');
+  ok(!(await drawnTexts()).includes('no tile'), 'nothing is left beside the grid');
+  // The cable from s1 in r1 to t2 in r2 runs between them, on the tiles.
+  const sweep = (want, box) => page.evaluate(([want, box]) => {
+    const c = document.querySelector('#view');
+    const re = new RegExp(want);
+    for (let y = box.y0; y < box.y1; y += 3) {
+      for (let x = box.x0; x < box.x1; x += 2) {
+        c.dispatchEvent(new PointerEvent('pointermove', { clientX: x, clientY: y, bubbles: true }));
+        const tip = document.querySelector('#tooltip');
+        if (!tip.hidden && re.test(tip.textContent)) return { x, y };
+      }
+    }
+    return null;
+  }, [want, box]);
+  const a = packed.toScreen(packed.boxOf('r1').x, packed.boxOf('r1').y);
+  const b = packed.toScreen(packed.boxOf('r2').x + packed.boxOf('r2').w, packed.boxOf('r2').y + packed.boxOf('r2').h);
+  const hit = await sweep('r1/s1 ↔ r2/t2|r2/t2 ↔ r1/s1', { x0: Math.floor(a.x), y0: Math.floor(a.y), x1: Math.ceil(b.x), y1: Math.ceil(b.y) });
+  ok(!!hit, 'the cable from s1 in r1 to t2 in packed r2 is drawn between them, over A1 and A2');
+  await page.mouse.move(5, 5);
+
+  // Selected, r2 stays where it is on the screen when pack is turned off.
+  await inspected(packed.mid('r2'));
+  await setPack(false);
+  await settle(400);
+  eq([await packSwitch(), await viewDot()], [PACK_OFF, [true, 'View (changed)']], 'pack off again; the dot still lit, by tiles');
+  const kept = await page.evaluate(() => document.querySelector('#inspector').innerText);
+  ok(kept.startsWith('r2') && !/placed by pack/.test(kept), 'r2 still selected, and no longer packed');
+  ok((await inspected(packed.mid('r2')) || '').startsWith('r2'), 'kept under the pointer: the screen moved with it');
+  await key('0');
+  await settle(300);
+  eq(await inspected(at), 'r2', 'and fitted again, r2 is back beside the grid');
+});
+
+await test('?tiles=all and ?pack=on', async () => {
+  eq([await tilesSwitch(), await packSwitch(), await planButton()], [{ value: 'all', hidden: false, shown: true }, { checked: true, shown: true }, PLAN_ON],
+     '?tiles=all&pack=on opens with every room tiled and pack on');
+  ok(await page.evaluate(() => document.querySelector('#notices').hidden), 'with nothing to report');
+  await key('0');
+  await settle(300);
+  const g = await geometryFor(LAYOUT, { parse: { tiles: 'all' }, pack: true });
+  const r = g.model.all.find((el) => el.kind === 'rack' && el.packed);
+  ok(!!r, 'small.dc gives no rack a tile, so pack stands them all on tiles');
+  eq(await inspected(g.mid(r.id)), r.id, `${r.id} is drawn where pack put it`);
+  await open('?layout=examples/small.dc&tiles=All&pack=ON&view=plan');
+  eq([(await tilesSwitch()).value, (await packSwitch()).checked, (await planButton()).text], ['all', true, 'Front view'],
+     'written in capitals too, and with ?view=plan, from above');
+  await open('?layout=examples/small.dc&pack=maybe');
+  const report = await page.evaluate(() => document.querySelector('#notices').innerText);
+  ok(/\?pack=maybe: not a setting -- write \?pack=on, or \?pack=off \(the default\)/.test(report),
+     `a ?pack= that is not on or off is reported  (${report.slice(0, 160).replace(/\n/g, ' | ')})`);
+  eq([await tilesSwitch(), await packSwitch()], [TILES_ON, PACK_GONE], 'and the layout drawn as the file says, pack off');
+}, { url: '?layout=examples/small.dc&tiles=all&pack=on' });
 
 // Every example the project site links to opens (DV-043): the gallery's
 // seven and the five kept beside them, at the address the site gives, with
@@ -6273,11 +6487,11 @@ await test('every control is reached by Tab, with a focus ring to see', async ()
   await page.keyboard.press('Enter');
   await settle(100);
   const menu = [];
-  for (let i = 0; i < 4; i++) {
+  for (let i = 0; i < 5; i++) {
     await page.keyboard.press('Tab');
     menu.push(await ring());
   }
-  eq(menu.map((s) => s.id), ['opt-hide', 'opt-values', 'opt-tiles', 'btn-export'], 'Enter opens the View menu, and Tab goes through it');
+  eq(menu.map((s) => s.id), ['opt-hide', 'opt-values', 'opt-tiles', 'opt-pack', 'btn-export'], 'Enter opens the View menu, and Tab goes through it');
   eq(menu.filter((s) => !s.ring).map((s) => s.id), [], 'each with its focus ring');
   await page.keyboard.press('Escape');
   await settle(100);
