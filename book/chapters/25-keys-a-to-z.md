@@ -691,12 +691,13 @@ See [The floor itself](#the-floor-itself-extent-outline-columns-doors-and-nogo).
 
 North is the top of the page as the plan is drawn, whatever corner
 `tile_start=` puts tile A1 in. From above, a facing rack has a bar along
-its front edge, and a run of empty lines of tiles between two lines of
+its front edge, a run of empty lines of tiles between two lines of
 racks is a cold aisle where every rack along both sides has its front
-towards it, and a hot aisle where every one has its back. It turns what is seen from the
+towards it, and the floor behind it is hot, as far as the next rack or
+obstruction (or in front of it, with `hot=front`). It turns what is seen from the
 rack's face: its `footprint=` is wide across its face and deep along it,
 and its `grid=` tile is its front-left corner, or the one `anchor=` names.
-`flush=` and `anchor=` need it. A value that is not one of the eight is
+`flush=`, `anchor=` and `hot=` need it. A value that is not one of the eight is
 reported and ignored, as if it were not written. A `#~detail` line cannot
 give it.
 
@@ -880,6 +881,36 @@ cannot give it.
 `rack AI_HC_42_R154_73 u=48 grid=R154`
 
 See [Racks at their floor tiles](#racks-at-their-floor-tiles-layouttiles).
+
+## `hot=`
+
+[]{.ix t="`hot=`"}Which side of a facing rack its hot air leaves by, seen
+from its face.
+
+- **Lines:** a rack; on a row, a room, the dc, any line above a rack or a
+  `model` line, every rack beneath it, or of that model, that does not give
+  its own. Inherited.
+- **Values:** `back`, `front` or `none`. Case does not matter.
+- **Default:** `back`: every rack that faces heats the floor behind it.
+
+The floor that side of the rack is hot: straight out, as wide as the rack,
+until it meets the next rack, a device standing on the floor, a building
+column or a wall (`extent=` or `outline=`, or with neither the edge of what
+stands on the floor). Doors, `nogo=` tiles, cable trays and labels stop
+nothing. Hot floor that touches is one hot aisle, tinted and named once
+from above, from the front and on paper; where it reaches into a cold
+aisle, hot wins on the tiles it reaches. `none` heats no floor; a rack with
+`hot=front` fronts no cold aisle. It needs `facing=`: a rack with none has
+no hot side, and a `hot=` it takes is reported once, on the line that wrote
+it. A value that is not one of the three is reported and ignored, as if it
+were not written. On a device on the floor, a line inside a rack or a
+cable tray it is reported and ignored. A `#~detail` line cannot give it.
+Before 4.0.0 a hot aisle was only an empty line between two lines of
+racks' backs.
+
+`row R facing=south hot=back`
+
+See [Which way racks face](#which-way-racks-face-facing-and-hot-and-cold-aisles).
 
 ## `id=`
 

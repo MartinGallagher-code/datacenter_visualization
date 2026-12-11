@@ -34,16 +34,19 @@ examples read by the viewer's own parser and its pictures taken from the
 viewer each time; [book/README.md](book/README.md) says how, and how an
 edition is published. Its text is licensed CC BY-SA 4.0.
 
-Current version **3.7.1** — see [CHANGELOG.md](CHANGELOG.md). One number
+Current version **4.0.0** — see [CHANGELOG.md](CHANGELOG.md). One number
 covers the viewer, the file formats and the tools; the formats are the
-compatibility promise, so a file that loads today loads on every later 3.x
+compatibility promise, so a file that loads today loads on every later 4.x
 ([how a release is cut](docs/releasing.md)). 2.0.0 changed one thing from
 1.x: a rack that says which way it faces now stands its footprint at its
 front-left tile. 3.0.0 changed two from 2.x: a floor tile is written only
 as `grid=` (`tile_row=` and `tile_col=` are no longer read), and
 `footprint=` is a rack's width and depth seen from its face, so an east- or
 west-facing rack's turns ([Before 3.0.0](#how-big-tile-and-footprint); see
-its entry in the changelog).
+its entry in the changelog). 4.0.0 changed one from 3.x: the floor behind
+every rack that faces is hot, as far as the next rack or obstruction, not
+only an empty line between two rows' backs, and `hot=` says which side
+([Which way racks face](#which-way-racks-face-facing-and-hot-and-cold-aisles)).
 
 ## Run it
 
@@ -1121,8 +1124,10 @@ put the real sizes in:
 #### Which way racks face: `facing=`, and hot and cold aisles
 
 Nothing else in a `.dc` file says which side of a rack its front is on, so
-nothing could show which aisle the racks breathe in from and which they blow
-into. `facing=` says it, on a rack or once on its row:
+nothing could show which aisle the racks breathe in from and which floor
+they blow their hot air onto. `facing=` says it, on a rack or once on its
+row, and `hot=` says which side the hot air leaves by where it is not the
+back:
 
 ```
   room HC42 name="Hall HC" layout=tiles
@@ -1153,41 +1158,87 @@ into. `facing=` says it, on a rack or once on its row:
   theme and dark on the light one, over its readings as well as its plain
   fill, so which way a row faces reads at a glance. A rack that does not say
   has no bar.
-- **An aisle is a run of whole lines of tiles with no rack on them, between
-  two lines of racks** — an empty row of tiles across the page, or an empty
-  column down it. In both views it is marked:
-  - a **cold aisle**, tinted a faint blue and named, where every rack along
-    both sides of it has its **front** towards it;
-  - a **hot aisle**, tinted a faint red and named, where every one has its
-    **back** to it;
-  - and nothing at all otherwise: where the racks along it face both ways,
-    where one faces along it, or where one does not say which way it faces.
-  Every rack on a tile counts, shown or not, so filtering or closing a row
-  never changes an aisle; a footprint counts every tile it covers, so a rack
-  two tiles deep borders the aisle beyond its second tile. Two or more empty
-  lines side by side are one aisle.
-- **From the front the same aisles are marked**, hot, cold or neither as
-  from above, in the gap where their empty lines are drawn: an empty row of
-  tiles is a band as tall as a line of racks between the rows' frames either
-  side, and an empty column a band one rack wide, as tall as the lines of
-  racks along it. From the front a rack stands in the line of its own tile,
-  as wide as it really is along it, so the band across the page reaches as
-  far along as the racks either side reach, and the band down the page as
-  far as the lines their own tiles are in; which aisle is hot and which cold
-  is still the floor's, footprints and all.
-- **The inspector shows a rack's front**: `front  south: its bottom edge
-  from above · from row R`, naming the line it takes it from when that is
-  not its own.
+- **A cold aisle is a run of whole lines of tiles with no rack on them,
+  between two lines of racks** — an empty row of tiles across the page, or
+  an empty column down it — **where every rack along both sides of it has
+  its front towards it**. In both views it is tinted a faint blue and named.
+  Where the racks along it face both ways, where one faces along it, where
+  one does not say which way it faces, or where one blows its hot air out of
+  its front (`hot=front`), it is not marked. Every rack on a tile counts,
+  shown or not, so filtering or closing a row never changes an aisle; a
+  footprint counts every tile it covers, so a rack two tiles deep borders the
+  aisle beyond its second tile. Two or more empty lines side by side are one
+  aisle.
+- **The floor behind a rack is hot.** A rack that faces blows its hot air
+  out of its back, and the floor that side of it is hot: straight out from
+  its back, as wide as the rack, **until it meets the next rack, a device
+  standing on the floor, a building column or a wall**. A
+  [door, a tile kept clear](#the-floor-itself-extent-outline-columns-doors-and-nogo),
+  a [cable tray](#cable-trays-round-the-walls-perimeter) and a
+  [label](#labels-words-of-your-own-on-the-drawing) stop nothing: the air
+  goes over them. The walls are the room's `extent=` or `outline=`; a room
+  with neither has the edge of what stands on its floor for walls. Each part
+  of a rack's back goes as far as it can, so a rack half behind another
+  heats the floor behind the other half on past it; and it is measured from
+  where the rack really stands, so one standing on the
+  [front of its tiles](#where-in-its-tiles-a-rack-stands-flush) heats the
+  floor its own tiles leave behind it too. A rack whose back is against
+  another heats no floor.
+- **Hot floor that touches is one hot aisle**, tinted a faint red, edged
+  round where it reaches, and named once, in the biggest rectangle in it:
+  two rows back to back across an empty row heat it from both sides, and it
+  is one aisle; a row with its back to the next row's front heats the floor
+  between them; a row with its back to the wall heats the floor up to it.
+  Every rack counts, shown or not, and a [packed](#every-room-on-its-tiles-and-the-racks-with-none-packed-in)
+  rack heats the floor where packing stood it.
+- **Where hot floor reaches into a cold aisle, hot wins on the tiles it
+  reaches** — through a gap in a row, say: the cold aisle is drawn round
+  them, tinted and named on the rest of it, and is no longer marked cold
+  only where the hot floor reaches all of it.
+- **`hot=` says which side a rack's hot air leaves by**, seen from its face:
+  `back` (the default), `front`, or `none` for a rack that heats no floor.
+  Like `facing=` it is every rack's beneath the line that says it — a row,
+  the room, the dc — and a rack's own wins; a
+  [`model`](#device-models-a-datasheet-written-once) line may give it, since
+  airflow is the kit's; case does not matter. A rack with no `facing=` has
+  no hot side: a `hot=` it takes is reported once, on the line that wrote
+  it. On a device standing on the floor, a line inside a rack or a cable
+  tray it is reported and ignored: a device on the floor stops hot air and
+  heats no floor itself.
+- **From the front the same aisles are marked**, as from above, in the gaps
+  where their tiles are drawn: an empty row of tiles is a band as tall as a
+  line of racks between the rows' frames either side, and an empty column a
+  band one rack wide, as tall as the lines of racks along it. From the front
+  a rack stands in the line of its own tile, as wide as it really is along
+  it, so a cold aisle across the page reaches as far along as the racks
+  either side reach, and one down the page as far as the lines their own
+  tiles are in; hot floor is drawn on the gaps of the tiles it covers at
+  least half of. Which floor is hot and which cold is still the floor's,
+  footprints and all.
+- **The inspector shows a rack's front and its hot side**: `front  south:
+  its bottom edge from above · from row R`, naming the line it takes it from
+  when that is not its own, and `hot  back (north): the floor that side of
+  it is hot`, with `· hot=front from row R` when a line above it says so.
 - **From the front no rack has a front bar**: it is seen from its front.
   A file without `facing=` draws exactly as before, from either side.
   Outside a tile room `facing=` is read and shown in the inspector, and
   draws nothing.
-- A value that is not one of the eight is reported on its line and ignored,
-  as if it were not written: the rack takes its row's instead. A `#~detail`
-  line may not set it, since it changes the plan; `dccompact` keeps it on its
-  line; a [`model`](#device-models-a-datasheet-written-once) line may give it.
+- A value that is not one of the eight (for `hot=`, the three) is reported
+  on its line and ignored, as if it were not written: the rack takes its
+  row's instead. A `#~detail` line may not set either, since they change the
+  plan; `dccompact` keeps them on their lines; a
+  [`model`](#device-models-a-datasheet-written-once) line may give them.
 - In `examples/tiles.dc` rows R and T face each other across the empty row S,
-  which both views mark as a cold aisle.
+  which both views mark as a cold aisle; the floor behind row R is hot up to
+  the column at P156, and behind row T over the door and the strip kept
+  clear to the wall, except where a power unit at U152 stops it.
+- **Before 4.0.0 a hot aisle was only an empty line of tiles with racks'
+  backs along both sides of it.** A 3.x file reads as it did, and now draws
+  hot floor behind every facing rack whose back is not against another: a
+  row backing onto a wall, or onto the front of the next row, has hot floor
+  behind it where it had none. An aisle between two rows back to back is
+  hot as before. Write `hot=none` on a rack, a row or the room for no hot
+  floor there.
 
 #### Where in its tiles a rack stands: `flush=`
 
@@ -1485,9 +1536,11 @@ nothing of the building it is in. Its line can say more:
   rooms that says `layout=tiles`, each of the five is reported and ignored;
   anywhere else it is a note, as an unknown key always is.
 - None of them inherits, a `#~detail` line may not set them, and
-  `dccompact` keeps them on their lines. Hot and cold aisles are found from
-  the racks alone, as before: a device standing in an aisle does not undo
-  it, and a wall or column does not make one.
+  `dccompact` keeps them on their lines. Cold aisles are found from the
+  racks alone, as before: a device standing in one does not undo it, and a
+  wall or column does not make one. [Hot floor](#which-way-racks-face-facing-and-hot-and-cold-aisles)
+  stops at a device on the floor, a column or a wall, and goes over a door
+  or a tile kept clear.
 - A room without any of the five draws exactly as before, from either side.
 
 #### Equipment on the floor: a device at its tile
@@ -1712,7 +1765,8 @@ What is on it, room by room:
 - **What the room line and the racks say about the floor**: a rack's
   [front](#which-way-racks-face-facing-and-hot-and-cold-aisles) as a heavy
   line just inside the edge it faces; a hot or cold aisle as a dashed area
-  named HOT AISLE or COLD AISLE; the [walls](#the-floor-itself-extent-outline-columns-doors-and-nogo)
+  named HOT AISLE or COLD AISLE, edged round whatever shape it is (a cold
+  aisle round the hot floor that reaches into it); the [walls](#the-floor-itself-extent-outline-columns-doors-and-nogo)
   round the outline, each door an opening in its wall with its leaf and
   swing (two leaves from a door two tiles wide), a door on no wall a tile
   marked DOOR; each column a filled square with a cross; tiles kept clear

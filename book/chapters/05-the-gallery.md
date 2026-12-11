@@ -239,7 +239,7 @@ is patched to a carrier, the internet exchange, a cloud on-ramp or another
 customer. The 68 [cross-connects]{.ix} would cover the hall, so their
 network line says `show=no` and they start hidden.
 
-![The colocation hall from above, and its meet-me room to the right: five CRAH units along the top wall, the cages' rows facing in pairs across two cold aisles with the hot aisle between them, the cross-connect tray round the walls, and the loading bay ramp in the bottom corner hatched off.](figures/gallery-colocation)
+![The colocation hall from above, and its meet-me room to the right: five CRAH units along the top wall, the cages' rows facing in pairs across two cold aisles, the hot floor round them, the cross-connect tray round the walls, and the loading bay ramp in the bottom corner hatched off.](figures/gallery-colocation)
 
 **What to look at.** From above: the cages, the single cabinets, the space
 to let, and the meet-me room drawn as a room of its own. Tick

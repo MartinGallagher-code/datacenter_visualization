@@ -12,6 +12,83 @@ command-line tools**. A file that loads today loads on every later 1.x. The
 JavaScript modules are internal: they are read, forked and patched freely, but
 their shapes are not a promise.
 
+## 4.0.0 — 2026-12-11
+
+DV-052: **the floor behind a rack is hot.** A hot aisle was an empty line
+of tiles with racks' backs along both sides of it; now every rack that
+says which way it faces heats the floor behind it, as far as the next rack
+or obstruction, and `hot=back|front|none` says which side its hot air
+leaves by. **A major version: a 3.x file loads, and draws hot floor where
+it drew none** (see *Converting a 3.x file* below).
+
+- **The hot floor.** From the hot side of each facing rack — its back
+  unless `hot=` says otherwise — the floor is hot straight out, as wide as
+  the rack, until it meets the next rack, a device standing on the floor, a
+  building column or a wall (`extent=` or `outline=`; a room with neither
+  has the edge of what stands on its floor). Doors, `nogo=` tiles, cable
+  trays and labels stop nothing. Each part of a rack's back goes as far as
+  it can, and it is measured from where the rack really stands (`flush=`,
+  a footprint smaller than its tiles), so a rack standing on the front of
+  its tiles heats the floor its tiles leave behind it. A rack whose back is
+  against another heats none. Every rack counts, shown or not; a packed
+  rack heats the floor where packing stood it.
+- **Hot floor that touches is one hot aisle**, tinted a faint red, edged
+  round whatever shape it is, and named once, in the biggest rectangle in
+  it: from above, from the front (on the gaps of the tiles it covers at
+  least half of) and in Export plan, where it is dashed lines round it on
+  `AISLES-HOT` and one HOT AISLE.
+- **Cold aisles are found as before**, except that a rack with `hot=front`
+  does not front one. **Where hot floor reaches into a cold aisle, hot wins
+  on the tiles it reaches** — the cold aisle is drawn round them, tinted
+  and named on the rest of it (on paper, dashed lines round what is left) —
+  and it is unmarked only where the hot floor reaches all of it. (The
+  ticket's first answer was that hot floor reaching a cold aisle unmarks
+  it; in the colocation gallery the backs of row M blow through the gaps
+  between cages in rows E and H, which would have unmarked both its cold
+  aisles, so hot wins only where it reaches.)
+- **`hot=back|front|none`**, seen from the rack's face: `back` is the
+  default, `front` heats the floor in front of it instead, `none` heats no
+  floor. It inherits like `facing=` (a row, the room, the dc, a rack's own
+  wins), a `model` line may give it, and case does not matter. A rack with
+  no `facing=` has no hot side: a `hot=` it takes is reported once, on the
+  line that wrote it. A value that is not one of the three is reported and
+  ignored; on a device on the floor, a line inside a rack or a cable tray
+  it is reported and ignored; a `#~detail` line may not set it; `dccompact`
+  keeps it. The editor completes it and the Syntax panel shows it.
+- **The inspector's `hot` line**: `back (north): the floor that side of it
+  is hot`, with `· hot=front from row R` when a line above it says so, or
+  why it heats none.
+
+### Converting a 3.x file
+
+- Nothing has to change: a 3.x file loads with no new warning, unless it
+  used `hot=` as a note of its own (on a rack it is now read, and a value
+  that is not back, front or none is reported; on a device in a tile room it is reported
+  and ignored — rename it, say to `hot_note=`). What draws
+  differently is the hot floor. Rows backing onto a wall, onto the front of
+  another row, or onto open floor now have hot floor behind them, as far
+  as the next rack, device, column or wall; two rows back to back are a
+  hot aisle as before, and it may now reach further, round the ends of the
+  rows, where the floor beyond is open. In the examples: `tiles.dc` has
+  four hot areas where it had none, and `labels.dc` two; the enterprise
+  server room and the HPC machine room two each, and the edge comms room
+  one; the AI cluster three where it had two hot aisles, the hyperscale
+  hall eight where it had three, and `mega.dc`'s halls seven each where
+  they had six; the colocation hall's hot floor runs round its cages as
+  one area and reaches into both cold aisles through the gaps between
+  cages, and its meet-me room has two. Every cold aisle every example had
+  is still marked.
+- There is no switch back to the old rule. For no hot floor behind some
+  racks, write `hot=none` on them, their row or the room.
+
+### Tests changed on purpose
+
+- The DV-023 aisle tests: an empty line between two rows' backs is no
+  longer an aisle of kind `hot` from `tileAisles` (that kind is gone); the
+  hot floor is checked through `hotFloor`, and the rendered and exported
+  aisles now carry the hot areas (`tiles.dc`'s DXF has four HOT AISLE
+  texts where it had none).
+
 ## 3.7.1 — 2026-12-11
 
 DV-051: **a book on using the viewer.** Datacenter Layout Viewer: A Guide and Reference is

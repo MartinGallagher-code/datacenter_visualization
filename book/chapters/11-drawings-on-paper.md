@@ -53,7 +53,8 @@ What is on it, room by room:
 - **What the room line and the racks say about the floor**: a rack's
   [front](#which-way-racks-face-facing-and-hot-and-cold-aisles) as a heavy
   line just inside the edge it faces; a hot or cold aisle as a dashed area
-  named HOT AISLE or COLD AISLE; the [walls](#the-floor-itself-extent-outline-columns-doors-and-nogo)
+  named HOT AISLE or COLD AISLE, edged round whatever shape it is (a cold
+  aisle round the hot floor that reaches into it); the [walls](#the-floor-itself-extent-outline-columns-doors-and-nogo)
   round the outline, each door an opening in its wall with its leaf and
   swing (two leaves from a door two tiles wide), a door on no wall a tile
   marked DOOR; each column a filled square with a cross; tiles kept clear
