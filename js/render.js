@@ -53,6 +53,9 @@ const THEMES = {
     // reads on whatever colour an overlay gives the box under it.
     lit: '#22d3ee',
     litFill: 'rgba(34,211,238,0.16)',
+    // A rack the viewer stood on a free tile itself (DV-048): a dashed edge,
+    // in the ink, since nothing about it is wrong -- its line gives no tile.
+    packed: 'rgba(230,237,245,0.78)',
     hover: 'rgba(230,237,245,0.8)',
     hoverCable: '#ffffff',
     gaugeTrack: 'rgba(0,0,0,0.55)',
@@ -115,6 +118,7 @@ const THEMES = {
     picked: '#d6249f',
     lit: '#0e7490',
     litFill: 'rgba(14,116,144,0.14)',
+    packed: 'rgba(28,31,35,0.72)',
     hover: 'rgba(36,49,63,0.85)',
     hoverCable: '#000000',
     gaugeTrack: 'rgba(0,0,0,0.15)',
@@ -686,6 +690,23 @@ export class Renderer {
       if (tiles) this.drawTiles(el, tiles);
       else for (const child of children) this.drawElement(child);
     }
+    // Stood on its tile by packing (DV-048), not by its line: a dashed edge
+    // just inside its own, over what is in it.
+    if (el.packed && sw > 6 && sh > 6) this.drawPacked(b);
+  }
+
+  /** The dashed edge of a packed rack (DV-048), inside its box `b`. */
+  drawPacked(b) {
+    const ctx = this.ctx;
+    const scale = this.camera.scale;
+    const inset = 1.5 / scale;
+    ctx.save();
+    ctx.globalAlpha = this.state.dimUnmatched ? 0.5 : 1;
+    ctx.strokeStyle = THEME.packed;
+    ctx.lineWidth = 1.3 / scale;
+    ctx.setLineDash([4 / scale, 3 / scale]);
+    ctx.strokeRect(b.x + inset, b.y + inset, Math.max(0, b.w - 2 * inset), Math.max(0, b.h - 2 * inset));
+    ctx.restore();
   }
 
   /**

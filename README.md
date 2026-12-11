@@ -25,7 +25,7 @@ it and a nine-line layout written from nothing, frame by frame. It is built
 from `site/` and published by `.github/workflows/pages.yml` on every push to
 `main`, with its pictures retaken each time.
 
-Current version **3.5.0** — see [CHANGELOG.md](CHANGELOG.md). One number
+Current version **3.6.0** — see [CHANGELOG.md](CHANGELOG.md). One number
 covers the viewer, the file formats and the tools; the formats are the
 compatibility promise, so a file that loads today loads on every later 3.x
 ([how a release is cut](docs/releasing.md)). 2.0.0 changed one thing from
@@ -84,6 +84,9 @@ its sixteen halls from above. A hall laid out by its
 floor tiles opens seen from above with `&view=plan`:
 `?layout=examples/tiles.dc&view=plan` (see [the plan view](#from-above-the-plan-view)),
 `&tiles=off` opens it drawn in rows instead ([the tiles switch](#without-the-tiles-the-tiles-switch)),
+`?layout=examples/small.dc&tiles=all&pack=on` draws a file with no
+`layout=tiles` on its tiles, its racks packed in
+([every room on its tiles](#every-room-on-its-tiles-and-the-racks-with-none-packed-in)),
 `&colorby=role` opens it with every device coloured by its `role=`
 ([colour by](#colour-by-each-device-by-its-group)),
 and **Export plan** saves it as a drawing to scale, a DXF for CAD or a PDF
@@ -617,6 +620,9 @@ convert a file.
   that fits nowhere in its tiles beside what stands there, and anything else in the room that holds no rack
   on a tile (a row whose racks have no values is drawn there whole, as a
   row, and a device that gives no tile is drawn there without a word).
+  The **pack** switch in the **View** menu stands those racks on free tiles
+  inside the room instead, each with a dashed edge, without changing the
+  file ([pack](#every-room-on-its-tiles-and-the-racks-with-none-packed-in)).
 - Each problem is one warning on its line: a `grid=` that is not letters and
   then a number, whose letters are not a row of tiles (one letter, or one
   letter repeated) or whose number is out of range (more than ten letters, a
@@ -640,9 +646,12 @@ convert a file.
   not — they are notes in the inspector until the room, or a line above it,
   asks for them — and an older viewer ignores the keys and draws the racks
   in file order.
-- **To see a tile room in rows without editing the file**, untick the
-  **tiles** switch in the top bar's **View** menu: every tile room is then drawn as if no
+- **To see a tile room in rows without editing the file**, set the
+  **tiles** switch in the top bar's **View** menu to **off**: every tile room is then drawn as if no
   line said `layout=tiles` ([the tiles switch](#without-the-tiles-the-tiles-switch)).
+  **Every room** does the opposite: every room is drawn on its tiles, as if
+  every room said `layout=tiles`
+  ([every room on its tiles](#every-room-on-its-tiles-and-the-racks-with-none-packed-in)).
 
 #### Once for the whole site: `layout=tiles` above the rooms
 
@@ -740,7 +749,8 @@ instead, as a floor plan:
   layout with a tile room loads, or one is written in Edit layout, and goes
   again when the last one does. Nor is it shown while the
   [**tiles** switch](#without-the-tiles-the-tiles-switch) is off, when there
-  is no tile room to draw from above. There, **P** and `?view=plan` do
+  is no tile room to draw from above. Set to **every room**, every room is a
+  tile room, and the button is there for any layout with a room. There, **P** and `?view=plan` do
   nothing, and the front view is drawn. A `?view=` that is neither `plan`
   nor `front` is reported, and the front view is drawn.
 - **Coloured by a group** ([colour by](#colour-by-each-device-by-its-group)),
@@ -755,11 +765,20 @@ instead, as a floor plan:
 
 A tile room is drawn true to its floor, with a gap for every empty tile and
 every empty row, so a sparse hall comes out large, its racks far apart. The
-**tiles** switch in the top bar's **View** menu turns that off. Unticked, every `layout=tiles` room in the file — in every building,
-whether its own line says `layout=tiles` or a line above it does — is drawn
-in rows, exactly as the same file would be with `layout=tiles` taken out:
-rows stacked, and racks side by side in the order the file lists them.
-Ticked again, the tiles come back as they were.
+**tiles** switch in the top bar's **View** menu chooses which rooms are drawn
+on their tiles. It has three settings:
+
+- **as the file says**, the default: the rooms the file says `layout=tiles`
+  of, on their own line or a line above them, and no others.
+- **every room**: every room in the file, as if every one said
+  `layout=tiles` ([below](#every-room-on-its-tiles-and-the-racks-with-none-packed-in)).
+- **off**: none. Every `layout=tiles` room in the file — in every building,
+  whether its own line says `layout=tiles` or a line above it does — is drawn
+  in rows, exactly as the same file would be with `layout=tiles` taken out:
+  rows stacked, and racks side by side in the order the file lists them.
+  Set back to **as the file says**, the tiles come back as they were.
+
+With tiling off:
 
 - **Only the drawing changes.** The file, Edit layout, the Structure tree,
   the warnings and the inspector stay as they are: a tile room is still a
@@ -779,16 +798,80 @@ Ticked again, the tiles come back as they were.
   front view, the **Front | Plan** switch is not shown, and **P** does nothing
   until the tiles are back on. **Export plan** still works: it draws the
   tile rooms from the file, not from the screen.
+
+Either way:
+
 - **The same place stays on the screen**, as with Plan view: the selection,
   if it is in view, otherwise whatever was under the middle of the canvas.
-- **It is there only with a tile room**, as Plan view is: not in the empty
-  viewer, and not in a layout with no `layout=tiles` room.
+- **It is there with any layout**, a room in it or not, but not in the empty
+  viewer.
 - **It is not kept for next time.** It holds while the page is open, for
-  every layout loaded into it, and every page opens with the tiles on.
-  `?tiles=off` in the address opens with them off, as
-  `?layout=examples/tiles.dc&tiles=off`. It wins over `?view=plan`, which is
-  then reported, and a `?tiles=` that is neither `on` nor `off` is reported
-  and the tiles are drawn.
+  every layout loaded into it, and every page opens as the file says.
+  `?tiles=off` in the address opens with tiling off, as
+  `?layout=examples/tiles.dc&tiles=off`, and `?tiles=all` with every room
+  tiled. `?tiles=off` wins over `?view=plan`, which is then reported, and a
+  `?tiles=` that is not `on`, `off` or `all` is reported and the layout is
+  drawn as the file says.
+
+#### Every room on its tiles, and the racks with none packed in
+
+A file can give its racks `grid=` values without saying `layout=tiles`: one
+written for an older viewer, say, or one whose tiles are not checked yet.
+The **tiles** switch set to **every room** draws it on its tiles anyway,
+without editing it: every room in the file is read as if its line said
+`layout=tiles`, with the same tiles, the same row letters and numbers, the
+same [`tile_start=`](#racks-at-their-floor-tiles-layouttiles) corner and the same
+floor (`extent=`, `outline=`, `columns=`, `doors=` and `nogo=`) as if the file
+said so. A room written `layout=rows` is tiled too, since it is the room's
+own line that is overridden. Racks with no `grid=` are drawn beside the
+grid, under **no tile**, as in any tile room, and the
+[plan view](#from-above-the-plan-view) and **Export plan** are there for it.
+
+- **The warnings are the file's**, read as the file says: switching to
+  every room adds none, takes none away, and does not warn of the racks
+  with no tile. They are the ones the file has when it is opened.
+- **The inspector says why a room is tiled**: the room's **floor** line reads
+  `tiles · every room, from the View menu: its file does not tile it`.
+- **The View menu's dot lights** while it is set to anything but
+  **as the file says**.
+- **Export plan draws what the screen does:** every room, from above, and
+  never a rack that only **pack** put on a tile (below), since the file
+  gives it none. `dcplan`, which reads only the file, is unchanged.
+
+**pack**, under **tiles** in the **View** menu, stands the racks that have
+no tile — no `grid=`, or one they cannot stand at — on free tiles inside
+their room, in place of beside the grid. It is off until ticked, and there
+only while a room is drawn on its tiles. Ticked:
+
+- **A rack goes where its row says.** A rack listed in a row whose other
+  racks are on tiles takes the nearest free tile along that row's line,
+  next to the rack listed before it (or after it) — so `r2`, listed between
+  `r1` on A1 and `r3` on A3, stands on A2. A row with no rack on a tile at
+  all is given a line of its own, a free line with a free line either side
+  (an aisle), its racks side by side in the order the file lists them; the
+  next such row takes the next free line. Racks still left over take the
+  first free tiles in the room, line by line.
+- **Never where nothing may stand**: off the floor, on a column, in a door's
+  swing, on a `nogo=` tile, or on a tile a rack or a device stands on. A
+  rack keeps its [`footprint=`](#how-big-tile-and-footprint) and its
+  [`facing=`](#which-way-racks-face-facing-and-hot-and-cold-aisles), and
+  stands in its tiles as [`flush=`](#where-in-its-tiles-a-rack-stands-flush)
+  says. A room with no walls grows its tiles to fit; a room whose floor is
+  full leaves what does not fit beside the grid.
+- **Each packed rack has a dashed edge**, and the inspector says where it
+  stands and why: `tile A2 · placed by pack, its line gives none`. Nothing
+  else changes: the file, the warnings and the rack's own tile values are
+  as they were, and a rack on a tile the file gives is never moved.
+- **Only racks are packed.** A device standing on the floor with no tile
+  stays beside the grid.
+- **A cable tray round the walls** of a room with no walls goes round the
+  tiles as pack grew them, and the run the inspector gives it, for
+  ordering it, is the length of that ring, from the front or from above.
+  Export plan and `dcplan` still draw and measure it from the file.
+- **Turning it off puts them back** beside the grid, and the same place
+  stays on the screen. `?pack=on` in the address opens with it ticked, as
+  `?layout=examples/small.dc&tiles=all&pack=on`; a `?pack=` that is not
+  `on` or `off` is reported. It is not kept for next time.
 
 #### How big: `tile=` and `footprint=`
 
@@ -1603,7 +1686,10 @@ What is on it, room by room:
 - **What has no tile is never drawn at a false place.** The plan view puts
   a rack with no tile, or a second rack on a taken tile, beside the grid;
   a drawing to scale has no true place for it, so the notes name it instead:
-  `Not drawn in Hall HC (HC42), having no tile: r3, r4.`
+  `Not drawn in Hall HC (HC42), having no tile: r3, r4.` A rack the
+  [**pack** switch](#every-room-on-its-tiles-and-the-racks-with-none-packed-in)
+  stands on a tile is named there too: pack's tile is the viewer's guess,
+  not the file's.
 - **It is drawn from the file alone.** Results loaded on top, the filter,
   closed rows, hidden racks and picks change nothing, so the same layout
   gives the same file, but for the date in the title block. Nothing changes
@@ -4532,12 +4618,16 @@ quietly left stale.
 - **The top bar**, left to right after the filter:
   - **Front | Plan** (P): the tile rooms from above, or from the front. It
     is there only when the layout has a `layout=tiles` room, with the tiles
-    on.
+    on, or has a room and the tiles are set to every room.
   - **Fit** (F).
   - **View**: a menu of what is drawn. It holds **hide non-matching**,
-    **values**, **tiles** (unticked, every tile room is drawn in rows: see
-    [the tiles switch](#without-the-tiles-the-tiles-switch), shown only
-    with a tile room), and **Export plan…**, the tile rooms saved as a floor
+    **values**, **tiles** (as the file says; every room, as if each said
+    `layout=tiles`; or off, every tile room in rows: see
+    [the tiles switch](#without-the-tiles-the-tiles-switch), shown with any
+    layout), **pack** (the racks with no tile stood on free tiles in their
+    room: see
+    [pack](#every-room-on-its-tiles-and-the-racks-with-none-packed-in), shown
+    while a room is tiled), and **Export plan…**, the tile rooms saved as a floor
     plan drawing in DXF, PDF or SVG
     ([on paper](#on-paper-the-floor-plan-as-a-drawing-dxf-pdf-and-svg)).
     A dot on the button says something in it is changed from how the
