@@ -13449,9 +13449,9 @@ if (python.error) {
     return jobs.map((job) => [job.slice(0, job.indexOf(':')), job]);
   };
   const workflows = readdirSync(join(root, '.github/workflows')).filter((f) => /\.ya?ml$/.test(f)).sort();
-  ok(['pages.yml', 'release.yml', 'tests.yml'].every((f) => workflows.includes(f)),
+  ok(['book.yml', 'pages.yml', 'release.yml', 'tests.yml'].every((f) => workflows.includes(f)),
      `every workflow is read  (${workflows.join(', ')})`);
-  const expected = { 'tests.yml': ['version', 'modules', 'browser', 'package'], 'release.yml': ['build', 'github-release', 'pypi'], 'pages.yml': ['build', 'deploy'] };
+  const expected = { 'tests.yml': ['version', 'modules', 'browser', 'package'], 'release.yml': ['build', 'github-release', 'pypi'], 'pages.yml': ['build', 'deploy'], 'book.yml': ['build'] };
   for (const file of workflows) {
     const jobs = jobsOf(readFileSync(join(root, '.github/workflows', file), 'utf8'));
     const names = jobs.map(([name]) => name);
@@ -14632,6 +14632,153 @@ if (python.error) {
   for (const f of readdirSync(join(root, 'site'))) {
     const head = readFileSync(join(root, 'site', f), 'utf8').slice(0, 300);
     ok(/SPDX-License-Identifier: GPL-3\.0-or-later/.test(head), `site/${f} carries its licence`);
+  }
+}
+
+// ------------------------------------------------------------------ the book
+// The book (DV-051, book/README.md): the manual as a paperback and an eBook,
+// built by book/build.mjs with Pandoc, LuaLaTeX and a browser, none of which
+// this suite needs. What can be known without them is checked here, on
+// every run: that the book's examples are ones the viewer reads, its links
+// land, its pictures are taken and shown, its own machinery does what it
+// says, and the sizes Lulu's rules give. Whether the reference covers every
+// key, Syntax panel row and flag is reported and not failed: an edition
+// enforces it (build.mjs --edition), so a pull request that adds a key is
+// not held up by the book. .github/workflows/book.yml builds the files.
+if (!existsSync(join(root, 'book', 'book.json'))) {
+  skip('the book', 'book/ is not here (an sdist leaves it out)');
+} else {
+  const bookDir = join(root, 'book');
+  const cov = await import(pathToFileURL(join(bookDir, 'coverage.mjs')).href);
+  const chk = await import(pathToFileURL(join(bookDir, 'check.mjs')).href);
+  const fig = await import(pathToFileURL(join(bookDir, 'figures.mjs')).href);
+  const bld = await import(pathToFileURL(join(bookDir, 'build.mjs')).href);
+
+  // book.json and book/ agree: every file it lists is there, every chapter there is listed.
+  const listed = cov.bookFiles();
+  ok(listed.length > 30 && listed.every((f) => existsSync(join(bookDir, f))), `every file book.json lists is in book/  (${listed.filter((f) => !existsSync(join(bookDir, f))).join(', ') || listed.length})`);
+  const onDisk = readdirSync(join(bookDir, 'chapters')).filter((f) => f.endsWith('.md'));
+  eq(onDisk.filter((f) => !listed.includes(`chapters/${f}`)), [], 'every chapter in book/chapters/ is one book.json lists');
+  ok(cov.BOOK.parts.every((part) => /^# [^\n]+ \{\.part\}\s*$/.test(readFileSync(join(bookDir, part.file), 'utf8'))),
+     'each part file is a single # heading marked .part');
+  ok(listed.filter((f) => f.startsWith('chapters/')).every((f) => /^# /.test(readFileSync(join(bookDir, f), 'utf8'))),
+     'each chapter file starts with its # title');
+
+  // The book's own consistency, which only the book can break.
+  const chapters = cov.readBook();
+  eq(cov.exampleProblems(chapters), [], 'every dc, tsv and json example in the book is read by the viewer\'s own parsers without a warning (or is marked .fragment / .warns)');
+  eq(cov.linkProblems(chapters), [], 'every link in the book lands on a heading or anchor in it, and none is to a file');
+  eq(await cov.figureProblems(chapters), [], 'every picture the book shows is one book/figures.mjs takes, and every one it takes is shown');
+
+  // The reference against the code: reported here, enforced by an edition.
+  const cover = cov.coverage(chapters);
+  const gaps = cover.missing.length + cover.stale.length;
+  console.log(`  book: ${gaps ? `the reference has ${cover.missing.length} gap(s) and ${cover.stale.length} stale entr${cover.stale.length === 1 ? 'y' : 'ies'} (node book/coverage.mjs lists them; an edition cannot be built until there are none)` : 'the reference covers every key, Syntax panel row and flag, each in the index'}${cover.skipped.length ? `; not checked: ${cover.skipped.join('; ')}` : ''}`);
+  ok(Array.isArray(cover.missing) && Array.isArray(cover.stale), 'the reference\'s coverage is worked out');
+
+  // The checks find what they are for.
+  {
+    const sample = [{ file: 'x.md', text: '# T\n\n```dc\ndc A\n  rack R1 u=abc\n```\n\n```{.dc .fragment}\ndc A\n  rack R1 u=abc\n```\n\n```{.dc .warns}\ndc A\n```\n\n```json\n{"a": 1}\n```\n\nSee [a](#nowhere), [b](js/app.js) and [c](#t).\n' }];
+    eq(cov.exampleProblems(sample).map((p) => p.replace(/^x\.md:\d+: /, 'x.md: ')), ['x.md: the dc example warns: line 2: "R1": u=abc is not a number -- ignored', 'x.md: marked .warns, and the dc example gives no warning'],
+       'an example that warns is reported, a .fragment is not, and a .warns that does not warn is');
+    eq(cov.linkProblems(sample).length, 2, 'a link to no heading and a link to a file are each reported, and one to a heading is not');
+    const marks = cov.indexMarks([{ file: 'x.md', text: '## Floor tiles {#tiles ix="floor tiles; tiles!pitch"}\n\nThe `footprint=`{.ix} key, `u=` unmarked, [hot aisle]{.ix t="aisles!hot"}, []{.ix t="`dcplan`!`--paper`"}, []{.ix t="`!test`!in JSON"} and [x]{.ix see="y"}.\n\n```dc\n[not]{.ix}\n```\n' }]);
+    eq(marks.map((m) => [m.levels.join(' / '), m.see]), [['floor tiles', null], ['tiles / pitch', null], ['footprint=', null], ['aisles / hot', null], ['dcplan / --paper', null], ['!test / in JSON', null], ['x', 'y']],
+       'index marks are read as book.lua reads them: a heading\'s, code, words, an empty mark, levels (a ! inside code its own), a see, and none in a code block');
+    const spanning = cov.indexMarks([{ file: 'y.md', text: 'It shows `a\nb` and (`note="x"`{.ix t="`note=`"}), `!test`{.ix} and\n[two\nlines]{.ix}.\n\n# Next {ix="a"}\nNo `open\n\nhere`{.ix}.\n' }]);
+    eq(spanning.map((m) => [m.keys.join(' / '), m.line]), [['`note=`', 2], ['`!test`', 2], ['two lines', 3], ['a', 6]],
+       'a code span may run on to the next line and the next span is still read; a mark with no t= is one level as written; a blank line ends a span');
+    eq(cov.gfmId('The layout file (`.dc`)'), 'the-layout-file-dc', 'a heading\'s id is GitHub\'s, as Pandoc makes it');
+    eq(cov.flagsOf('usage: dcx [-h] [--port PORT]\n\noptions:\n  -h, --help   show this help message and exit\n  -p PORT, --port PORT  the port\n  --no-browser          do not open\n\nA line that says --not-a-flag in prose.\n'),
+       ['-h', '--help', '-p', '--port', '--no-browser'], 'the flags a --help lists are its option lines\', not words in its prose');
+  }
+
+  // Lulu's rules, as the build applies them.
+  eq([1, 60, 61, 150, 151, 400, 401, 600, 601].map((n) => chk.insideMargin(n)), [0.5, 0.5, 0.625, 0.625, 1, 1, 1.125, 1.125, 1.25],
+     'the inside margin is the 0.5 in safety plus Lulu\'s gutter for the page count');
+  ok(Math.abs(chk.spineWidth(444) - 1.06) < 1e-9, 'the spine is pages / 444 + 0.06 in');
+  {
+    const size = chk.coverSize(352);
+    ok(Math.abs(size.width - (2 * 7.44 + 352 / 444 + 0.06 + 0.25)) < 1e-9 && Math.abs(size.height - (9.68 + 0.25)) < 1e-9,
+       `the cover is back, spine and front, and 0.125 in of bleed all round  (${size.width} x ${size.height})`);
+  }
+  eq(cov.BOOK.print.trim, [7.44, 9.68], 'the trim is Crown Quarto');
+
+  // The index: one entry however TeX wrote it out, and two of one name found.
+  eq(bld.tidyIndex('\\indexentry{stream=@\\texttt  {stream=\\allowbreak  {}}|hyperpage}{108} \\ldots x'),
+     '\\indexentry{stream=@\\texttt{stream=\\allowbreak{}}|hyperpage}{108} \\ldots x',
+     'an index entry written from a table cell is the same string as one from running text, and a space before a letter stays');
+  eq(bld.indexTwice('\\begin{theindex}\n  \\item \\texttt  {u=}, \\hyperpage{3}\n  \\item \\texttt{u=}, \\hyperpage{9}\n    \\subitem x, \\hyperpage{2}\n  \\item v, \\hyperpage{4}\n    \\subitem x, \\hyperpage{5}\n\n  \\indexspace\n\n  \\item w, \\hyperpage{1}\n'),
+     ['\\texttt{u=}'], 'an entry listed twice under two sort keys is found, and the same subentry under two entries is not');
+
+  // The cover: its words escaped for TeX, its key read from the results its picture shows.
+  eq(bld.coverText('Rack & row_1: 50% at $5 {x} `a.dc`'), 'Rack \\& row\\_1: 50\\% at \\$5 \\{x\\} \\covercode{a.dc}', 'cover text has TeX\'s specials escaped, and `code` set as code');
+  eq(bld.coverKey({ results: 'examples/gallery/ai-cluster/results.tsv', test: 'gpu_temp_c' }),
+     { label: 'Hottest GPU', unit: '°C', min: '40', max: '90', palette: 'health', flip: false }, 'the front cover\'s key is the test its picture shows, in the viewer\'s ramp for it');
+  {
+    const fields = bld.coverFields(352, { title: 'T', author: 'A', edition: 'E', imprint: 'I' });
+    const named = [...new Set([...bld.coverTemplate().matchAll(/@@([a-z-]+)@@/g)].map((m) => m[1]))];
+    eq(named.filter((k) => !(k in fields)), [], 'every @@field@@ cover.latex names is one the build fills');
+    eq(fields['spine-text'], '1', 'a 352-page spine is lettered');
+    eq(bld.coverFields(60, {})['spine-text'], '0', 'and a 60-page one is not');
+  }
+
+  // The pictures: each named once, each saying what it shows; the cover's two are the cover's.
+  {
+    const names = fig.FIGURES.map((f) => f.name);
+    eq(names.filter((n, i) => names.indexOf(n) !== i), [], 'each figure has a name of its own');
+    ok(fig.FIGURES.every((f) => f.what && f.what.length > 20), 'each figure says what it shows');
+    eq(fig.FIGURES.filter((f) => f.cover).map((f) => f.name), ['cover-art', 'cover-detail'], 'the cover\'s pictures are the two it draws');
+    ok(fig.FIGURES.filter((f) => f.cover).every((f) => f.theme === 'dark' && f.cutOut), 'and are taken in the dark look, cropped to the drawing');
+    eq(fig.pngSize(fig.greyPng(37, 11)), { width: 37, height: 11 }, 'a stand-in picture is the size asked for');
+  }
+
+  // Licences: the text CC BY-SA 4.0, the code that builds it GPL, each said where REUSE looks.
+  {
+    const reuse = readFileSync(join(root, 'REUSE.toml'), 'utf8');
+    ok(/path = \["book\/chapters\/\*\*", "book\/parts\/\*\*", "book\/book\.json"\]\nprecedence = "closest"\nSPDX-FileCopyrightText = "[^"]+"\nSPDX-License-Identifier = "CC-BY-SA-4\.0"/.test(reuse),
+       'REUSE.toml puts the book\'s text under CC BY-SA 4.0');
+    ok(/Attribution-ShareAlike 4\.0 International/.test(readFileSync(join(root, 'LICENSES/CC-BY-SA-4.0.txt'), 'utf8')), 'and LICENSES/ holds that licence\'s text');
+    const code = ['build.mjs', 'check.mjs', 'coverage.mjs', 'figures.mjs', 'filters/book.lua', 'tex/interior.latex', 'tex/cover.latex', 'tex/book.ist', 'epub/book.css'];
+    eq(code.filter((f) => !/SPDX-License-Identifier: GPL-3\.0-or-later/.test(readFileSync(join(bookDir, f), 'utf8').slice(0, 400))), [], 'the book\'s build files carry the GPL header');
+    const pyproject = readFileSync(join(root, 'pyproject.toml'), 'utf8');
+    ok(!/"\/?book"/.test(pyproject), 'pyproject.toml puts nothing of book/ in the wheel or the sdist');
+  }
+
+  // The workflow builds, keeps the files, and publishes nothing.
+  {
+    const wf = readFileSync(join(root, '.github/workflows/book.yml'), 'utf8');
+    ok(/node book\/build\.mjs /.test(wf) && /actions\/upload-artifact@/.test(wf), 'book.yml builds the book and keeps the files as an artifact');
+    ok(/^permissions:\n {2}contents: read$/m.test(wf) && !/secrets\.|lulu\.com\/api|gh release|twine|pypi/i.test(wf), 'and publishes nothing: no write permission, no secrets, no upload anywhere');
+    ok(/EPUBCHECK_VERSION: '5\./.test(wf), 'and checks the eBook with EPUBCheck 5');
+  }
+
+  // When Pandoc is here, the filter does what book/README.md says it does.
+  // (The modules job has no Pandoc; book.yml runs the filter in full.)
+  const pandoc = spawnSync('pandoc', ['--version'], { encoding: 'utf8' });
+  if (pandoc.error || !/^pandoc 3\./.test(pandoc.stdout || '')) {
+    console.log('  book: the Lua filter is not run here (no Pandoc 3); book.yml runs it');
+  } else {
+    const tmp = mkdtempSync(join(tmpdir(), 'dcbook-'));
+    try {
+      const src = join(tmp, 'c.md');
+      writeFileSync(src, '# Tiles {.part}\n\n# Floor tiles\n\n## Pitch {ix="floor tiles!pitch"}\n\nThe `footprint=`{.ix} key, see [the pitch](#pitch), and [below](#pitch).\n\n```{.dc .fragment}\nrack R1\n```\n');
+      const run = (to, out) => spawnSync('pandoc', [`--from=${bld.FROM}`, `--to=${to}`, '--top-level-division=part', `--lua-filter=${join(bookDir, 'filters/book.lua')}`, src, '-o', out],
+        { encoding: 'utf8', env: { ...process.env, BOOK_INDEX_OUT: join(tmp, `${to}.json`), BOOK_FIGURES: tmp } });
+      const r = run('latex', join(tmp, 'c.tex'));
+      ok(r.status === 0, `the filter runs to LaTeX  (${(r.stderr || '').trim().slice(0, 200)})`);
+      const tex = r.status === 0 ? readFileSync(join(tmp, 'c.tex'), 'utf8') : '';
+      ok(/\\part\{Tiles\}/.test(tex) && /\\chapter\{Floor tiles\}/.test(tex) && /\\section\{Pitch\}/.test(tex), 'a part file\'s heading is a part, a chapter file\'s # a chapter, its ## a section');
+      ok(/\\index\{footprint=@\\texttt\{footprint=/.test(tex) && /\\index\{floor tiles@floor tiles!pitch@pitch\}/.test(tex), `index marks are \\index entries, code set as code  (${(tex.match(/\\index\{[^\n]*/g) || []).join(' ')})`);
+      ok(/the pitch on page~\\pageref\{pitch\}/.test(tex), 'a link inside the book gives the page in print');
+      ok(/below, on page~\\pageref\{pitch\}/.test(tex), 'and a link that is only a word like "below" takes a comma before it');
+      ok(/\\begin\{bookcode\}/.test(tex), 'a code block is the book\'s own frame');
+      const e = run('epub3', join(tmp, 'c.epub'));
+      ok(e.status === 0, `the filter runs to EPUB  (${(e.stderr || '').trim().slice(0, 200)})`);
+      if (e.status === 0) eq(JSON.parse(readFileSync(join(tmp, 'epub3.json'), 'utf8')), JSON.parse(readFileSync(join(tmp, 'latex.json'), 'utf8')), 'and both editions have the same index entries');
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
   }
 }
 

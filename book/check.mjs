@@ -1,0 +1,309 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Martin J. Gallagher
+
+// The three files, checked against Lulu's rules:
+//   node book/check.mjs DIR      (DIR holds interior.pdf, cover.pdf, book.epub)
+//
+// book/build.mjs runs these on every build and fails on any problem; this is
+// the same check for files built earlier, or handed back from somewhere else.
+// The rules and where they come from are in book/README.md ("Lulu's rules").
+//
+//   interior.pdf   the trim size, 32 to 800 pages, every font embedded, no
+//                  picture under 300 DPI as placed, no word within the 0.5 in
+//                  safety margin, and none within Lulu's gutter for the page
+//                  count on the spine side
+//   cover.pdf      back, spine and front with 0.125 in of bleed all round,
+//                  the spine as Lulu's formula gives it for that page count,
+//                  every font embedded
+//   book.epub      EPUBCheck (when it is here), and what Lulu's eBook
+//                  distribution refuses: scripts or forms, links to shops, a
+//                  picture over 5.6 million pixels, no NCX, no copyright page
+//                  with the eBook's ISBN
+//
+// Needs poppler's pdfinfo, pdffonts, pdfimages and pdftotext.
+
+import { spawnSync } from 'node:child_process';
+import { existsSync, readFileSync } from 'node:fs';
+import { dirname, join, posix, resolve } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { inflateRawSync } from 'node:zlib';
+
+const here = dirname(fileURLToPath(import.meta.url));
+export const BOOK = JSON.parse(readFileSync(join(here, 'book.json'), 'utf8'));
+const PT = 72;   // points to an inch
+
+function run(cmd, args, opts = {}) {
+  const r = spawnSync(cmd, args, { encoding: 'utf8', maxBuffer: 512 * 1024 * 1024, ...opts });
+  if (r.error) throw new Error(`${cmd} is not installed (${r.error.code})`);
+  if (r.status !== 0) throw new Error(`${cmd} ${args.join(' ')} exited ${r.status}: ${(r.stderr || '').trim().slice(0, 400)}`);
+  return r.stdout;
+}
+
+// ------------------------------------------------------------------ Lulu's numbers
+
+/** The inside margin Lulu asks for at this page count: the safety margin and the gutter. */
+export function insideMargin(pages, print = BOOK.print) {
+  for (const [most, gutter] of print.gutter) if (pages <= most) return print.safety + gutter;
+  return print.safety + print.gutter[print.gutter.length - 1][1];
+}
+
+/** A paperback's spine, in inches: pages / 444 + 0.06. */
+export function spineWidth(pages, print = BOOK.print) {
+  return pages / print.spine.pagesPerInch + print.spine.plus;
+}
+
+/** The whole cover, flat: back, spine and front, with bleed round it. */
+export function coverSize(pages, print = BOOK.print) {
+  const [w, h] = print.trim;
+  const spine = spineWidth(pages, print);
+  return { width: 2 * w + spine + 2 * print.bleed, height: h + 2 * print.bleed, spine };
+}
+
+// ------------------------------------------------------------------ reading PDFs
+
+export function pdfInfo(file) {
+  const text = run('pdfinfo', [file]);
+  const pages = Number((/^Pages:\s+(\d+)/m.exec(text) || [])[1]);
+  const sizes = [];
+  // Every page's size, not only the first's.
+  const all = run('pdfinfo', ['-f', '1', '-l', String(pages), file]);
+  for (const m of all.matchAll(/^Page\s+\d+ size:\s+([\d.]+) x ([\d.]+) pts/gm)) sizes.push([Number(m[1]), Number(m[2])]);
+  return { pages, sizes };
+}
+
+export function fontsNotEmbedded(file) {
+  const lines = run('pdffonts', [file]).split('\n').slice(2).filter((l) => l.trim());
+  // name, type, encoding, emb, sub, uni, object, ID: emb is the fourth from the end but three.
+  return lines.filter((l) => {
+    const cols = l.trim().split(/\s+/);
+    return cols[cols.length - 5] !== 'yes';
+  }).map((l) => l.trim().split(/\s+/)[0]);
+}
+
+/** Every picture placed, with its page and its resolution as placed. */
+export function pictures(file) {
+  const lines = run('pdfimages', ['-list', file]).split('\n').slice(2).filter((l) => l.trim());
+  return lines.map((l) => {
+    const c = l.trim().split(/\s+/);
+    return { page: Number(c[0]), type: c[2], width: Number(c[3]), height: Number(c[4]), xppi: Number(c[12]), yppi: Number(c[13]) };
+  }).filter((p) => p.type === 'image');
+}
+
+/** Every word on every page, with its box in points from the top left. */
+export function words(file) {
+  const html = run('pdftotext', ['-bbox', file, '-']);
+  const pages = [];
+  for (const page of html.split('<page ').slice(1)) {
+    const w = Number((/width="([\d.]+)"/.exec(page) || [])[1]);
+    const h = Number((/height="([\d.]+)"/.exec(page) || [])[1]);
+    const list = [...page.matchAll(/<word xMin="([\d.]+)" yMin="([\d.]+)" xMax="([\d.]+)" yMax="([\d.]+)">([^<]*)<\/word>/g)]
+      .map((m) => ({ x0: Number(m[1]), y0: Number(m[2]), x1: Number(m[3]), y1: Number(m[4]), text: m[5] }));
+    pages.push({ width: w, height: h, words: list });
+  }
+  return pages;
+}
+
+// ------------------------------------------------------------------ the checks
+
+/**
+ * The interior, against the trim, Lulu's page limits, fonts, pictures and
+ * margins. inner is the inside margin it was set with, in inches.
+ */
+export function checkInterior(file, { print = BOOK.print, inner = null } = {}) {
+  const problems = [];
+  const { pages, sizes } = pdfInfo(file);
+  const [tw, th] = print.trim;
+  const [lo, hi] = print.pages;
+  if (pages < lo || pages > hi) problems.push(`interior.pdf: ${pages} pages, and Lulu prints ${lo} to ${hi}`);
+  sizes.forEach(([w, h], i) => {
+    if (Math.abs(w - tw * PT) > 0.5 || Math.abs(h - th * PT) > 0.5) {
+      problems.push(`interior.pdf: page ${i + 1} is ${(w / PT).toFixed(3)} x ${(h / PT).toFixed(3)} in, and the trim is ${tw} x ${th} in`);
+    }
+  });
+  const loose = fontsNotEmbedded(file);
+  if (loose.length) problems.push(`interior.pdf: fonts not embedded: ${[...new Set(loose)].join(', ')}`);
+  for (const p of pictures(file)) {
+    if (Math.min(p.xppi, p.yppi) < 299) problems.push(`interior.pdf: page ${p.page}: a picture at ${Math.min(p.xppi, p.yppi)} DPI as placed (300 is the least)`);
+  }
+  const want = insideMargin(pages, print);
+  if (inner !== null && inner < want - 1e-6) {
+    problems.push(`interior.pdf: set with a ${inner} in inside margin, and Lulu's gutter table asks for ${want} in at ${pages} pages`);
+  }
+  const safety = print.safety * PT;
+  const gutter = want * PT;
+  const tol = 2;     // points: a word's box overhangs its letters a little
+  words(file).forEach((page, i) => {
+    const recto = (i + 1) % 2 === 1;
+    for (const w of page.words) {
+      if (!w.text.trim()) continue;
+      const where = `interior.pdf: page ${i + 1}: "${w.text.slice(0, 30)}"`;
+      if (w.x0 < safety - tol || w.x1 > page.width - safety + tol || w.y0 < safety - tol || w.y1 > page.height - safety + tol) {
+        problems.push(`${where} is within the 0.5 in safety margin`);
+      } else if ((recto && w.x0 < gutter - tol) || (!recto && w.x1 > page.width - gutter + tol)) {
+        problems.push(`${where} is within the ${want} in inside margin`);
+      }
+    }
+  });
+  return { pages, inside: want, problems };
+}
+
+/** The cover, against the size Lulu's spine formula gives for the interior's page count. */
+export function checkCover(file, pages, { print = BOOK.print } = {}) {
+  const problems = [];
+  const want = coverSize(pages, print);
+  const { pages: n, sizes } = pdfInfo(file);
+  if (n !== 1) problems.push(`cover.pdf: ${n} pages, and a cover is one`);
+  const [w, h] = sizes[0] || [0, 0];
+  if (Math.abs(w / PT - want.width) > 0.01 || Math.abs(h / PT - want.height) > 0.01) {
+    problems.push(`cover.pdf: ${(w / PT).toFixed(3)} x ${(h / PT).toFixed(3)} in, and for ${pages} pages it is `
+      + `${want.width.toFixed(3)} x ${want.height.toFixed(3)} in (spine ${want.spine.toFixed(3)} in)`);
+  }
+  const loose = fontsNotEmbedded(file);
+  if (loose.length) problems.push(`cover.pdf: fonts not embedded: ${[...new Set(loose)].join(', ')}`);
+  for (const p of pictures(file)) {
+    if (Math.min(p.xppi, p.yppi) < 299) problems.push(`cover.pdf: a picture at ${Math.min(p.xppi, p.yppi)} DPI as placed (300 is the least)`);
+  }
+  return { ...want, problems };
+}
+
+// ------------------------------------------------------------------ the EPUB
+
+/** The files in a zip, by name: a few lines, so nothing needs installing. */
+export function unzip(file) {
+  const buf = readFileSync(file);
+  let end = buf.length - 22;
+  while (end >= 0 && buf.readUInt32LE(end) !== 0x06054b50) end--;
+  if (end < 0) throw new Error(`${file}: not a zip`);
+  const count = buf.readUInt16LE(end + 10);
+  let at = buf.readUInt32LE(end + 16);
+  const files = new Map();
+  for (let i = 0; i < count; i++) {
+    const method = buf.readUInt16LE(at + 10);
+    const size = buf.readUInt32LE(at + 20);
+    const nameLen = buf.readUInt16LE(at + 28);
+    const extra = buf.readUInt16LE(at + 30);
+    const comment = buf.readUInt16LE(at + 32);
+    const local = buf.readUInt32LE(at + 42);
+    const name = buf.toString('utf8', at + 46, at + 46 + nameLen);
+    const start = local + 30 + buf.readUInt16LE(local + 26) + buf.readUInt16LE(local + 28);
+    const data = buf.subarray(start, start + size);
+    files.set(name, method === 0 ? Buffer.from(data) : inflateRawSync(data));
+    at += 46 + nameLen + extra + comment;
+  }
+  return files;
+}
+
+/** Shops an eBook may not send its reader to (Lulu's eBook distribution rules). */
+export const SHOPS = /\b(?:amazon\.|amzn\.|barnesandnoble\.com|bn\.com|kobo\.com|books\.apple\.com|itunes\.apple\.com|play\.google\.com\/store\/books|lulu\.com\/shop|bookshop\.org|ebay\.)/i;
+
+export function checkEpub(file, { isbn = '', placeholder = '', epubcheck = null } = {}) {
+  const problems = [];
+  const files = unzip(file);
+  const names = [...files.keys()];
+  if (files.get('mimetype')?.toString() !== 'application/epub+zip') problems.push('book.epub: its mimetype is not application/epub+zip');
+  if (!names.some((n) => n.endsWith('.ncx'))) problems.push('book.epub: no NCX table of contents');
+  const pages = names.filter((n) => /\.x?html$/.test(n));
+  const ids = new Map();
+  for (const n of pages) ids.set(n.split('/').pop(), new Set([...files.get(n).toString().matchAll(/\sid="([^"]+)"/g)].map((m) => m[1])));
+  let copyright = false;
+  for (const n of pages) {
+    const html = files.get(n).toString();
+    if (/<script\b/i.test(html)) problems.push(`book.epub: ${n} has a script`);
+    if (/<(?:form|input|button|select|textarea)\b/i.test(html)) problems.push(`book.epub: ${n} has a form element`);
+    for (const m of html.matchAll(/href="([^"]+)"/g)) {
+      const href = m[1];
+      if (SHOPS.test(href)) problems.push(`book.epub: ${n} links to a shop: ${href}`);
+      if (/^[a-z]+:/i.test(href)) continue;
+      const [page, frag] = href.split('#');
+      // A picture or a stylesheet: the file, where the href says it is.
+      if (page && !/\.x?html$/i.test(page)) {
+        const at = posix.normalize(posix.join(posix.dirname(n), decodeURIComponent(page)));
+        if (!files.has(at)) problems.push(`book.epub: ${n}: ${href} is not in the book`);
+        continue;
+      }
+      const target = page ? page.split('/').pop() : n.split('/').pop();
+      if (!ids.has(target)) { if (page && !/\.css$/.test(page)) problems.push(`book.epub: ${n}: ${href} names no page in the book`); continue; }
+      if (frag && !ids.get(target).has(frag)) problems.push(`book.epub: ${n}: ${href} names no anchor there`);
+    }
+    if (/class="copyright-page"/.test(html)) {
+      copyright = true;
+      const plain = isbn.replace(/[^\dX]/gi, '');
+      if (isbn && !html.includes(plain)) problems.push(`book.epub: the copyright page does not give the eBook ISBN ${plain} without dashes`);
+      if (!isbn && placeholder && !html.includes(placeholder)) problems.push('book.epub: the copyright page names neither an ISBN nor its placeholder');
+    }
+  }
+  if (!copyright) problems.push('book.epub: no copyright page');
+  for (const n of names.filter((x) => /\.png$/i.test(x))) {
+    const b = files.get(n);
+    const px = b.readUInt32BE(16) * b.readUInt32BE(20);
+    if (px > 5_600_000) problems.push(`book.epub: ${n} is ${px.toLocaleString('en-US')} pixels, over Apple's 5.6 million`);
+  }
+  for (const n of names.filter((x) => /\.jpe?g$/i.test(x))) {
+    // A JPEG's size is in its SOF marker.
+    const b = files.get(n);
+    for (let i = 2; i < b.length - 9; i++) {
+      if (b[i] === 0xff && b[i + 1] >= 0xc0 && b[i + 1] <= 0xc2) {
+        const px = b.readUInt16BE(i + 5) * b.readUInt16BE(i + 7);
+        if (px > 5_600_000) problems.push(`book.epub: ${n} is ${px.toLocaleString('en-US')} pixels, over Apple's 5.6 million`);
+        break;
+      }
+    }
+  }
+  let checked = false;
+  if (epubcheck) {
+    const [cmd, ...args] = epubcheck;
+    const r = spawnSync(cmd, [...args, file], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+    checked = true;
+    if (r.error) problems.push(`epubcheck could not run: ${r.error.message}`);
+    else {
+      const out = `${r.stdout}\n${r.stderr}`;
+      // A check does not always say which EPUBCheck ran it; --version does.
+      const v = spawnSync(cmd, [...args, '--version'], { encoding: 'utf8' });
+      const version = (/EPUBCheck v?([\d.]+)/i.exec(`${out}\n${v.stdout || ''}\n${v.stderr || ''}`) || [])[1] || '';
+      if (!/^5\./.test(version)) problems.push(`EPUBCheck ${version || '(version unknown)'}: Lulu validates with EPUBCheck 5`);
+      if (r.status !== 0 || /^(ERROR|FATAL)/m.test(out)) {
+        problems.push(`EPUBCheck failed:\n    ${out.split('\n').filter((l) => /^(ERROR|FATAL|WARNING)/.test(l)).slice(0, 20).join('\n    ')}`);
+      }
+    }
+  }
+  return { problems, checked, files: names.length };
+}
+
+/** How to run EPUBCheck here: $EPUBCHECK (a .jar or a command), or epubcheck on the PATH; null if neither. */
+export function findEpubcheck() {
+  const said = process.env.EPUBCHECK;
+  if (said) return said.endsWith('.jar') ? ['java', '-jar', said] : [said];
+  const r = spawnSync('epubcheck', ['--version'], { encoding: 'utf8' });
+  return r.error ? null : ['epubcheck'];
+}
+
+// ------------------------------------------------------------------ from the command line
+
+if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+  const dir = process.argv[2];
+  if (!dir) { console.error('usage: node book/check.mjs DIR   (DIR holds interior.pdf, cover.pdf and book.epub)'); process.exit(2); }
+  const problems = [];
+  let pages = 0;
+  try {
+    if (existsSync(join(dir, 'interior.pdf'))) {
+      const r = checkInterior(join(dir, 'interior.pdf'));
+      pages = r.pages;
+      problems.push(...r.problems);
+      console.log(`  interior.pdf: ${r.pages} pages, inside margin ${r.inside} in`);
+    } else problems.push('no interior.pdf');
+    if (existsSync(join(dir, 'cover.pdf')) && pages) {
+      const r = checkCover(join(dir, 'cover.pdf'), pages);
+      problems.push(...r.problems);
+      console.log(`  cover.pdf: ${r.width.toFixed(3)} x ${r.height.toFixed(3)} in, spine ${r.spine.toFixed(3)} in`);
+    } else problems.push('no cover.pdf');
+    if (existsSync(join(dir, 'book.epub'))) {
+      const r = checkEpub(join(dir, 'book.epub'), { isbn: BOOK.isbn.ebook, placeholder: BOOK.isbn.placeholder, epubcheck: findEpubcheck() });
+      problems.push(...r.problems);
+      console.log(`  book.epub: ${r.files} files${r.checked ? ', EPUBCheck run' : ', EPUBCheck not found'}`);
+    } else problems.push('no book.epub');
+  } catch (err) {
+    problems.push(err.message);
+  }
+  for (const p of problems) console.log(`  PROBLEM  ${p}`);
+  process.exit(problems.length ? 1 : 0);
+}

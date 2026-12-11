@@ -1,0 +1,11 @@
+% SPDX-License-Identifier: GPL-3.0-or-later
+% SPDX-FileCopyrightText: 2026 Martin J. Gallagher
+% The index's look, for makeindex: a letter heading over each letter's entries.
+headings_flag 1
+heading_prefix "\\par\\penalty-80\\vskip 0.7em plus 0.2em{\\sffamily\\bfseries\\color{bookaccent} "
+heading_suffix "}\\par\\nopagebreak\\vskip 0.15em\n"
+symhead_positive "Symbols"
+numhead_positive "Numbers"
+delim_0 ", "
+delim_1 ", "
+delim_2 ", "

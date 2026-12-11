@@ -1,0 +1,92 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Martin J. Gallagher
+# Datacenter Layout Viewer — the book
+#
+# Builds the book (book/README.md) from the commit: interior.pdf, cover.pdf
+# and book.epub, the three files Lulu takes, checked against Lulu's rules
+# and the eBook against EPUBCheck 5, with pages to look at. They are kept as
+# the run's "book" artifact, to download. Nothing is published: putting an
+# edition on Lulu is the owner's, by hand (book/README.md, "Publishing on
+# Lulu").
+#
+# It runs when the book or this workflow changes, and by hand: Run workflow,
+# with "edition" ticked, builds an edition to publish, which fails until the
+# reference covers everything the code in the commit has (book/README.md,
+# "One edition at a time"). The viewer's own changes do not run it: the
+# suite (tests/run.mjs) checks the book against the code on every pull
+# request, in seconds, and this takes several minutes.
+
+name: book
+
+on:
+  push:
+    branches: [main]
+    paths: ['book/**', '.github/workflows/book.yml']
+  pull_request:
+    paths: ['book/**', '.github/workflows/book.yml']
+  workflow_dispatch:
+    inputs:
+      edition:
+        description: 'An edition to publish: the reference must cover everything'
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: book-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: build the book
+    # Playwright 1.56.1 (pinned, as in tests.yml) does not support
+    # ubuntu-latest, which became 26.04 in November 2026. 24.04's Pandoc is
+    # 3.1, and its TeX Live has everything the book uses.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      EPUBCHECK_VERSION: '5.1.0'
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '22'
+      - name: Install Pandoc, TeX Live, the fonts, poppler and Java
+        timeout-minutes: 15
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            pandoc texlive-luatex texlive-latex-recommended texlive-latex-extra \
+            texlive-fonts-recommended texlive-plain-generic lmodern \
+            fonts-texgyre fonts-inter fonts-jetbrains-mono fonts-dejavu-core \
+            poppler-utils default-jre-headless
+      # Ubuntu's own epubcheck is version 4; Lulu asks for 5.
+      - name: Install EPUBCheck ${{ env.EPUBCHECK_VERSION }}
+        run: |
+          curl -sSfL -o "$RUNNER_TEMP/epubcheck.zip" \
+            "https://github.com/w3c/epubcheck/releases/download/v$EPUBCHECK_VERSION/epubcheck-$EPUBCHECK_VERSION.zip"
+          unzip -q "$RUNNER_TEMP/epubcheck.zip" -d "$RUNNER_TEMP"
+          echo "EPUBCHECK=$RUNNER_TEMP/epubcheck-$EPUBCHECK_VERSION/epubcheck.jar" >> "$GITHUB_ENV"
+      # The same browser as the browser tests and the site's pictures.
+      - name: Install Playwright and Chromium
+        run: |
+          npm install -g playwright@1.56.1
+          playwright install --only-shell chromium
+      - name: Build the book
+        timeout-minutes: 20
+        run: node book/build.mjs "$RUNNER_TEMP/book" --proofs ${{ inputs.edition && '--edition' || '' }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: book
+          path: |
+            ${{ runner.temp }}/book/interior.pdf
+            ${{ runner.temp }}/book/cover.pdf
+            ${{ runner.temp }}/book/book.epub
+            ${{ runner.temp }}/book/cover-front.png
+            ${{ runner.temp }}/book/report.txt
+            ${{ runner.temp }}/book/proofs/
+          if-no-files-found: warn
+          retention-days: 30
