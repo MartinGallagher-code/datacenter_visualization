@@ -241,9 +241,30 @@ the workflow builds and checks the files and keeps them as an artifact.
    of the pictures and the cover, the gutter, the index's page numbers.
 6. **The eBook.** In the eBook project's **Design** step, upload `book.epub`
    and, as its cover, `cover-front.png`. Its ISBN is `isbn.ebook`, written
-   on its copyright page without hyphens.
-7. **Price and publish**, and record the edition, its version and its ISBNs
-   in `CHANGELOG.md`.
+   on its copyright page without hyphens. Once the EPUB is in, Lulu asks for
+   an **Accessibility Declaration** (the European Accessibility Act, for
+   sales in the EU): *Yes* is the publisher's own legal statement that
+   someone has checked the eBook against WCAG 2.0 AA, so answer *No* until
+   someone has.
+7. **Details**, on each project: the description is `book.json`'s `blurb`,
+   its paragraphs separated by a blank line (945 characters, no links);
+   BISAC *COMPUTERS / Data Visualization*, *COMPUTERS / Networking /
+   Hardware* and *COMPUTERS / System Administration / General*; audience
+   *Professional and Scholarly*. Give the keywords one at a time (a word or
+   phrase, then Return): typing a list into the box makes a keyword at every
+   keystroke.
+8. **Price and publish**, and record the edition, its version and its ISBNs
+   in `CHANGELOG.md`. The paperback's price can be set only once its Design
+   step is done. Lulu's calculator (lulu.com/pricing, December 2026) gives:
+   - **Paperback:** 19.58 USD to print 310 pages in the specification above.
+     Through Global Distribution the retailer keeps half the list price, so
+     the lowest price Lulu allows is 39.16 USD, and each copy earns
+     0.8 x (half the price - 19.58): 0.33 USD at 39.99, 4.33 USD at 49.99.
+     A copy sold on Lulu's own shop earns more (24.33 USD at 49.99), but
+     that is off here.
+   - **eBook:** a 0.99 USD fee, then a share that varies by retailer: at
+     14.99 USD a sale earns 4.73 USD on Kindle and 9.44 USD on Apple Books;
+     at 9.99 USD, 3.15 and 6.29. Kindle allows 1.99 to 75 USD.
 
 A new edition is a new Lulu project with new ISBNs, not a revision of the
 old one, unless only mistakes were corrected.

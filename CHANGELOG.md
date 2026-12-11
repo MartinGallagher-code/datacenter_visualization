@@ -40,7 +40,10 @@ here, only the book's build.
   the two projects, the distribution choice (Global Distribution reaches
   Amazon and Lulu's other retailers together), where the ISBN is taken,
   what is locked once a book is in distribution, and the upload order. It
-  no longer says Lulu adds the barcode.
+  no longer says Lulu adds the barcode. It now also covers the eBook's
+  accessibility declaration, what goes in each project's Details, and
+  Lulu's print cost and earnings at a few prices, for the owner to choose
+  from.
 
 ## 3.7.1 — 2026-12-11
 
