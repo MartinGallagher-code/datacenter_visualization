@@ -14,7 +14,8 @@
 //                  count on the spine side
 //   cover.pdf      back, spine and front with 0.125 in of bleed all round,
 //                  the spine as Lulu's formula gives it for that page count,
-//                  every font embedded
+//                  every font embedded, and once book.json has the
+//                  paperback's ISBN, that ISBN over the barcode on the back
 //   book.epub      EPUBCheck (when it is here), and what Lulu's eBook
 //                  distribution refuses: scripts or forms, links to shops, a
 //                  picture over 5.6 million pixels, no NCX, no copyright page
@@ -57,6 +58,43 @@ export function coverSize(pages, print = BOOK.print) {
   const [w, h] = print.trim;
   const spine = spineWidth(pages, print);
   return { width: 2 * w + spine + 2 * print.bleed, height: h + 2 * print.bleed, spine };
+}
+
+// ------------------------------------------------------------------ ISBNs and the barcode
+
+/** An ISBN's digits, whatever hyphens or spaces it is written with. */
+export const isbnDigits = (isbn) => String(isbn || '').replace(/[^\dX]/gi, '');
+
+/** What is wrong with an ISBN-13, or nothing: thirteen digits, 978 or 979 first, and the check digit right. */
+export function isbnProblems(isbn) {
+  const d = isbnDigits(isbn);
+  if (!/^\d{13}$/.test(d)) return [`ISBN ${isbn} is not thirteen digits`];
+  if (!/^97[89]/.test(d)) return [`ISBN ${isbn} does not start 978 or 979`];
+  const sum = [...d.slice(0, 12)].reduce((s, c, i) => s + Number(c) * (i % 2 ? 3 : 1), 0);
+  const want = (10 - (sum % 10)) % 10;
+  return Number(d[12]) === want ? [] : [`ISBN ${isbn} ends in ${d[12]}, and its check digit is ${want}`];
+}
+
+// EAN-13's digit sets (GS1 General Specifications): L or G for each digit of
+// the left half, as the first digit picks, and R for the right half. R is L
+// with bars and spaces swapped, and G is R backwards.
+const EAN_L = ['0001101', '0011001', '0010011', '0111101', '0100011', '0110001', '0101111', '0111011', '0110111', '0001011'];
+const EAN_R = EAN_L.map((c) => c.replace(/./g, (b) => (b === '0' ? '1' : '0')));
+const EAN_G = EAN_R.map((c) => [...c].reverse().join(''));
+const EAN_FIRST = ['LLLLLL', 'LLGLGG', 'LLGGLG', 'LLGGGL', 'LGLLGG', 'LGGLLG', 'LGGGLL', 'LGLGLG', 'LGLGGL', 'LGGLGL'];
+
+/**
+ * An EAN-13 symbol as its 95 modules, 1 for a bar: the start guard, the six
+ * digits of the left half, the centre guard, the six of the right half and
+ * the end guard. The first digit is not drawn; it picks the left half's sets.
+ */
+export function ean13(code) {
+  const d = isbnDigits(code);
+  if (!/^\d{13}$/.test(d)) throw new Error(`an EAN-13 barcode is thirteen digits, not ${code}`);
+  const sets = EAN_FIRST[Number(d[0])];
+  const left = [...d.slice(1, 7)].map((c, i) => (sets[i] === 'L' ? EAN_L : EAN_G)[Number(c)]).join('');
+  const right = [...d.slice(7)].map((c) => EAN_R[Number(c)]).join('');
+  return `101${left}01010${right}101`;
 }
 
 // ------------------------------------------------------------------ reading PDFs
@@ -147,8 +185,12 @@ export function checkInterior(file, { print = BOOK.print, inner = null } = {}) {
   return { pages, inside: want, problems };
 }
 
-/** The cover, against the size Lulu's spine formula gives for the interior's page count. */
-export function checkCover(file, pages, { print = BOOK.print } = {}) {
+/**
+ * The cover, against the size Lulu's spine formula gives for the interior's
+ * page count; and, given the paperback's ISBN, that the back gives it over
+ * its barcode, in the lower part of the back where Lulu asks for the barcode.
+ */
+export function checkCover(file, pages, { print = BOOK.print, isbn = '' } = {}) {
   const problems = [];
   const want = coverSize(pages, print);
   const { pages: n, sizes } = pdfInfo(file);
@@ -162,6 +204,13 @@ export function checkCover(file, pages, { print = BOOK.print } = {}) {
   if (loose.length) problems.push(`cover.pdf: fonts not embedded: ${[...new Set(loose)].join(', ')}`);
   for (const p of pictures(file)) {
     if (Math.min(p.xppi, p.yppi) < 299) problems.push(`cover.pdf: a picture at ${Math.min(p.xppi, p.yppi)} DPI as placed (300 is the least)`);
+  }
+  if (isbn) {
+    const [page = { words: [], height: 0 }] = words(file);
+    const back = (print.bleed + print.trim[0]) * PT;
+    const low = page.height - (print.bleed + 3) * PT;
+    const found = page.words.some((w) => isbnDigits(w.text) === isbnDigits(isbn) && w.x0 >= back / 2 && w.x1 <= back && w.y0 >= low);
+    if (!found) problems.push(`cover.pdf: the back does not give the ISBN ${isbn} over a barcode in its lower right`);
   }
   return { ...want, problems };
 }
@@ -299,7 +348,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
       console.log(`  interior.pdf: ${r.pages} pages, inside margin ${r.inside} in`);
     } else problems.push('no interior.pdf');
     if (existsSync(join(dir, 'cover.pdf')) && pages) {
-      const r = checkCover(join(dir, 'cover.pdf'), pages);
+      const r = checkCover(join(dir, 'cover.pdf'), pages, { isbn: BOOK.isbn.print });
       problems.push(...r.problems);
       console.log(`  cover.pdf: ${r.width.toFixed(3)} x ${r.height.toFixed(3)} in, spine ${r.spine.toFixed(3)} in`);
     } else problems.push('no cover.pdf');

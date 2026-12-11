@@ -12,6 +12,39 @@ command-line tools**. A file that loads today loads on every later 1.x. The
 JavaScript modules are internal: they are read, forked and patched freely, but
 their shapes are not a promise.
 
+## 3.7.2 — 2026-12-11
+
+DV-053: **the book's ISBNs, and the barcode Lulu asks for.** The first
+edition of Datacenter Layout Viewer: A Guide and Reference is set up on
+Lulu as a paperback (ISBN **978-0-557-45829-5**) and an eBook (ISBN
+**978-0-557-45814-1**), each with a free Lulu ISBN under the imprint
+Lulu.com, both now in `book/book.json`. The edition describes the viewer as
+it is at 3.7.1: nothing about the viewer, the formats or the tools changes
+here, only the book's build.
+
+- **The back cover carries the paperback's barcode.** Lulu adds a barcode
+  only to covers made in its own cover tool, not to one uploaded as a PDF,
+  so `book/build.mjs` draws the EAN-13 symbol itself from `isbn.print`:
+  black on white, in a 2.5 x 1.7 in box with 0.25 in of padding at the
+  bottom right of the back, as Lulu's ISBN help asks. The picture above it
+  is a little smaller and higher to make room. Until there is an ISBN the
+  box stays white, as before.
+- **The ISBNs are checked.** The build refuses an ISBN that is not
+  thirteen digits starting 978 or 979 with the right check digit, and a
+  paperback ISBN the same as the eBook's. `book/check.mjs` fails a cover
+  whose back does not give the paperback's ISBN over its barcode, and
+  `report.txt` names both ISBNs.
+- **The imprint line reads "Imprint: Lulu.com"**, as Lulu's own copyright
+  page does, and the eBook names Lulu.com as its publisher.
+- **The Lulu runbook in `book/README.md`** follows Lulu's pages as they are:
+  the two projects, the distribution choice (Global Distribution reaches
+  Amazon and Lulu's other retailers together), where the ISBN is taken,
+  what is locked once a book is in distribution, and the upload order. It
+  no longer says Lulu adds the barcode. It now also covers the eBook's
+  accessibility declaration, what goes in each project's Details, and
+  Lulu's print cost and earnings at a few prices, for the owner to choose
+  from.
+
 ## 3.7.1 — 2026-12-11
 
 DV-051: **a book on using the viewer.** Datacenter Layout Viewer: A Guide and Reference is

@@ -34,7 +34,7 @@ examples read by the viewer's own parser and its pictures taken from the
 viewer each time; [book/README.md](book/README.md) says how, and how an
 edition is published. Its text is licensed CC BY-SA 4.0.
 
-Current version **3.7.1** — see [CHANGELOG.md](CHANGELOG.md). One number
+Current version **3.7.2** — see [CHANGELOG.md](CHANGELOG.md). One number
 covers the viewer, the file formats and the tools; the formats are the
 compatibility promise, so a file that loads today loads on every later 3.x
 ([how a release is cut](docs/releasing.md)). 2.0.0 changed one thing from

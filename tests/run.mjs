@@ -14704,6 +14704,29 @@ if (!existsSync(join(root, 'book', 'book.json'))) {
   }
   eq(cov.BOOK.print.trim, [7.44, 9.68], 'the trim is Crown Quarto');
 
+  // The ISBNs (DV-053): real ones, the barcode drawn from the paperback's.
+  eq([chk.isbnProblems('978-0-557-45829-5'), chk.isbnProblems('9780557458141')], [[], []], 'an ISBN-13 with its check digit right passes, with hyphens or without');
+  eq([chk.isbnProblems('978-0-557-45829-4').length, chk.isbnProblems('977-0-557-45829-5').length, chk.isbnProblems('0-557-45829-5').length], [1, 1, 1],
+     'and one with a wrong check digit, a prefix other than 978 or 979, or ten digits does not');
+  eq(bld.isbnFaults(cov.BOOK.isbn), [], 'book.json\'s two ISBNs are good');
+  ok(cov.BOOK.isbn.print && cov.BOOK.isbn.ebook, 'and both are there: the paperback\'s and the eBook\'s, from Lulu');
+  eq(bld.isbnFaults({ print: '978-0-557-45829-5', ebook: '9780557458295' }).length, 1, 'the paperback and the eBook may not share an ISBN');
+  {
+    // 9780557458295, read back as that by a scanner (Chrome's BarcodeDetector) when this was written.
+    const want = '10101110110001001010011101100010111001011101101010101110010011101001000110110011101001001110101';
+    eq(chk.ean13('978-0-557-45829-5'), want, 'the EAN-13 symbol for the paperback\'s ISBN is the one a scanner reads as it');
+    const m = chk.ean13('4006381333931');
+    ok(m.length === 95 && m.startsWith('101') && m.slice(45, 50) === '01010' && m.endsWith('101'),
+       'an EAN-13 symbol is 95 modules: start, centre and end guards in their places');
+    eq(m.slice(3, 45), '0001101' + '0100111' + '0101111' + '0111101' + '0001001' + '0110011', 'its left half uses the sets its first digit picks (4: L G L L G G, from GS1\'s tables)');
+    const tikz = bld.barcodeTikz('978-0-557-45829-5');
+    eq((tikz.match(/\\fill\[black\]/g) || []).length, (chk.ean13('9780557458295').match(/1+/g) || []).length, 'the cover draws one bar for each run of bars in the symbol');
+    ok(/ISBN 978-0-557-45829-5\}/.test(tikz) && (tikz.match(/\\node/g) || []).length === 14, 'with the ISBN over it and its thirteen digits under it');
+    eq(bld.barcodeTikz(''), '', 'and nothing, the box left white, when there is no ISBN yet');
+    const cover = bld.coverTemplate();
+    ok(/\\fill\[white\] \(\\bcx, \\bcy\) rectangle \+\+\(2\.5, 1\.7\);\n@@barcode@@/.test(cover), 'the barcode\'s white box is the 2.5 x 1.7 in Lulu asks for, with the bars in it');
+  }
+
   // The index: one entry however TeX wrote it out, and two of one name found.
   eq(bld.tidyIndex('\\indexentry{stream=@\\texttt  {stream=\\allowbreak  {}}|hyperpage}{108} \\ldots x'),
      '\\indexentry{stream=@\\texttt{stream=\\allowbreak{}}|hyperpage}{108} \\ldots x',

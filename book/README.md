@@ -193,10 +193,12 @@ viewer has changed enough that a reader of the last one would be misled;
 | Fonts embedded | `check.mjs`, with `pdffonts` |
 | Pictures at 300 DPI or more | `figures.mjs` takes them at three pixels to a CSS pixel; `book.lua` never sets one wider than that allows; `check.mjs` measures each, with `pdfimages` |
 | Cover: one piece, spine = pages / 444 + 0.06 in, 0.125 in bleed | `check.mjs` `coverSize()`, which the cover is drawn to and checked against |
-| A space on the back for the barcode | `tex/cover.latex`: 2 x 1.2 in, white, bottom right |
+| The ISBN's barcode on the back of an uploaded cover: EAN-13, black on white, 2.5 x 1.7 in with 0.25 in of white padding, bottom right, at least 0.25 in from any edge (Lulu adds one only to covers made in its own cover tool) | `build.mjs` `barcodeTikz()` draws it from `isbn.print` into the box `tex/cover.latex` leaves; `check.mjs` finds the ISBN over it |
+| An ISBN-13 that is real: 978 or 979, and its check digit right; the paperback's and the eBook's different | `build.mjs` refuses `book.json` otherwise (`isbnFaults()`) |
 | Spine lettered from 80 pages | `book.json` `print.spine.textFrom` |
 | EPUB 3, checked by EPUBCheck 5, an NCX, no scripts or forms, no links to shops, no picture over 5.6 million pixels | `check.mjs` `checkEpub()` |
 | The eBook's copyright page gives its ISBN, without hyphens | `build.mjs` writes it; `check.mjs` looks for it |
+| The eBook's cover: JPG or PNG, 625 x 1000 to 10,000 x 10,000 px, at most 5 MB | `build.mjs` cuts `cover-front.png` from the front of `cover.pdf`, 1800 px wide |
 
 ## Publishing on Lulu
 
@@ -207,26 +209,62 @@ the workflow builds and checks the files and keeps them as an artifact.
    with *edition* ticked, or locally `node book/build.mjs OUT --edition`.
    Read `report.txt`: every check passed, the page count, the spine width.
    Open `interior.pdf` and `cover.pdf` and look at them.
-2. **The paperback.** On [lulu.com](https://www.lulu.com), **Create → Print
-   Book**: Book, *Crown Quarto*, *Paperback (perfect bound)*, interior
-   *Standard Colour*, paper *60# White*, cover finish *Matte* (the cover is
-   dark: gloss shows fingerprints). Title, subtitle and author as on the
-   cover. **ISBN**: take Lulu's free one (Lulu is then the imprint), or give
-   your own. Lulu adds the barcode in the white space on the back.
-3. **Put the ISBN in the book.** Write it into `book.json` (`isbn.print`;
-   with hyphens is fine), merge that, and build again: the copyright page
-   and the back cover now give it. The page count does not change.
-4. **Upload.** `interior.pdf` as the interior, `cover.pdf` as *Upload your
-   cover* (one-piece). Lulu checks both again; if it complains, the build's
+2. **The two projects, and their ISBNs.** On [lulu.com](https://www.lulu.com),
+   **Create a Project**, once for the paperback (*Print Book*) and once for
+   the eBook (*Ebook*):
+   - **Start:** goal *Publish Your Book*. *Global Distribution* is what
+     reaches Amazon (and Lulu's other retailers: there is no choosing them
+     one by one here), and adds a one-time 4.99 USD fee at checkout. Untick
+     *Lulu Bookstore* to keep the book off Lulu's own shop. Title as on the
+     cover, language English, category *Computers & Technology*.
+   - **Copyright:** the subtitle, the edition statement (`book.json`'s
+     `edition`), the author *By (author)*, *Creative Commons* with
+     *ShareAlike* ticked, the year; then **Use a free ISBN → Get a Free
+     ISBN** (Lulu is then the imprint, for good), or give your own. Each
+     project takes its own ISBN. Lulu locks the title, subtitle, author,
+     edition, imprint, ISBN and the book's specification once the book is
+     in distribution.
+3. **Put the ISBNs in the book.** Write them into `book.json`
+   (`isbn.print`, `isbn.ebook`; with hyphens is fine), and build again: the
+   copyright pages give them, and the back cover now carries the
+   paperback's barcode, which the build draws (Lulu adds one only to covers
+   made in its own cover tool). The page count does not change. The build
+   refuses an ISBN whose check digit is wrong.
+4. **Upload.** In the paperback's **Design** step, `interior.pdf` first (the
+   page count and so the cover's size come from it), then the specification:
+   *Standard Color*, *60# White — Uncoated*, *Paperback Perfect Bound*,
+   *Matte* (the cover is dark: gloss shows fingerprints). Then `cover.pdf`
+   as *Upload Your Cover* (one piece); the dimensions Lulu gives there must
+   be `report.txt`'s. Lulu checks both again; if it complains, the build's
    own check should have caught it, so add the rule to `check.mjs` too.
 5. **Order a proof copy** before making it public, and read it: the colours
    of the pictures and the cover, the gutter, the index's page numbers.
-6. **The eBook.** **Create → eBook**: upload `book.epub` and
-   `cover-front.png`. It takes its own ISBN (`isbn.ebook` in `book.json`,
-   written on its copyright page without hyphens), so build once more after
-   assigning it.
-7. **Price and publish**, and record the edition, its version and its ISBNs
-   in `CHANGELOG.md`.
+6. **The eBook.** In the eBook project's **Design** step, upload `book.epub`
+   and, as its cover, `cover-front.png`. Its ISBN is `isbn.ebook`, written
+   on its copyright page without hyphens. Once the EPUB is in, Lulu asks for
+   an **Accessibility Declaration** (the European Accessibility Act, for
+   sales in the EU): *Yes* is the publisher's own legal statement that
+   someone has checked the eBook against WCAG 2.0 AA, so answer *No* until
+   someone has.
+7. **Details**, on each project: the description is `book.json`'s `blurb`,
+   its paragraphs separated by a blank line (945 characters, no links);
+   BISAC *COMPUTERS / Data Visualization*, *COMPUTERS / Networking /
+   Hardware* and *COMPUTERS / System Administration / General*; audience
+   *Professional and Scholarly*. Give the keywords one at a time (a word or
+   phrase, then Return): typing a list into the box makes a keyword at every
+   keystroke.
+8. **Price and publish**, and record the edition, its version and its ISBNs
+   in `CHANGELOG.md`. The paperback's price can be set only once its Design
+   step is done. Lulu's calculator (lulu.com/pricing, December 2026) gives:
+   - **Paperback:** 19.58 USD to print 310 pages in the specification above.
+     Through Global Distribution the retailer keeps half the list price, so
+     the lowest price Lulu allows is 39.16 USD, and each copy earns
+     0.8 x (half the price - 19.58): 0.33 USD at 39.99, 4.33 USD at 49.99.
+     A copy sold on Lulu's own shop earns more (24.33 USD at 49.99), but
+     that is off here.
+   - **eBook:** a 0.99 USD fee, then a share that varies by retailer: at
+     14.99 USD a sale earns 4.73 USD on Kindle and 9.44 USD on Apple Books;
+     at 9.99 USD, 3.15 and 6.29. Kindle allows 1.99 to 75 USD.
 
 A new edition is a new Lulu project with new ISBNs, not a revision of the
 old one, unless only mistakes were corrected.

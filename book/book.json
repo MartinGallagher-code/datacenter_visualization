@@ -4,10 +4,11 @@
   "author": "Martin J. Gallagher",
   "edition": "First edition",
   "year": 2026,
-  "imprint": "Published through Lulu.com.",
+  "imprint": "Imprint: Lulu.com",
+  "publisher": "Lulu.com",
   "isbn": {
-    "print": "",
-    "ebook": "",
+    "print": "978-0-557-45829-5",
+    "ebook": "978-0-557-45814-1",
     "placeholder": "to be assigned"
   },
   "ai-note": "Drafted with the help of an AI model from the project's own documentation; every layout in it is read by the viewer's own parser when the book is built.",

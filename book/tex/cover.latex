@@ -217,19 +217,29 @@
     font=\fontsize{9.4}{13.2}\selectfont] (blurb) at ([yshift=-0.2in]headline.south west)
     {\raggedright\parskip=6pt\relax @@blurb@@ };
 
-  \node[anchor=south west, inner sep=0pt] (detail) at (\bl, \botY + 2.4)
-    {\includegraphics[width=\bw in, height=2.75in, keepaspectratio]{@@detail@@}};
-  \node[anchor=north west, inner sep=0pt, text width=\bw in, text=coverdim,
+  % Raised and kept to 2.5 in tall, so that it and its caption clear the barcode.
+  \node[anchor=south west, inner sep=0pt] (detail) at (\bl, \botY + 2.55)
+    {\includegraphics[width=\bw in, height=2.5in, keepaspectratio]{@@detail@@}};
+  \node[anchor=north west, inner sep=0pt, text width=3.15in, text=coverdim,
     font=\fontsize{6.8}{8.5}\selectfont] at ([yshift=-0.07in]detail.south west)
     {@@detail-caption@@};
 
   % Who published it, what it may be shared under, and where its source is.
-  \node[anchor=south west, inner sep=0pt, text width=3.3in, text=coverdim,
+  \node[anchor=south west, inner sep=0pt, text width=3.15in, text=coverdim,
     font=\fontsize{7.2}{9.4}\selectfont] at (\bl, \botY + 0.9)
     {\raggedright @@imprint@@\\ @@licence-line@@\\ {\covermono\fontsize{6.6}{9.4}\selectfont @@source@@ }};
 
-  % Lulu's barcode goes here: white, and nothing in it.
-  \fill[white] (\backX + \trimW - \inset - 2.0, \botY + 0.88) rectangle ++(2.0, 1.2);
+  % The ISBN's barcode, where Lulu asks for it on a cover uploaded as a PDF
+  % (help.lulu.com, "ISBN: The Basics"): black on white, 2.5 x 1.7 in with
+  % its 0.25 in of white padding, at the bottom right of the back and no
+  % closer than 0.25 in to any edge -- here 0.1 in inside the sheet's frame.
+  % book/build.mjs draws it from book.json's isbn.print; with no ISBN yet the
+  % box is left white. Lulu adds a barcode only to covers made in its own
+  % cover tool.
+  \pgfmathsetmacro\bcx{\backX + \trimW - \frameIn - 0.1 - 2.5}
+  \pgfmathsetmacro\bcy{\botY + \frameIn + 0.1}
+  \fill[white] (\bcx, \bcy) rectangle ++(2.5, 1.7);
+@@barcode@@
 \end{tikzpicture}}}
 \null
 \end{document}

@@ -43,7 +43,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { bookFiles, BOOK, coverage, exampleProblems, figureProblems, linkProblems, readBook } from './coverage.mjs';
-import { checkCover, checkEpub, checkInterior, coverSize, findEpubcheck, insideMargin } from './check.mjs';
+import { checkCover, checkEpub, checkInterior, coverSize, ean13, findEpubcheck, insideMargin, isbnDigits, isbnProblems } from './check.mjs';
 import { takeFigures } from './figures.mjs';
 import { ramp } from '../js/palette.js';
 
@@ -251,6 +251,7 @@ export function coverFields(pages, meta) {
     blurb: BOOK.blurb.map(coverText).join('\\par\n'),
     'detail-caption': coverText(words.detail),
     imprint: coverText(meta.imprint),
+    barcode: barcodeTikz(meta.isbnPrint),
     'licence-line': coverText('Text: CC BY-SA 4.0. The viewer: GPL-3.0-or-later, free software.'),
     source: coverText(words.source),
     // Relative to the work directory LuaLaTeX runs in, so a space in OUT is no matter.
@@ -258,6 +259,45 @@ export function coverFields(pages, meta) {
     detail: 'figures/print/cover-detail.png',
   };
   return fill;
+}
+
+/** What is wrong with book.json's ISBNs: each a good ISBN-13 once given, and the two not the same. */
+export function isbnFaults(isbn) {
+  const faults = [];
+  for (const which of ['print', 'ebook']) if (isbn[which]) faults.push(...isbnProblems(isbn[which]).map((p) => `isbn.${which}: ${p}`));
+  if (isbn.print && isbnDigits(isbn.print) === isbnDigits(isbn.ebook)) faults.push('isbn.print and isbn.ebook are the same, and the paperback and the eBook each take their own');
+  return faults;
+}
+
+/**
+ * The paperback's ISBN barcode, as TikZ, inside the 2.5 x 1.7 in white box
+ * book/tex/cover.latex leaves on the back (lower left corner \bcx, \bcy):
+ * an EAN-13 symbol at its nominal size (0.33 mm a module), the ISBN over it
+ * and the digits under it, black on white with 0.25 in of white all round, as
+ * Lulu asks for an uploaded cover. Nothing when there is no ISBN yet: the box
+ * stays white.
+ */
+export function barcodeTikz(isbn) {
+  if (!isbn) return '';
+  const modules = ean13(isbn);
+  const digits = isbnDigits(isbn);
+  const m = 0.013;                                  // a module, in inches
+  const x0 = (2.0 - 113 * m) / 2 + 11 * m;          // 11 modules of quiet zone before, 7 after
+  const [bars, guards, top] = [0.2, 0.135, 1.0];    // where the bars and the guards end, and the bars' top
+  const n = (v) => v.toFixed(4);
+  const out = ['\\begin{scope}[shift={(\\bcx + 0.25, \\bcy + 0.25)}]'];
+  for (const run of modules.matchAll(/1+/g)) {
+    const a = run.index;
+    const guard = a < 3 || (a >= 45 && a < 50) || a >= 92;
+    out.push(`  \\fill[black] (${n(x0 + a * m)}, ${n(guard ? guards : bars)}) rectangle (${n(x0 + (a + run[0].length) * m)}, ${n(top)});`);
+  }
+  const digit = (x, d) => `  \\node[anchor=base, inner sep=0pt, text=black, font=\\covermono\\fontsize{8}{8}\\selectfont] at (${n(x)}, 0.06) {${d}};`;
+  out.push(digit(x0 - 4 * m, digits[0]));
+  for (let i = 0; i < 6; i++) out.push(digit(x0 + (3 + 7 * i + 3.5) * m, digits[1 + i]));
+  for (let i = 0; i < 6; i++) out.push(digit(x0 + (50 + 7 * i + 3.5) * m, digits[7 + i]));
+  out.push(`  \\node[anchor=base, inner sep=0pt, text=black, font=\\covermono\\fontsize{8}{8}\\selectfont] at (1.0, 1.06) {ISBN ${coverText(isbn)}};`);
+  out.push('\\end{scope}');
+  return out.join('\n');
 }
 
 /** Every @@field@@ the cover's template names. */
@@ -319,7 +359,7 @@ function ebookEdition({ work, figures, meta, files, log }) {
     lang: 'en-US',
     rights: `Copyright © ${meta.year} ${meta.author}. Licensed under CC BY-SA 4.0.`,
     identifier: isbn ? [{ scheme: 'ISBN-13', text: isbn }] : [{ scheme: 'UUID', text: meta.uuid }],
-    publisher: meta.author,
+    publisher: meta.publisher || meta.author,
     description: meta.blurb,
     'cover-image': join(work, 'cover-front.png'),
   };
@@ -346,6 +386,8 @@ export async function buildBook({ out, edition = false, figuresDir = null, stub 
   if (out === root || root.startsWith(`${out}/`)) throw new Error(`${out} holds the repository: give a directory of its own`);
   if (edition && stub) throw new Error('an edition is built with the real pictures, not --stub-figures');
   if (edition && !epubcheck) throw new Error('an edition is checked with EPUBCheck: leave out --no-epubcheck');
+  const isbnWrong = isbnFaults(BOOK.isbn);
+  if (isbnWrong.length) throw new Error(`book.json: ${isbnWrong.join('; ')}`);
 
   // What it needs, before anything takes time.
   const tools = {
@@ -382,9 +424,10 @@ export async function buildBook({ out, edition = false, figuresDir = null, stub 
   const placeholder = BOOK.isbn.placeholder;
   const meta = {
     title: BOOK.title, subtitle: BOOK.subtitle, author: BOOK.author, edition: BOOK.edition, year: String(BOOK.year),
-    imprint: BOOK.imprint, 'ai-note': BOOK['ai-note'], blurb: BOOK.blurb.join(' '),
+    imprint: BOOK.imprint, publisher: BOOK.publisher, 'ai-note': BOOK['ai-note'], blurb: BOOK.blurb.join(' '),
     version: VERSION, commit: hash, date,
     'isbn-print': BOOK.isbn.print || placeholder,
+    isbnPrint: BOOK.isbn.print,
     'isbn-ebook-plain': (BOOK.isbn.ebook || '').replace(/[^\dX]/gi, ''),
     isbnPlaceholder: placeholder,
     uuid: BOOK.uuid,
@@ -421,7 +464,7 @@ export async function buildBook({ out, edition = false, figuresDir = null, stub 
   // Lulu's rules.
   const interior = checkInterior(join(out, 'interior.pdf'), { inner: print.inner });
   problems.push(...interior.problems);
-  problems.push(...checkCover(join(out, 'cover.pdf'), print.pages).problems);
+  problems.push(...checkCover(join(out, 'cover.pdf'), print.pages, { isbn: BOOK.isbn.print }).problems);
   const ebook = checkEpub(join(out, 'book.epub'), { isbn: BOOK.isbn.ebook, placeholder, epubcheck: checker });
   problems.push(...ebook.problems);
 
@@ -441,6 +484,7 @@ export async function buildBook({ out, edition = false, figuresDir = null, stub 
     `interior.pdf  ${print.pages} pages, ${BOOK.print.trim.join(' x ')} in (${BOOK.print.size}), inside margin ${fmt(print.inner)} in`,
     `cover.pdf     ${fmt(size.width)} x ${fmt(size.height)} in, spine ${fmt(size.spine)} in (${print.pages} / ${BOOK.print.spine.pagesPerInch} + ${BOOK.print.spine.plus})`,
     `book.epub     ${ebook.files} files, EPUBCheck ${ebook.checked ? 'run' : 'not run'}`,
+    `isbn          ${BOOK.isbn.print || placeholder} (paperback, and its barcode${BOOK.isbn.print ? '' : ' left white'}), ${BOOK.isbn.ebook || placeholder} (eBook)`,
     `index         ${printIx.length} entries, the same in both`,
     `coverage      ${gaps.length ? `${gaps.length} gap(s)` : 'complete'}${edition ? ' (edition)' : ''}`,
     `overfull      ${wide.length} line(s) more than 4pt past the margin`,
