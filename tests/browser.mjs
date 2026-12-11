@@ -5219,6 +5219,45 @@ await test('footprint= from a row, each rack flush at its back', async () => {
      `the inspector shows the tiles s1 covers, its front-left tile, and the row its footprint comes from  (${text.slice(0, 400).replace(/\n/g, ' | ')})`);
 }, { url: '?layout=examples/tiles.dc&view=plan' });
 
+// A model whose name is a pattern (DV-049): A_HC_* gives rack A_HC_45 its
+// footprint, and A_HC_8?, nearer, gives A_HC_80 its own, each over the row's.
+// The inspector names the pattern each took its settings from, and says the
+// footprint came from it.
+const PATTERN_HALL = [
+  'model A_HC_* footprint=600x1200mm',
+  'model A_HC_8? footprint=800x1200mm',
+  'dc D',
+  '  room H layout=tiles tile=600mm',
+  '    row R facing=south footprint=1x1',
+  '      rack r45 u=42 grid=B1 model=A_HC_45',
+  '      rack r80 u=42 grid=B3 model=A_HC_80',
+].join('\n');
+
+await test('a pattern model: its footprint, and the inspector names it', async () => {
+  await openLayout(PATTERN_HALL);
+  eq(await page.evaluate(() => document.querySelector('#editor-warnings').textContent), '', 'pattern models load with no warning');
+  eq((await planButton()).text, 'Front view', 'still from above');
+  await key('0');
+  await settle(300);
+  const g = await geometryOf(PATTERN_HALL, true);
+  const [r45, r80] = ['D/H/R/r45', 'D/H/R/r80'].map((k) => g.boxOf(k));
+  ok(r45.h > 1.5 * r45.w && r80.w > 1.25 * r45.w && r80.h > 1.5 * r45.w,
+     `worked out with the modules, A_HC_45 is a tile across and two deep, A_HC_80 wider  (${JSON.stringify(r45)}, ${JSON.stringify(r80)})`);
+  const read = async (k) => {
+    await page.mouse.click(g.centre(k).x, g.centre(k).y);
+    await settle(250);
+    return page.evaluate(() => document.querySelector('#inspector').innerText);
+  };
+  const t45 = await read('D/H/R/r45');
+  ok(/^r45/.test(t45.trim()) && /model\s+A_HC_\*, line 1: a pattern model=A_HC_45 matches/.test(t45)
+    && /covers\s+A1 to B1 · its front-left tile B1 · footprint=600x1200mm from model A_HC_\*/.test(t45),
+     `the inspector names the pattern r45 took its settings from, and its footprint  (${t45.slice(0, 400).replace(/\n/g, ' | ')})`);
+  const t80 = await read('D/H/R/r80');
+  ok(/^r80/.test(t80.trim()) && /model\s+A_HC_8\?, line 2: a pattern model=A_HC_80 matches/.test(t80)
+    && /covers\s+A3 to B4 · its front-left tile B3 · footprint=800x1200mm from model A_HC_8\?/.test(t80),
+     `and the nearer pattern r80 took  (${t80.slice(0, 400).replace(/\n/g, ' | ')})`);
+}, { url: '?layout=examples/tiles.dc&view=plan' });
+
 // Where in its tiles a rack stands, flush= (DV-038): racks 800 mm wide and
 // 1000 mm deep on 600 mm tiles, each covering two tiles by two. Row N says
 // flush=right, so each rack in it stands on the right edge of its tiles, seen

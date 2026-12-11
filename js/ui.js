@@ -21,7 +21,7 @@ import {
 } from './traffic.js';
 import { bindProblem, MTUS, RUN_LABELS, RUN_TOOLS, runScript, runTar, scriptName, tarball, tarName } from './runfiles.js';
 import { foldAll, foldRuns, makeFold, pane, setNote } from './fold.js';
-import { anchorText, facingOf, shiftText, tileRowLetters } from './parse.js';
+import { anchorText, facingOf, modelFor, shiftText, tileRowLetters } from './parse.js';
 import { lineText, runText, trayFloor, trayRun } from './trays.js';
 import { standsText } from './stand.js';
 import { colourSource, GROUP_COLORS, GROUP_KINDS, groupFill, isDevice } from './groups.js';
@@ -3995,6 +3995,14 @@ export function renderInspector(state, host, actions) {
     structural.append(el('dt', null, 'slot'));
     structural.append(el('dd', null, `U${node.uAt}${node.uSize > 1 ? `-U${node.uAt + node.uSize - 1}` : ''}`));
   }
+  // The model line whose name is a pattern its model= matches (DV-049):
+  // which one, since no line spells out the name it gives. An exact model's
+  // name is its model= among its attributes above.
+  const def = node.attrs.model !== undefined ? modelFor(state.model, node.attrs.model) : null;
+  if (def && def.name.toLowerCase() !== String(node.attrs.model).toLowerCase()) {
+    structural.append(el('dt', null, 'model'));
+    structural.append(el('dd', null, `${def.name}, line ${def.line}: a pattern model=${node.attrs.model} matches`));
+  }
   // Which way a rack faces (DV-023), and what says so: its own facing=, or
   // the row -- or anything else above it -- it takes it from.
   const facing = node.kind === 'rack' ? facingOf(node) : null;
@@ -4045,6 +4053,9 @@ export function renderInspector(state, host, actions) {
     if (a && !a.tile) parts.push(`anchor= not used: it has no facing=, so its ${key}= is the corner nearest tile A1`);
     const from = node.spanFrom;
     if (from && from !== node) parts.push(`footprint=${from.attrs.footprint} from ${from.kind} ${from.name}`);
+    else if (from && def && def.attrs.footprint === node.attrs.footprint) {
+      parts.push(`footprint=${node.attrs.footprint} from model ${def.name}`);
+    }
     structural.append(el('dt', null, 'covers'));
     structural.append(el('dd', null, parts.join(' · ')));
   }

@@ -31,7 +31,7 @@ import {
   FLOOR_KEYS, readTileArea, tileOutside, LAYOUTS,
   coverFrom, flushOf, footprintFrom, FLUSH_DEPTHS, FLUSH_SIDES, flushFrom, readFlush,
   ANCHORS, anchorFrom, anchorText, frontLeftOf, readAnchor,
-  readTrayDepth, TRAY_LEVELS, TRAY_WIDTH_MM,
+  readTrayDepth, TRAY_LEVELS, TRAY_WIDTH_MM, modelFor,
 } from '../js/parse.js';
 import { bandOf, erode, lineText, longestRun, outlineOf, runText, trayPath, trayRun } from '../js/trays.js';
 import {
@@ -6893,6 +6893,78 @@ link up role=server leaf*
      'times too, a bare number in nanoseconds');
   eq(readPorts('32x400,2x10G'), [{ count: 32, gbps: 400 }, { count: 2, gbps: 10 }], 'ports as so many of a speed');
   eq([...readBreakout('200:64,100:128')], [[200, 64], [100, 128]], 'and a breakout table as the most of each speed');
+}
+
+
+// ---------------------------------------------------- pattern models (DV-049)
+// A model whose name holds * or ? is the model of every model= it matches, so
+// a family of rack types says its footprint once. The nearest name wins: the
+// exact one, then the pattern with more of the name written, then the later
+// line; and an element takes one model line, never two.
+{
+  const text = `model A_HC_* footprint=600x1200mm color=teal +hc
+model A_HC_8? footprint=800x1200mm
+model A_HC_99 u=52
+model b_?? footprint=1x2
+dc D
+  room HC42 layout=tiles tile=600mm
+    row R facing=south footprint=2x2
+      rack r45 u=48 grid=R154 model=A_HC_45
+      rack r65 u=48 grid=R156 model=a_hc_65
+      rack r80 u=48 grid=R158 model=A_HC_80
+      rack r81 u=48 grid=R161 model=A_HC_81 footprint=1x1
+      rack r99 grid=R163 model=A_HC_99
+      rack rb u=48 grid=R165 model=B_12
+      rack rbb u=48 grid=R167 model=B_123
+`;
+  const m = parseLayout(text);
+  const at = (id) => m.all.find((el) => el.id === id);
+  const said = (t) => parseLayout(t).warnings.join('\n');
+  const foot = (id) => { const f = footprintFrom(at(id)); return f ? [f.id, f.attrs.footprint] : null; };
+  eq(m.warnings, [], 'pattern models and their uses parse clean');
+  eq(foot('r45'), ['r45', '600x1200mm'], 'model A_HC_* gives A_HC_45 its footprint, the rack’s own, over its row’s');
+  eq([at('r45').attrs.color, at('r45').tagsAll.has('hc')], ['teal', true], 'and its other settings and its tags');
+  eq(foot('r65'), ['r65', '600x1200mm'], 'case ignored, as model names always were');
+  eq([at('r45').cover, at('r65').cover].map((c) => [c.r1 - c.r0 + 1, c.c1 - c.c0 + 1]), [[2, 1], [2, 1]],
+     'each covers one tile across and two deep');
+  eq(foot('r80'), ['r80', '800x1200mm'], 'A_HC_8? has more of the name written than A_HC_*, so it wins for A_HC_80');
+  eq([at('r80').attrs.color, at('r80').tagsAll.has('hc')], [undefined, false], 'and A_HC_* fills in nothing it does not say');
+  eq(foot('r81'), ['r81', '1x1'], 'a rack’s own footprint= wins over its pattern model’s');
+  eq([at('r99').attrs.u, foot('r99')], ['52', ['R', '2x2']], 'a model of the exact name wins over every pattern, which add nothing: the row’s footprint');
+  eq(foot('rb'), ['rb', '1x2'], 'each ? is one character: b_?? takes B_12');
+  eq(foot('rbb'), ['R', '2x2'], 'and not B_123');
+  eq(at('rbb').attrs.model, 'B_123', 'which is kept as a note, as a model= no model line serves always was');
+  ok(/model=A_HC_4 is not a model defined here -- did you mean A_HC_\*\?/.test(said('model A_HC_* u=1\ndc D\n  node n model=A_HC_4')) === false
+    && /model=A_HC4 is not a model defined here -- did you mean A_HC_\*\?/.test(said('model A_HC_* u=1\ndc D\n  node n model=A_HC4')),
+     'and one a letter off a pattern is named as a typo of it');
+  eq([modelFor(m, 'a_hc_45').name, modelFor(m, 'A_HC_80').name, modelFor(m, 'A_HC_99').name, modelFor(m, 'zz'), modelFor(m, undefined)],
+     ['A_HC_*', 'A_HC_8?', 'A_HC_99', null, null], 'modelFor: the model line a model= takes, or none');
+  eq(modelFor(parseLayout('dc D'), 'x'), null, 'and none in a layout with no models');
+
+  const lines = (n) => elementsOnLines(m, n).map((el) => el.id);
+  eq([lines(1), lines(2), lines(3), lines(4)], [['r45', 'r65'], ['r80', 'r81'], ['r99'], ['rb']],
+     'Edit layout: a pattern’s line is every element it gave its settings to');
+  eq(colourSource(null, at('r45'), m).text, 'teal — color= from its model A_HC_*', 'colour by names the pattern a colour came from');
+
+  ok(/line 1: model "X_\*": no element's model= matches it/.test(said('model X_* u=1\ndc D\n  node n model=Y')),
+     'a pattern no model= matches is reported on its line');
+  ok(/line 1: model "A\*": every model= it matches \(AB\) takes a model whose name is nearer/.test(said('model A* u=1\nmodel AB u=2\ndc D\n  node n model=AB')),
+     'and so is one every match of which takes a nearer name');
+  const tie = parseLayout('model A?C u=1\nmodel AB? u=2\ndc D\n  node n model=ABC');
+  eq(tie.resolve('n').attrs.u, '2', 'two patterns as long: the later line wins');
+  ok(/line 1: model "A\?C": every model= it matches \(ABC\)/.test(tie.warnings.join('\n')), 'and the earlier gives nothing');
+  ok(!/model=ABD is not a model/.test(said('model A* u=1\ndc D\n  node n model=ABD')), 'a model= a pattern matches is no typo');
+  eq(parseLayout('model R7* u=3\ndc D\n  node n model=R7*').resolve('n').attrs.u, '3',
+     'a model= spelled as the pattern is, as before 3.5.0, still takes it');
+  ok(/model "a_hc_\*" is defined twice/.test(said('model A_HC_* u=1\nmodel a_hc_* u=2\ndc D')), 'a pattern defined twice is said, as a name is');
+
+  const offer = (t) => (suggestionsFor(t, t.length) || { options: [] }).options.map((o) => o.text);
+  const opts = offer(`${text}      rack rx model=`);
+  ok(opts.includes('model=A_HC_99') && !opts.some((o) => /[*?]/.test(o)), 'the editor offers model names for model=, never a pattern');
+
+  const short = compactLayout(text).text;
+  eq(sameDrawing(short, text), null, 'dccompact’s shorter file draws the same');
+  ok(['model A_HC_* ', 'model A_HC_8? ', 'model b_?? '].every((l) => short.includes(l)), 'and keeps the pattern model lines as written');
 }
 
 // ------------------------------------------------------------------- ports

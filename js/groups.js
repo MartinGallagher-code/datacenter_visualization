@@ -16,6 +16,8 @@
 // Everything here is worked out once per layout and choice, never per frame:
 // the renderer reads a Map. Pure, so tests/run.mjs can import it.
 
+import { modelFor } from './parse.js';
+
 // The automatic colours, in the order the groups take them: one hue per slot,
 // stepped for each theme's floor. The order passes the colour-blind and
 // normal-vision separation checks on both floors (#0d1117 and #f6f8fa) for
@@ -316,8 +318,7 @@ export function colourSource(result, el, model) {
   if (own) {
     let where = 'its own color=';
     const detail = model && model.details ? model.details.elements.get(el) : null;
-    const def = model && model.models && el.attrs.model !== undefined
-      ? model.models.get(String(el.attrs.model).toLowerCase()) : null;
+    const def = model ? modelFor(model, el.attrs.model) : null;
     if (detail && detail.attrs.color === own) where = `color= from its details line (line ${detail.line})`;
     else if (def && def.attrs.color === own) where = `color= from its model ${def.name}`;
     return { fill: own, text: result ? `${own} — ${where}, which colour by does not change` : `${own} — ${where}` };

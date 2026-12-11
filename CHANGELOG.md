@@ -12,6 +12,30 @@ command-line tools**. A file that loads today loads on every later 1.x. The
 JavaScript modules are internal: they are read, forked and patched freely, but
 their shapes are not a promise.
 
+## 3.5.0 — 2026-12-11
+
+DV-049: **a model's name may be a pattern.** `model A_HC_* footprint=600x1200mm`
+is the model of every `model=` its name matches, A_HC_45 and A_HC_65 alike, so
+a family of rack types says its footprint (or anything else) once. `*` stands
+for any run of characters and `?` for exactly one, as in a selector, and
+matching ignores case.
+
+- **The nearest name wins:** a model of exactly that name, then the pattern
+  with more of the name written out (`A_HC_8?` over `A_HC_*`), then the later
+  line. An element takes one model line, never two.
+- A `model=` a pattern matches is no longer reported as a typo. A pattern
+  that gives nothing its settings is reported on its own line.
+- **The inspector** names the pattern a rack took its settings from, and in a
+  tile room says when its footprint came from a model (`footprint=600x1200mm
+  from model A_HC_*`), an exact one included. Edit layout highlights, for a
+  pattern's line, every element it gave its settings to, and colour by says
+  `color= from its model` for a pattern too. The editor's Syntax panel shows
+  both kinds of model line, and does not offer a pattern as a `model=` value.
+- Before, `*` and `?` in a model's name were characters like any other: such
+  a model served only a `model=` spelled the same, which it still does.
+- 3.4.0 is DV-048's number, on a pull request still open when this was
+  written; this one took the next so the two do not collide.
+
 ## 3.3.1 — 2026-12-10
 
 DV-047: **every example can be load-tested.** The load generator's run files
