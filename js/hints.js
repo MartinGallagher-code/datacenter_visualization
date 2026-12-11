@@ -15,7 +15,7 @@
 // layout= takes, the corners tile_start= takes, the sides facing= names, the
 // sides and ends flush= names and the levels a tray's level= takes: the
 // parser's own lists, so the two cannot drift.
-import { ANCHORS, DETAIL_REFUSED, FACINGS, FLUSH_DEPTHS, FLUSH_MAGNETIC, FLUSH_SIDES, LAYOUTS, TILE_STARTS, TRAY_LEVELS } from './parse.js';
+import { ANCHORS, APPLY_REFUSED, DETAIL_REFUSED, FACINGS, FLUSH_DEPTHS, FLUSH_MAGNETIC, FLUSH_SIDES, LAYOUTS, TILE_STARTS, TRAY_LEVELS } from './parse.js';
 
 const KINDS = [
   ['dc', 'the root'],
@@ -26,6 +26,7 @@ const KINDS = [
   ['net', 'declare a fabric to draw'],
   ['link', 'wire a fabric by rule'],
   ['model', 'define a device once, for model= to use: model leaf u=1 +switch gbps=12800; * and ? in its name make it every model= the name matches'],
+  ['apply', 'give settings to the elements a selector picks: apply kind=rack,id=A_HC_* footprint=600x1200mm'],
 ];
 
 const ELEMENT_KEYS = [
@@ -172,10 +173,11 @@ function harvest(text) {
     } else if (kind === 'model') {
       // A pattern (DV-049) is no value to give model=: what it matches is.
       if (tokens[1] && !tokens[1].includes('=') && !/[*?]/.test(tokens[1])) models.add(tokens[1]);
-    } else if (kind !== 'link' && kind !== 'title' && !kind.startsWith('#')) {
+    } else if (kind !== 'link' && kind !== 'title' && kind !== 'apply' && !kind.startsWith('#')) {
       kinds.add(kind);
     }
-    for (const t of tokens.slice(1)) {
+    // An apply rule's selector (DV-050) picks by a value; it gives none.
+    for (const t of tokens.slice(kind === 'apply' ? 2 : 1)) {
       if (t.startsWith('+')) {
         for (const tag of t.slice(1).split(',')) {
           if (tag && !/[={}]/.test(tag)) tags.add(tag);
@@ -271,6 +273,15 @@ export function suggestionsFor(text, caret) {
         }
         options.push(...NET_KEYS);
       }
+    } else if (kind === 'apply' && priorTokens.length === 1) {
+      // An apply rule's selector (DV-050), written as a link rule's is.
+      if (key) options = valueOptions(key, { kind: [...h.kinds] }, h);
+      else {
+        options = [['kind=rack,id=', 'the racks whose ids match: kind=rack,id=A_HC_*']];
+        for (const t of h.tags) options.push([`+${t}`, 'elements with this tag']);
+        options.push(['kind=', 'match by kind: kind=rack']);
+        for (const k of h.keys) options.push([`${k}=`, 'match by attribute']);
+      }
     } else if (kind === 'link') {
       if (key) {
         options = valueOptions(key, {
@@ -311,6 +322,8 @@ export function suggestionsFor(text, caret) {
         }
         for (const t of h.tags) options.push([`+${t}`, 'tag used in this layout']);
       }
+      // What an apply rule cannot give (DV-050): it is matched by them.
+      if (kind === 'apply') options = options.filter(([t]) => !APPLY_REFUSED.has(t.slice(0, t.indexOf('=')).toLowerCase()));
     }
   }
 
@@ -598,6 +611,12 @@ const REFERENCE = [
     ['node leaf9 model=7050DX4-32S buffer=64MB', 'its own setting wins over the model’s'],
     ['model A_HC_* footprint=600x1200mm', 'a pattern: the model of every model= it matches, A_HC_45 and A_HC_65 alike; * is any run of characters, ? exactly one, case ignored'],
     ['model A_HC_8? footprint=800x1200mm', 'the nearest name wins: a model of exactly that name, then the pattern with more of the name written (this one, for A_HC_80), then the later line'],
+  ]],
+  ['Rules: apply', 'Settings for every element a selector picks, written as a link rule’s selector: each takes them where its own line does not say, over its model’s and a row’s. The later rule wins where two say one setting.', [
+    ['apply kind=rack,id=A_HC_* footprint=600x1200mm', 'every rack whose id starts A_HC_ is 600 x 1200 mm'],
+    ['apply kind=rack,id=AI_HC_42_R[154..160]_* facing=south', 'a range picks too: the racks R154 to R160'],
+    ['apply kind=rack,id=*_NET_*,!+legacy model=NET800', 'a rule may give a model=, and that model applies; ! leaves some out'],
+    ['apply kind=node,role=server +gpu', 'tags add up, rule after rule'],
   ]],
   ['Details', 'What is unique to one element or one cable, kept apart from the lines above so they can be ranges: applied as the file is read, as if written on the element’s line. Older readers skip these lines as comments.', [
     ['#~detail hall/a/r01/u05 serial=SN123 mac=b8:ce:f6:20:82:3c +asset9117', 'one element, by its path: any attribute or tag but those that place it (u=, at=, id=, ...)'],

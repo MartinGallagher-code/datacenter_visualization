@@ -319,7 +319,10 @@ export function colourSource(result, el, model) {
     let where = 'its own color=';
     const detail = model && model.details ? model.details.elements.get(el) : null;
     const def = model ? modelFor(model, el.attrs.model) : null;
+    const rule = model && model.applied ? model.applied.get(el) : null;
+    const ruled = rule ? rule.took.find(([k, v]) => k === 'color' && v === own) : null;
     if (detail && detail.attrs.color === own) where = `color= from its details line (line ${detail.line})`;
+    else if (ruled) where = `color= from apply line ${ruled[2]}`;
     else if (def && def.attrs.color === own) where = `color= from its model ${def.name}`;
     return { fill: own, text: result ? `${own} — ${where}, which colour by does not change` : `${own} — ${where}` };
   }

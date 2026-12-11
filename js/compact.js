@@ -49,7 +49,7 @@ import { layout } from './layout.js';
 
 // The lines the parser reads as directives rather than elements, at the top
 // level and under one another (parse.js `sift`).
-const DIRECTIVES = new Set(['net', 'link', 'title', 'model']);
+const DIRECTIVES = new Set(['net', 'link', 'title', 'model', 'apply']);
 // What stays on an element's line however much it differs from its
 // neighbours': every setting the viewer reads (so the floor plan, capacity
 // and cable load read the same from the lines alone), name=, which results
@@ -400,6 +400,28 @@ function contextOf(tree, model) {
   const keys = new Set();
   const tags = [];
   const nameTag = (pattern) => tags.push(compileTag(pattern));
+  // What a selector reads: its tags and its attributes.
+  const nameSelector = (t) => {
+    for (const term of splitOutside(t, ',')) {
+      for (let alt of splitOutside(term, '|')) {
+        while (alt.startsWith('!')) alt = alt.slice(1);
+        if (alt.startsWith('+') || alt.startsWith('^')) nameTag(alt.slice(1));
+        else if (alt.indexOf('=') > 0) {
+          const key = alt.slice(0, alt.indexOf('=')).toLowerCase();
+          if (key === 'tag') nameTag(alt.slice(4));
+          else keys.add(key);
+        }
+      }
+    }
+  };
+  // What a model line or a rule's settings give: its tags and its keys.
+  const nameSettings = (tokens) => {
+    for (const tok of tokens) {
+      const t = tok.text;
+      if (t.startsWith('+')) for (const piece of t.slice(1).split(',')) nameTag(piece);
+      else if (t.indexOf('=') > 0) keys.add(t.slice(0, t.indexOf('=')).toLowerCase());
+    }
+  };
   for (const node of tree.nodes) {
     if (!node.directive) continue;
     if (node.kind === 'link') {
@@ -407,24 +429,16 @@ function contextOf(tree, model) {
         const t = tok.text;
         const eqAt = t.indexOf('=');
         if (eqAt > 0 && LINK_OPTS.has(t.slice(0, eqAt).toLowerCase())) continue;
-        for (const term of splitOutside(t, ',')) {
-          for (let alt of splitOutside(term, '|')) {
-            while (alt.startsWith('!')) alt = alt.slice(1);
-            if (alt.startsWith('+') || alt.startsWith('^')) nameTag(alt.slice(1));
-            else if (alt.indexOf('=') > 0) {
-              const key = alt.slice(0, alt.indexOf('=')).toLowerCase();
-              if (key === 'tag') nameTag(alt.slice(4));
-              else keys.add(key);
-            }
-          }
-        }
+        nameSelector(t);
       }
     } else if (node.kind === 'model') {
-      for (const tok of node.rest) {
-        const t = tok.text;
-        if (t.startsWith('+')) for (const piece of t.slice(1).split(',')) nameTag(piece);
-        else if (t.indexOf('=') > 0) keys.add(t.slice(0, t.indexOf('=')).toLowerCase());
-      }
+      nameSettings(node.rest);
+    } else if (node.kind === 'apply') {
+      // An apply rule (DV-050): its selector -- a bare one is read as the
+      // line's id -- then its settings.
+      const selector = node.specTok || node.rest[0];
+      if (selector) nameSelector(selector.text);
+      nameSettings(node.specTok ? node.rest : node.rest.slice(1));
     }
   }
   const pairCables = new Map();

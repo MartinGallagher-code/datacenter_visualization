@@ -12,6 +12,40 @@ command-line tools**. A file that loads today loads on every later 1.x. The
 JavaScript modules are internal: they are read, forked and patched freely, but
 their shapes are not a promise.
 
+## 3.6.0 — 2026-12-11
+
+DV-050: **settings by selector, with `apply`.** `apply kind=rack,id=A_HC_*
+footprint=600x1200mm` gives every rack whose id starts `A_HC_` that
+footprint, with nothing written on the racks' own lines. The selector is
+written as a `link` rule's is (globs, ranges, `kind=`, `+tag`, `key=value`,
+`!`, `|`, `,`), and the settings and tags after it are any an element's own
+line takes.
+
+- **Precedence:** an element's own line (and its `#~detail`) wins, then its
+  rules, then its model, then the lines above it, so a rule's `footprint=`
+  beats a row's. A rule may give `model=`, and that model then applies.
+  Where two rules say one setting, the later line wins, setting by setting;
+  tags add up.
+- A rule picks elements by what their lines and models say, not by what
+  another rule gives them, so it may not give `id=`, `if=` or `seq=`
+  (reported and ignored). A file with `apply` lines is made twice: once to
+  find what each rule picks, and once with what they give, so it takes
+  about twice as long to read (mega.dc: 6.6 s, 11.6 s with a rule). A file
+  without them reads as it did.
+- Reported on the rule's line: a setting that cannot be read, no selector,
+  no settings, a selector that picks nothing, and lines indented under it.
+- **The inspector** has an `applied` row (each rule's line and what the
+  element took from it) and, in a tile room, `footprint=... from apply line
+  N`. Edit layout highlights what a rule's line picked; colour by names a
+  colour's rule; the editor completes `apply` lines and does not offer
+  `id=`, `if=` or `seq=` in them; the Syntax panel has **Rules: apply**;
+  `dccompact` keeps the lines and the attributes their selectors read; a file
+  that starts with an `apply` line is read as a layout.
+- `apply` is now a directive, as `model` is. Before, it was a kind like any
+  other word; a file that used it as one now reads it as a rule. No example
+  in this repository did.
+- 3.4.0 is DV-048's number, on a pull request still open; 3.5.0 was DV-049.
+
 ## 3.5.0 — 2026-12-11
 
 DV-049: **a model's name may be a pattern.** `model A_HC_* footprint=600x1200mm`

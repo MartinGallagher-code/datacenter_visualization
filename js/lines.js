@@ -17,6 +17,8 @@
 //     #~detail) says model=NAME, or a name NAME matches when it holds * or ?
 //     (DV-049), unless a nearer name takes it. Defined twice, the later line
 //     is the one used, so the earlier one points at nothing.
+//   - `apply SELECTOR ...` (DV-050) points at every element its selector
+//     picked.
 // Anything else -- a comment, a blank line, net, link, title, #~cable,
 // #~label -- makes no element and points at none.
 
@@ -49,6 +51,9 @@ function indexOf(model) {
       const def = modelFor(model, name);
       if (def) add(def.line, el);
     }
+  }
+  if (model.applied && model.applied.size) {
+    for (const [el, { lines }] of model.applied) for (const line of lines) add(line, el);
   }
   index = { byLine };
   INDEXES.set(model, index);

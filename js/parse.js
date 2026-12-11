@@ -2240,6 +2240,22 @@ function materialize(syn, parent, model) {
     const detail = model.detailsByPath ? model.detailsByPath.get(key) : undefined;
     if (detail) ({ attrs, tags: ownTags } = withDetail(attrs, tags, detail, model, syn.line));
 
+    // What apply rules whose selectors picked it give it (DV-050): its own
+    // where its line and its details do not say, so they win over its
+    // model's, which come next -- and a rule may give it its model=.
+    const given = model.applyByKey ? model.applyByKey.get(key) : undefined;
+    let applied = null;
+    if (given) {
+      const took = [];
+      for (const k of Object.keys(given.attrs)) {
+        if (!Object.prototype.hasOwnProperty.call(attrs, k)) took.push([k, given.attrs[k], given.from[k]]);
+      }
+      for (const [tag, line] of given.tags) if (!ownTags.includes(tag)) took.push([`+${tag}`, null, line]);
+      attrs = { ...given.attrs, ...attrs };
+      ownTags = [...given.tags.map(([tag]) => tag).filter((t) => !ownTags.includes(t)), ...ownTags];
+      applied = { lines: given.lines, took };
+    }
+
     // model= names a device defined once with a `model` line: its settings
     // and tags are this element's too, where it does not set its own.
     // Checked on the model's own line, not again on every device using it.
@@ -2261,6 +2277,7 @@ function materialize(syn, parent, model) {
 
     const el = makeElement(syn.kind, id, key, parent, attrs, ownTags, model);
     if (detail) model.details.elements.set(el, detail);
+    if (applied) model.applied.set(el, applied);
     readLabel(el, attrs, wrote, model, syn.line);
     readTileRoom(el, attrs, wrote, model, syn.line, roomLineBelow(syn));
     checkShift(el, attrs, wrote, model, syn.line);
@@ -2832,9 +2849,88 @@ export function looksLikeLayout(text) {
   for (const raw of String(text || '').split(/\r?\n/)) {
     const line = raw.trim();
     if (!line || line.startsWith('#')) continue;
-    return /^(dc|title|model)\s+\S/i.test(line);
+    return /^(dc|title|model|apply)\s+\S/i.test(line);
   }
   return false;
+}
+
+// An apply rule (DV-050): `apply SELECTOR settings...` gives every element
+// the selector picks the settings and tags after it, wherever the element's
+// own line does not say. The selector is the line's first token, written as a
+// link rule's is; the rest is read as a model line is, and checked once,
+// here. A rule may not say what decides which elements there are or what
+// they are called, since it is matched against them.
+export const APPLY_REFUSED = new Set(['id', 'if', 'seq']);
+
+function readApplyRule(child, model) {
+  const line = child.line;
+  const selector = child.idSpec ?? child.tokens[0];
+  if (child.children.length) {
+    model.warnings.push(`line ${line}: apply holds nothing, so the lines under it (from line ${child.children[0].line}) `
+      + 'are read as if they were not indented under it');
+  }
+  if (!selector) {
+    model.warnings.push(`line ${line}: apply needs a selector and the settings it gives, as in `
+      + 'apply kind=rack,id=A_HC_* footprint=600x1200mm');
+    return null;
+  }
+  const what = `apply "${selector}"`;
+  const { attrs, tags } = readAttrs(child.idSpec !== null ? child.tokens : child.tokens.slice(1));
+  for (const key of Object.keys(attrs)) {
+    if (!APPLY_REFUSED.has(key)) continue;
+    model.warnings.push(`line ${line}: ${what}: ${key}= decides which elements there are or what they are called, `
+      + 'and a rule picks from them, so it cannot give it -- ignored');
+    delete attrs[key];
+  }
+  if (!Object.keys(attrs).length && !tags.length) {
+    model.warnings.push(`line ${line}: ${what} gives nothing -- write the settings after the selector, `
+      + 'as in apply kind=rack,id=A_HC_* footprint=600x1200mm');
+    return null;
+  }
+  checkNumbers(attrs, what, model, line);
+  checkNumbers(attrs, what, model, line, ELEMENT_REALS, false);
+  checkNumbers(attrs, what, model, line, ELEMENT_WHOLE);
+  checkUnits(attrs, what, model, line);
+  checkColor(attrs, what, model, line);
+  checkDir(attrs, what, model, line);
+  checkAlign(attrs, what, model, line);
+  checkSpread(attrs, what, model, line);
+  checkFacing(attrs, what, model, line);
+  checkFlush(attrs, what, model, line);
+  checkAnchor(attrs, what, model, line);
+  checkCables(attrs, what, model, line);
+  return { selector, attrs, tags, line };
+}
+
+// Which elements each rule picks, in `first`, the file made without them, and
+// what each element is given, by its key: the later rule's setting where two
+// say one, and every rule's tags. A rule that picks nothing is reported on
+// its line.
+function matchApplyRules(rules, first, model) {
+  const byKey = new Map();
+  const lookup = selectorIndex(first.all);
+  for (const rule of rules) {
+    const match = compileSelector(rule.selector);
+    const candidates = lookup(rule.selector) || first.all;
+    let picked = 0;
+    for (const el of candidates) {
+      if (!match(el)) continue;
+      picked++;
+      let given = byKey.get(el.key);
+      if (!given) byKey.set(el.key, (given = { attrs: {}, from: {}, tags: [], lines: [] }));
+      for (const [k, v] of Object.entries(rule.attrs)) {
+        given.attrs[k] = v;
+        given.from[k] = rule.line;
+      }
+      for (const tag of rule.tags) if (!given.tags.some(([t]) => t === tag)) given.tags.push([tag, rule.line]);
+      given.lines.push(rule.line);
+    }
+    if (!picked) {
+      model.warnings.push(`line ${rule.line}: apply "${rule.selector}": its selector picks no element, `
+        + 'so it gives nothing its settings');
+    }
+  }
+  return byKey;
 }
 
 // A `model` line whose name holds * or ? is a pattern (DV-049): `model
@@ -2897,7 +2993,9 @@ function unusedPatterns(model, used) {
 
 // `scan`: wire every link rule by testing every element, as before the index
 // (buildLinks). For the tests, which compare the two; nothing else sets it.
-export function parseLayout(text, { scan = false } = {}) {
+// `probe`: make the elements and stop, with no apply rules (DV-050): what
+// a file's apply rules are matched against. Nothing outside this file sets it.
+export function parseLayout(text, { scan = false, probe = false } = {}) {
   const warnings = [];
   const model = {
     byKey: new Map(),
@@ -2910,6 +3008,9 @@ export function parseLayout(text, { scan = false } = {}) {
     rootTagCache: new Map(),
     // Devices defined once by a `model` line, by name in lower case.
     models: new Map(),
+    // What apply rules gave (DV-050): element -> { lines, took }, the rule
+    // lines whose selectors picked it and each [key, value, line] it took.
+    applied: new Map(),
     // What the details part gave: element -> its #~detail line, cable ->
     // its #~cable line, each { attrs, tags, line } (a cable's with from, to).
     details: { elements: new Map(), cables: new Map() },
@@ -2917,6 +3018,7 @@ export function parseLayout(text, { scan = false } = {}) {
 
   const syntax = buildSyntaxTree(text, warnings);
   const linkRules = [];
+  const applyRules = [];
   const elementNodes = [];
 
   // Every spelling of yes and no a person actually writes. Returns null for
@@ -3037,6 +3139,9 @@ const truthy = (value) => {
         linkRules.push({ net: child.idSpec, line: child.line, selA, selB, ...opts });
       } else if (child.kind === 'title') {
         model.title = child.idSpec || child.attrs.name || model.title;
+      } else if (child.kind === 'apply') {
+        const rule = readApplyRule(child, model);
+        if (rule) applyRules.push(rule);
       } else if (child.kind === 'model') {
         // A device defined once -- a switch's datasheet -- for every element
         // that says model= its name. Its settings are checked here, once.
@@ -3081,8 +3186,13 @@ const truthy = (value) => {
     if (n === 1) rootSyn = only;
   }
 
+  // Apply rules (DV-050) are matched against the elements the file makes
+  // without them, and what they give is then part of each as it is made.
+  if (applyRules.length && !probe) model.applyByKey = matchApplyRules(applyRules, parseLayout(text, { probe: true }), model);
   model.modelsUsed = new Set();
   if (elementNodes.length) materialize(rootSyn, null, model);
+  if (probe) return model;
+  model.applyByKey = undefined;
   unusedPatterns(model, model.modelsUsed);
   model.modelsUsed = undefined;
   settleRooms(model);
