@@ -2243,11 +2243,13 @@ function materialize(syn, parent, model) {
     // model= names a device defined once with a `model` line: its settings
     // and tags are this element's too, where it does not set its own.
     // Checked on the model's own line, not again on every device using it.
+    // A model whose name is a pattern serves every model= it matches (DV-049).
     if (attrs.model !== undefined && model.models.size) {
-      const def = model.models.get(String(attrs.model).toLowerCase());
+      const def = modelFor(model, attrs.model);
       if (def) {
         attrs = { ...def.attrs, ...attrs };
         ownTags = [...def.tags, ...ownTags];
+        if (model.modelsUsed) model.modelsUsed.add(def);
       } else {
         const guess = nearest(String(attrs.model), [...model.models.values()].map((d) => d.name));
         if (guess) {
@@ -2835,6 +2837,64 @@ export function looksLikeLayout(text) {
   return false;
 }
 
+// A `model` line whose name holds * or ? is a pattern (DV-049): `model
+// A_HC_* footprint=600x1200mm` is the model of every element whose model=
+// it matches, A_HC_45 and A_HC_65 alike, * any run of characters and ? one,
+// case ignored, as in a selector. A name defined exactly wins over every
+// pattern; of two patterns that match, the one with more characters that are
+// not * or ? (the nearer the name it is), and of those the later line.
+const MODEL_PATTERNS = new WeakMap();
+
+/** A layout's pattern models, best first, built once per set of models. */
+function modelPatterns(models) {
+  let patterns = MODEL_PATTERNS.get(models);
+  if (patterns) return patterns;
+  patterns = [];
+  for (const def of models.values()) {
+    if (!hasGlob(def.name)) continue;
+    patterns.push({ def, re: globToRegExp(def.name), literal: def.name.replace(/[*?]/g, '').length });
+  }
+  patterns.sort((a, b) => b.literal - a.literal || b.def.line - a.def.line);
+  MODEL_PATTERNS.set(models, patterns);
+  return patterns;
+}
+
+/**
+ * The `model` line a model= value takes its settings from, as { name,
+ * attrs, tags, line }: the model of that name, else the best pattern model
+ * that matches it (DV-049). Null when none does, or the layout has none.
+ */
+export function modelFor(model, name) {
+  const models = model && model.models;
+  if (!models || !models.size || name === undefined || name === null) return null;
+  const text = String(name);
+  const exact = models.get(text.toLowerCase());
+  if (exact) return exact;
+  for (const p of modelPatterns(models)) if (p.re.test(text)) return p.def;
+  return null;
+}
+
+// A pattern model that gives nothing its settings is reported once, on its
+// own line: no model= matches it, or every one it matches takes a model whose
+// name is nearer (an exact one, or a pattern with more of the name written).
+function unusedPatterns(model, used) {
+  const patterns = modelPatterns(model.models);
+  if (!patterns.length) return;
+  const named = new Set();
+  for (const el of model.all) if (el.attrs.model !== undefined) named.add(String(el.attrs.model));
+  for (const { def, re } of patterns) {
+    if (used.has(def)) continue;
+    const matched = [...named].filter((n) => re.test(n));
+    if (!matched.length) {
+      model.warnings.push(`line ${def.line}: model "${def.name}": no element's model= matches it, so it gives nothing its settings`);
+    } else {
+      const shown = matched.slice(0, 3).join(', ') + (matched.length > 3 ? ` and ${matched.length - 3} more` : '');
+      model.warnings.push(`line ${def.line}: model "${def.name}": every model= it matches (${shown}) `
+        + 'takes a model whose name is nearer, so it gives nothing its settings');
+    }
+  }
+}
+
 // `scan`: wire every link rule by testing every element, as before the index
 // (buildLinks). For the tests, which compare the two; nothing else sets it.
 export function parseLayout(text, { scan = false } = {}) {
@@ -2997,6 +3057,7 @@ const truthy = (value) => {
           checkFlush(child.attrs, what, model, child.line);
           checkAnchor(child.attrs, what, model, child.line);
           model.models.set(name.toLowerCase(), { name, attrs: { ...child.attrs }, tags: child.tags, line: child.line });
+          MODEL_PATTERNS.delete(model.models);
         }
       } else {
         into.push(child);
@@ -3020,7 +3081,10 @@ const truthy = (value) => {
     if (n === 1) rootSyn = only;
   }
 
+  model.modelsUsed = new Set();
   if (elementNodes.length) materialize(rootSyn, null, model);
+  unusedPatterns(model, model.modelsUsed);
+  model.modelsUsed = undefined;
   settleRooms(model);
   if (model.layoutAbove) {
     for (const [line, { el, raw, what, found }] of model.layoutAbove) if (!found) layoutNotAbove(el, raw, what, model, line);

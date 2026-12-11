@@ -14,10 +14,13 @@
 //     the lines above it put it, and none where its if= does not hold;
 //   - `#~detail PATH` adds details to the element at PATH;
 //   - `model NAME` defines a device for every element whose own line (or
-//     #~detail) says model=NAME. Defined twice, the later line is the one
-//     used, so the earlier one points at nothing.
+//     #~detail) says model=NAME, or a name NAME matches when it holds * or ?
+//     (DV-049), unless a nearer name takes it. Defined twice, the later line
+//     is the one used, so the earlier one points at nothing.
 // Anything else -- a comment, a blank line, net, link, title, #~cable,
 // #~label -- makes no element and points at none.
+
+import { modelFor } from './parse.js';
 
 const INDEXES = new WeakMap();
 
@@ -36,15 +39,15 @@ function indexOf(model) {
   const details = model.details && model.details.elements;
   if (details) for (const [el, detail] of details) add(detail.line, el);
   if (model.models && model.models.size) {
-    const defined = new Map();
-    for (const [name, def] of model.models) defined.set(name, def.line);
     // `attrs` is what the element's own line and its details say, with its
     // model's settings merged in: model= there is the element's own, never
-    // one inherited from the rack it stands in.
+    // one inherited from the rack it stands in. The model line it points at
+    // is the one it took them from, a pattern's included (DV-049).
     for (const el of model.all) {
       const name = el.attrs && el.attrs.model;
       if (name === undefined || name === null) continue;
-      add(defined.get(String(name).toLowerCase()), el);
+      const def = modelFor(model, name);
+      if (def) add(def.line, el);
     }
   }
   index = { byLine };

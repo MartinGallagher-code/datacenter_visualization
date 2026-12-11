@@ -25,7 +25,7 @@ it and a nine-line layout written from nothing, frame by frame. It is built
 from `site/` and published by `.github/workflows/pages.yml` on every push to
 `main`, with its pictures retaken each time.
 
-Current version **3.3.1** — see [CHANGELOG.md](CHANGELOG.md). One number
+Current version **3.5.0** — see [CHANGELOG.md](CHANGELOG.md). One number
 covers the viewer, the file formats and the tools; the formats are the
 compatibility promise, so a file that loads today loads on every later 3.x
 ([how a release is cut](docs/releasing.md)). 2.0.0 changed one thing from
@@ -922,7 +922,8 @@ put the real sizes in:
   among its racks' own), a `#~detail` line may not set either, `dccompact`
   keeps both on their lines, and a
   [`model`](#device-models-a-datasheet-written-once) line may give a rack
-  model its `footprint=`.
+  model its `footprint=`: one whose name is a pattern, `model A_HC_*
+  footprint=600x1200mm`, a whole family of them.
 - **Before 2.0.0** a rack's tile was always its footprint's corner nearest
   A1, whatever it faced, a real size was drawn from that corner, and
   `footprint=` on a row was reported and ignored. A rack that faces, with a
@@ -2327,6 +2328,45 @@ node leaf9 model=7050DX4-32S buffer=64MB      # its own setting wins
 - **`buffer=`** is the shared packet buffer bursts queue in (see bursts,
   above), and **`latency=`** the switch's own time per packet (see
   [Between picks](#between-picks-only-their-flows-and-a-test-flow)).
+
+**A model's name may be a pattern** (3.5.0). `*` stands for any run of
+characters and `?` for exactly one, as in a [selector](#networks), and the
+model is then the model of every `model=` its name matches. A family of rack
+types says once what its members share, the floor they cover above all:
+
+```text
+model A_HC_*   footprint=600x1200mm
+model A_HC_8?  footprint=800x1200mm
+
+room HC42 layout=tiles tile=600mm
+  row R facing=south
+    rack R154 u=48 grid=R154 model=A_HC_45   # 600 x 1200 mm
+    rack R156 u=48 grid=R156 model=A_HC_65   # 600 x 1200 mm
+    rack R158 u=48 grid=R158 model=A_HC_80   # 800 x 1200 mm: A_HC_8? is nearer
+```
+
+- **The nearest name wins.** A model defined by exactly that name wins over
+  every pattern. Of two patterns that match, the one with more of the name
+  written out (characters that are not `*` or `?`) wins, so `A_HC_8?` takes
+  A_HC_80 from `A_HC_*`; of two as long, the later line. An element takes one
+  model line, never two: what the model it takes does not say, another that
+  also matches does not fill in.
+- As before, an element's own line wins over its model, and a model's
+  `footprint=` over a row's or a room's (it is the rack's own).
+- Matching ignores case, as model names always have. A `model=` a pattern
+  matches is no typo; one nothing matches is still kept as a note, and the
+  warning may name a pattern it was a letter off.
+- **A pattern that gives nothing its settings is reported**, once, on its
+  own line: no `model=` matches it, or every one it matches takes a model
+  whose name is nearer.
+- **The inspector says which line it was**, `model  A_HC_*, line 1: a
+  pattern model=A_HC_45 matches`, and in a tile room which footprint it took,
+  `covers  Q154 to R154 · … · footprint=600x1200mm from model A_HC_*` (a
+  model of the exact name too). Edit layout's highlight of a pattern's line is
+  every element it gave its settings to.
+- Before 3.5.0, `*` and `?` in a model's name were characters like any other,
+  and such a model served only a `model=` spelled the same. It still serves
+  that one, and now every other its name matches.
 
 A server's NICs are specified the same way, on the server: `ports=`,
 `gbps=` each way, `pps=` each way and `latency=`. A Broadcom **BCM57508**

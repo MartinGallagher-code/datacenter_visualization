@@ -25,7 +25,7 @@ const KINDS = [
   ['node', 'a device'],
   ['net', 'declare a fabric to draw'],
   ['link', 'wire a fabric by rule'],
-  ['model', 'define a device once, for model= to use: model leaf u=1 +switch gbps=12800'],
+  ['model', 'define a device once, for model= to use: model leaf u=1 +switch gbps=12800; * and ? in its name make it every model= the name matches'],
 ];
 
 const ELEMENT_KEYS = [
@@ -170,7 +170,8 @@ function harvest(text) {
     if (kind === 'net') {
       if (tokens[1] && !tokens[1].includes('=')) nets.add(tokens[1]);
     } else if (kind === 'model') {
-      if (tokens[1] && !tokens[1].includes('=')) models.add(tokens[1]);
+      // A pattern (DV-049) is no value to give model=: what it matches is.
+      if (tokens[1] && !tokens[1].includes('=') && !/[*?]/.test(tokens[1])) models.add(tokens[1]);
     } else if (kind !== 'link' && kind !== 'title' && !kind.startsWith('#')) {
       kinds.add(kind);
     }
@@ -588,13 +589,15 @@ const REFERENCE = [
     ['node leaf +switch breakout=200:64,100:128,50:144', 'the datasheet’s most ports of each speed: no more cables of a speed than that'],
     ['gbps=1 gbps=10 gbps=25 gbps=40 gbps=100 gbps=200 gbps=400 gbps=800', 'common port speeds', true],
   ]],
-  ['Device models', 'A datasheet written once: every element with model= its name takes its settings and tags, where it does not set its own.', [
+  ['Device models', 'A datasheet written once: every element with model= its name takes its settings and tags, where it does not set its own. A name with * or ? in it is a pattern, the model of every model= it matches.', [
     ['model 7050DX4-32S u=1 +switch gbps=12800 pps=5300000000 buffer=132MB latency=900ns ports=32x400,2x10,1x1 breakout=400:32,200:64,100:128,50:144,40:64,25:128,10:130', 'Arista 7050DX4-32S, from its datasheet'],
     ['model 7060DX5-64S u=2 +switch gbps=25600 pps=10600000000 buffer=114MB latency=825ns ports=64x400,2x10,1x1 breakout=400:64,200:128,100:256,50:256,25:256,10:258', 'Arista 7060DX5-64S, from its datasheet'],
     ['model P2100G ports=2x100 gbps=200 pps=106000000', 'a Broadcom BCM57508 card, 2x100G: its line rate, and its DPDK packet rate at 64 B'],
     ['node leaf[1..8] model=7050DX4-32S', 'eight of them: 1U, forwarding, with its packet rate, buffer, latency and ports'],
     ['node s[1..16] role=server model=P2100G', 'servers with one such card each'],
     ['node leaf9 model=7050DX4-32S buffer=64MB', 'its own setting wins over the model’s'],
+    ['model A_HC_* footprint=600x1200mm', 'a pattern: the model of every model= it matches, A_HC_45 and A_HC_65 alike; * is any run of characters, ? exactly one, case ignored'],
+    ['model A_HC_8? footprint=800x1200mm', 'the nearest name wins: a model of exactly that name, then the pattern with more of the name written (this one, for A_HC_80), then the later line'],
   ]],
   ['Details', 'What is unique to one element or one cable, kept apart from the lines above so they can be ranges: applied as the file is read, as if written on the element’s line. Older readers skip these lines as comments.', [
     ['#~detail hall/a/r01/u05 serial=SN123 mac=b8:ce:f6:20:82:3c +asset9117', 'one element, by its path: any attribute or tag but those that place it (u=, at=, id=, ...)'],
