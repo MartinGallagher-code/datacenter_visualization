@@ -208,6 +208,13 @@ viewer has changed enough that a reader of the last one would be misled;
 Publishing is the owner's call, and nothing in this repository does it:
 the workflow builds and checks the files and keeps them as an artifact.
 
+**The first edition** is on Lulu as a paperback (ISBN 978-0-557-45829-5)
+and an eBook (ISBN 978-0-557-45814-1), built from commit f283c4b: version
+3.7.2, the 3.7.1 viewer with its ISBNs. A file Lulu asks for again is built
+from that commit (a branch made at it, then **Run workflow** on that branch
+with *edition* ticked), not from `main`, whose book describes 4.0 onward.
+An edition built from `main` is a new edition, and takes ISBNs of its own.
+
 1. **Build the edition.** Run **Actions → book → Run workflow** on `main`
    with *edition* ticked, or locally `node book/build.mjs OUT --edition`.
    Read `report.txt`: every check passed, the page count, the spine width.

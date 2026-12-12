@@ -25,6 +25,13 @@
 # each other across the empty row S, which both views mark as a cold aisle.
 # Rows P and Q say nothing, so no front is drawn on their racks.
 #
+# A rack that faces blows its hot air out of its back (or where hot= says:
+# back, front or none), and the floor behind it is hot up to the next rack,
+# device on the floor, column or wall. Behind row R that is tile Q156, up to
+# the column at P156, where row Q stops short of it; behind row T, row U to
+# the wall, over the door and the strip kept clear, except behind T152,
+# where PDU1 stops it; and behind spine 2, the floor between it and the wall.
+#
 # The two spine racks, in a row of their own, are a tile wide and deeper than
 # one. Row SP's footprint=600x1070mm is every rack's in it that does not give
 # its own: spine 1 is 1070 mm deep, a tile and most of another, and spine 2

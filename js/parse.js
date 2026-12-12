@@ -642,6 +642,44 @@ function checkFacing(attrs, what, model, line) {
   }
 }
 
+// Which side of a rack its hot air leaves by (DV-052): hot= on the rack, or on
+// a row, a room or any line above it, found as facing= is -- the rack's own
+// line, then the nearest above it that can be read. back, the default, is
+// the side behind its face; front is its face, for kit that blows its hot air
+// out of the front; none is neither, for a rack that heats no floor. It is
+// seen from the rack's face, so a rack with no facing= has no hot side
+// whatever hot= says, and that is reported, once, on the line that wrote it.
+export const HOTS = ['back', 'front', 'none'];
+
+/** A hot= value as back, front or none, or null. */
+export function hotSide(raw) {
+  const v = String(raw ?? '').trim().toLowerCase();
+  return HOTS.includes(v) ? v : null;
+}
+
+/**
+ * Which side of an element its hot air leaves by, and what says so: its own
+ * hot=, or the nearest one above it that can be read. Returns { side, from },
+ * or null when nothing above it says (the rack's back is then its hot side).
+ */
+export function hotOf(el) {
+  for (let p = el; p; p = p.parent) {
+    const raw = p.attrs ? p.attrs.hot : undefined;
+    if (raw === undefined) continue;
+    const side = hotSide(raw);
+    if (side) return { side, from: p };
+  }
+  return null;
+}
+
+function checkHot(attrs, what, model, line) {
+  const raw = attrs.hot;
+  if (raw !== undefined && !hotSide(raw)) {
+    warnOnce(model, `hot\u0000${line}\u0000${raw}`, `line ${line}: ${what}: hot=${raw} is not back, front or none `
+      + '(the side of a rack its hot air leaves by, seen from its face) -- ignored, as if it were not written');
+  }
+}
+
 // Where a footprint stands (DV-033). A rack's footprint= is its own line's,
 // or else the nearest line's above it that says one: a row's, a room's, any
 // line's, the way facing= is found, so a row of racks all the same size says
@@ -1532,8 +1570,15 @@ function placeOnTile(el, attrs, what, model, line, leaf = true) {
     warnOnce(model, `told\u0000${line}`, `line ${line}: ${el.kind} ${what}: ${said} ${are} no longer read (3.0.0): ${then}`);
   }
   // A cable tray runs round the walls (DV-032), and stands on no one tile:
-  // readTray has said what of a tile its line gave.
-  if (el.tray) return;
+  // readTray has said what of a tile its line gave. Nor does it heat the
+  // floor (DV-052).
+  if (el.tray) {
+    if (attrs.hot !== undefined) {
+      warnOnce(model, `hnot\u0000${line}`, `line ${line}: ${what}: hot= is the side of a rack its hot air leaves by, `
+        + 'and this is a cable tray (perimeter=) -- ignored');
+    }
+    return;
+  }
   if (el.kind !== 'rack' && !device) {
     const which = 'a rack, or a device outside any rack,';
     const isnt = inRack ? `and this ${el.kind} is in rack "${inRack.id}", which stands on the floor for it -- ignored`
@@ -1560,6 +1605,10 @@ function placeOnTile(el, attrs, what, model, line, leaf = true) {
     if (attrs.anchor !== undefined && inRack) {
       warnOnce(model, `anot\u0000${line}`, `line ${line}: ${what}: anchor= is which corner of a rack its tile is, ${isnt}`);
     }
+    // And hot= (DV-052): the rack's hot side, never a line's inside it.
+    if (attrs.hot !== undefined && inRack) {
+      warnOnce(model, `hnot\u0000${line}`, `line ${line}: ${what}: hot= is the side of a rack its hot air leaves by, ${isnt}`);
+    }
     return;
   }
   // A device on the floor has no face to see its sides from (DV-038), or its corners (DV-040).
@@ -1571,6 +1620,11 @@ function placeOnTile(el, attrs, what, model, line, leaf = true) {
     warnOnce(model, `anot\u0000${line}`, `line ${line}: ${what}: anchor= is which corner of a rack its tile is, `
       + `seen from its face, and this ${el.kind} is not a rack -- ignored; the tile a device on the floor gives is the corner of its tiles nearest tile A1`);
   }
+  // Nor does it heat the floor (DV-052): it stops a rack's hot air, as a column does.
+  if (device && attrs.hot !== undefined) {
+    warnOnce(model, `hnot\u0000${line}`, `line ${line}: ${what}: hot= is the side of a rack its hot air leaves by, `
+      + `and this ${el.kind} is not a rack -- ignored; a device on the floor stops a rack's hot air, and heats no floor itself`);
+  }
   // A device that says nothing of a tile is drawn beside the grid, as it
   // always was, and nothing is said about it (beyond tile_row= and
   // tile_col=, above).
@@ -1581,6 +1635,18 @@ function placeOnTile(el, attrs, what, model, line, leaf = true) {
   // facing east or west has its width along the letters (DV-040).
   const facing = kind === 'rack' ? facingOf(el) : null;
   const turn = !!facing && (facing.side === 'east' || facing.side === 'west');
+  // Its hot side (DV-052) is seen from its face too: a rack with no facing=
+  // has none, said once, on the line that wrote the hot=, as flush= is.
+  const hot = kind === 'rack' && !facing ? hotOf(el) : null;
+  if (hot) {
+    const by = hot.from;
+    warnOnce(model, `hface\u0000${by === el ? line : by.line}`, by === el
+      ? `line ${line}: ${kind} ${what}: hot=${by.attrs.hot} is a side seen from the rack's face, and it has no facing= -- `
+        + 'ignored: it heats no floor'
+      : `line ${by.line}: ${by.kind} "${by.id}": hot=${by.attrs.hot} is a side seen from a rack's face, and rack "${el.id}" `
+        + `(line ${line}) takes it with no facing= -- ignored for it, and for every other rack beneath it with none: `
+        + 'they heat no floor');
+  }
   // Read whether or not it has a tile: one drawn beside the grid is drawn
   // at its footprint there too. A rack's is its own line's or the nearest
   // above it (DV-033); a device's only its own.
@@ -2242,6 +2308,7 @@ function materialize(syn, parent, model) {
     checkAlign(attrs, wrote, model, syn.line);
     checkSpread(attrs, wrote, model, syn.line);
     checkFacing(attrs, wrote, model, syn.line);
+    checkHot(attrs, wrote, model, syn.line);
     checkFlush(attrs, wrote, model, syn.line);
     checkAnchor(attrs, wrote, model, syn.line);
     checkCables(attrs, wrote, model, syn.line);
@@ -2309,6 +2376,13 @@ function materialize(syn, parent, model) {
     if (el.kind === 'rack') {
       const facing = facingOf(el);
       if (facing) el.facing = facing.side;
+      // And which side its hot air leaves by (DV-052): its back unless hot=
+      // says otherwise, and none at all without a face.
+      if (facing) {
+        const hot = hotOf(el);
+        el.hot = hot ? hot.side : 'back';
+        el.hotFrom = hot ? hot.from : null;
+      }
     }
 
     // U-slot bookkeeping. Auto-placed children take the lowest run of free slots
@@ -2405,7 +2479,7 @@ function strayLabels(syntax, model) {
 // What a details line may not set. On an element: what places it, sizes it,
 // numbers it or decides whether it is made at all -- its details say what it
 // is, never where, so the floor plan is the same with or without them. A
-// rack's tile (grid= or front_grid=), footprint=, facing=, flush=, anchor= and shift=, its room's layout=, tile_start=,
+// rack's tile (grid= or front_grid=), footprint=, facing=, hot=, flush=, anchor= and shift=, its room's layout=, tile_start=,
 // tile= and floor (extent=, outline=, columns=, doors=, nogo=), a cable tray's
 // perimeter= (DV-032), and the cell= an element takes in its parent's grid
 // are where, too. (A tray's width= and level= say what it is, as a datasheet
@@ -2413,7 +2487,7 @@ function strayLabels(syntax, model) {
 // On a cable: its link rule's options, which make the cables.
 export const DETAIL_REFUSED = new Set([
   'id', 'u', 'w', 'at', 'size', 'cols', 'dir', 'gap', 'align', 'seq', 'if', 'cables', 'model',
-  'layout', 'tile_start', 'grid', 'front_grid', 'cell', 'spread', 'tile', 'footprint', 'facing', 'flush', 'anchor', 'shift',
+  'layout', 'tile_start', 'grid', 'front_grid', 'cell', 'spread', 'tile', 'footprint', 'facing', 'hot', 'flush', 'anchor', 'shift',
   'extent', 'outline', 'columns', 'doors', 'nogo', 'perimeter',
 ]);
 export const CABLE_DETAIL_REFUSED = LINK_OPTS;
@@ -2916,6 +2990,7 @@ function readApplyRule(child, model) {
   checkAlign(attrs, what, model, line);
   checkSpread(attrs, what, model, line);
   checkFacing(attrs, what, model, line);
+  checkHot(attrs, what, model, line);
   checkFlush(attrs, what, model, line);
   checkAnchor(attrs, what, model, line);
   checkCables(attrs, what, model, line);
@@ -3194,6 +3269,7 @@ const truthy = (value) => {
           checkUnits(child.attrs, what, model, child.line);
           checkColor(child.attrs, what, model, child.line);
           checkFacing(child.attrs, what, model, child.line);
+          checkHot(child.attrs, what, model, child.line);
           checkFlush(child.attrs, what, model, child.line);
           checkAnchor(child.attrs, what, model, child.line);
           model.models.set(name.toLowerCase(), { name, attrs: { ...child.attrs }, tags: child.tags, line: child.line });

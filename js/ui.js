@@ -21,7 +21,7 @@ import {
 } from './traffic.js';
 import { bindProblem, MTUS, RUN_LABELS, RUN_TOOLS, runScript, runTar, scriptName, tarball, tarName } from './runfiles.js';
 import { foldAll, foldRuns, makeFold, pane, setNote } from './fold.js';
-import { anchorText, facingOf, modelFor, shiftText, tileRowLetters } from './parse.js';
+import { anchorText, facingOf, hotOf, modelFor, shiftText, tileRowLetters } from './parse.js';
 import { lineText, runText, trayFloor, trayRun } from './trays.js';
 import { packedIn } from './layout.js';
 import { standsText } from './stand.js';
@@ -3918,6 +3918,8 @@ function renderPickTraffic(state, box, actions) {
 
 // The edge of a rack's square, seen from above, that each facing= puts its front on.
 const FRONT_EDGES = { north: 'top', south: 'bottom', east: 'right', west: 'left' };
+// The side of the page a rack's back is on, facing each way.
+const BACK_SIDES = { north: 'south', south: 'north', east: 'west', west: 'east' };
 
 export function renderInspector(state, host, actions) {
   host.textContent = '';
@@ -4023,6 +4025,20 @@ export function renderInspector(state, host, actions) {
     structural.append(el('dt', null, 'front'));
     const from = facing.from === node ? '' : ` · from ${facing.from.kind} ${facing.from.name}`;
     structural.append(el('dd', null, `${facing.side}: its ${FRONT_EDGES[facing.side]} edge from above${from}`));
+  }
+  // Which side its hot air leaves by (DV-052): its back unless hot= says
+  // otherwise, and the line it takes that from; seen from its face, so a
+  // rack with none has no hot side, whatever hot= it takes.
+  const hot = node.kind === 'rack' ? hotOf(node) : null;
+  if (facing || hot) {
+    structural.append(el('dt', null, 'hot'));
+    const side = hot ? hot.side : 'back';
+    const from = hot && hot.from !== node ? ` · hot=${hot.side} from ${hot.from.kind} ${hot.from.name}` : '';
+    let text;
+    if (!facing) text = 'not used: it has no facing=, so it heats no floor';
+    else if (side === 'none') text = `none: it heats no floor${from}`;
+    else text = `${side} (${side === 'front' ? facing.side : BACK_SIDES[facing.side]}): the floor that side of it is hot${from}`;
+    structural.append(el('dd', null, text));
   }
   // A tile room that a line above it made one (DV-029), or whose tile_start=
   // or tile= a line above it gave: which line. Its own say so among its

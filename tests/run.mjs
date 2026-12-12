@@ -30,7 +30,7 @@ import {
   readShift, shiftOf, shiftText,
   FLOOR_KEYS, readTileArea, tileOutside, LAYOUTS,
   coverFrom, flushOf, footprintFrom, FLUSH_DEPTHS, FLUSH_SIDES, flushFrom, readFlush,
-  ANCHORS, anchorFrom, anchorText, frontLeftOf, readAnchor,
+  ANCHORS, anchorFrom, anchorText, frontLeftOf, readAnchor, HOTS, hotOf, hotSide,
   readTrayDepth, TRAY_LEVELS, TRAY_WIDTH_MM, modelFor, APPLY_REFUSED,
 } from '../js/parse.js';
 import { bandOf, erode, lineText, longestRun, outlineOf, runText, trayPath, trayRun } from '../js/trays.js';
@@ -40,7 +40,7 @@ import {
   valueWithUnit, NO_VALUE, recomputeDomain, readNumber, clearOverlayCache,
   readingText, offScale, tailIsOdd, NORMAL_BEYOND_2SD, receivedFlow,
 } from '../js/results.js';
-import { drawnAs, layout, packedIn, padOf, PLAN_PITCH, planSize, RACK_W, scaleBar, tileAisles, U_PX, wallsOf } from '../js/layout.js';
+import { drawnAs, hotFloor, layout, packedIn, padOf, PLAN_PITCH, planSize, RACK_W, scaleBar, shapeOf, tileAisles, unionOf, U_PX, wallsOf } from '../js/layout.js';
 import { fitIn, pageBox, standingAt, standsText } from '../js/stand.js';
 import { routesBetween } from '../js/paths.js';
 import { elementsOnLines, lineAt, selectedLines } from '../js/lines.js';
@@ -2896,7 +2896,8 @@ const segsOf = (cache, net) => {
 // North is the top of the page as drawn, whatever corner tile_start= names.
 // From above, each rack's front is a bar on that edge, and an empty line of
 // tiles between two lines of racks is a cold aisle where the fronts on both
-// sides face it, a hot one where the backs do, and left unmarked otherwise.
+// sides face it, and left unmarked otherwise. Hot floor (DV-052) is each
+// rack's own, behind it: hotsOf lists it.
 {
   const tileRoom = (lines, room = 'room H layout=tiles') => parseLayout(['dc D', `  ${room}`, ...lines.map((l) => `    ${l}`)].join('\n'));
   const plan = (m, isVisible) => layout(m.root, isVisible, { plan: true });
@@ -2904,7 +2905,21 @@ const segsOf = (cache, net) => {
   // Each aisle as along, its lines and its kind: xB:cold is row B, across the page, cold.
   const aislesOf = (m, isVisible) => {
     plan(m, isVisible);
-    return m.byKey.get('D/H').tileView.aisles.map((a) => `${a.along}${a.lines.join('')}:${a.kind || '-'}`).join(' ');
+    return m.byKey.get('D/H').tileView.aisles.filter((a) => a.lines).map((a) => `${a.along}${a.lines.join('')}:${a.kind || '-'}`).join(' ');
+  };
+  // Each area of hot floor (DV-052) as the tiles at least half hot in it and
+  // the racks whose air it is: D1 D2<c1,c2 is tiles D1 and D2, from c1 and c2.
+  const hotsOf = (m, key = 'D/H') => {
+    const t = m.byKey.get(key).tiles;
+    let [rowMin, rowMax, colMin, colMax] = [Infinity, -Infinity, Infinity, -Infinity];
+    for (const { cover } of t.racks) {
+      rowMin = Math.min(rowMin, cover.r0);
+      rowMax = Math.max(rowMax, cover.r1);
+      colMin = Math.min(colMin, cover.c0);
+      colMax = Math.max(colMax, cover.c1);
+    }
+    const name = ({ i, j }) => `${tileRowLetters(t.flipY ? rowMax - i : rowMin + i)}${t.flipX ? colMax - j : colMin + j}`;
+    return hotFloor(t).map((a) => `${a.tiles.map(name).sort().join(' ')}<${a.racks.map((r) => r.id).join(',')}`).sort().join(' | ');
   };
   const allBoxes = (m) => JSON.stringify(m.all.map((el) => [el.key, el.box]));
 
@@ -2952,8 +2967,9 @@ const segsOf = (cache, net) => {
   eq([outside.warnings, facings(outside)], [[], 'r:south'], 'outside a tile room it is read, and draws nothing');
 
   // The aisles: B between A (fronts down, to it) and C (fronts up, to it) is
-  // cold; D between C (backs down, to it) and E (backs up) hot; F, where
-  // row G's racks face both ways, neither.
+  // cold; D between C (backs down, to it) and E (backs up) is no aisle of
+  // either kind, but hot floor (DV-052); F, where row G's racks face both
+  // ways, neither, but g2's back heats the floor in front of e2.
   const hall = (start) => tileRoom([
     'row A facing=south', '  rack a1 grid=A1', '  rack a2 grid=A2',
     'row C facing=north', '  rack c1 grid=C1', '  rack c2 grid=C2',
@@ -2962,12 +2978,17 @@ const segsOf = (cache, net) => {
   ], `room H layout=tiles tile_start=${start}`);
   const tl = hall('top-left');
   eq(tl.warnings, [], 'a hall of facing rows parses clean');
-  eq(aislesOf(tl), 'xB:cold xD:hot xF:-', 'fronts both towards it: cold; backs both: hot; mixed: unmarked');
+  eq(aislesOf(tl), 'xB:cold xD:- xF:-', 'fronts both towards it: cold; backs both, or mixed: unmarked as an aisle');
+  eq(hotsOf(tl), 'D1 D2<c1,c2,e1,e2 | F2<g2',
+     'the hot floor is each rack\'s (DV-052): rows C and E heat row D between their backs, and g2 the tile behind it, to e2\'s front');
   // North is the top of the page as drawn: from a bottom corner row A is at
   // the bottom, so the same racks face the other way across each aisle.
   eq(TILE_STARTS.map((s) => aislesOf(hall(s))),
-     TILE_STARTS.map((s) => (s.startsWith('bottom') ? 'xF:- xD:cold xB:hot' : 'xB:cold xD:hot xF:-')),
+     TILE_STARTS.map((s) => (s.startsWith('bottom') ? 'xF:- xD:cold xB:-' : 'xB:cold xD:- xF:-')),
      'under every tile_start= corner, the aisles are read as the page is drawn');
+  eq(TILE_STARTS.map((s) => hotsOf(hall(s))),
+     TILE_STARTS.map((s) => (s.startsWith('bottom') ? 'B1 B2<a1,a2,c1,c2 | F1 F2<e1,e2,g1' : 'D1 D2<c1,c2,e1,e2 | F2<g2')),
+     'and so is the hot floor: from a bottom corner rows A and C heat B, and E and g1 heat F');
 
   // Unmarked: a side that says nothing, or faces along the aisle.
   eq(aislesOf(tileRoom(['rack a grid=A1 facing=south', 'rack c grid=C1'])), 'xB:-', 'a rack that does not say which way it faces leaves its aisle unmarked');
@@ -2981,8 +3002,10 @@ const segsOf = (cache, net) => {
   // Down the page: an empty column of tiles between racks facing east and west.
   const cols = (start) => tileRoom(['rack a1 grid=A1 facing=east', 'rack b1 grid=B1 facing=right', 'rack a3 grid=A3 facing=west', 'rack b3 grid=B3 facing=left'],
     `room H layout=tiles tile_start=${start}`);
-  eq(TILE_STARTS.map((s) => aislesOf(cols(s))), TILE_STARTS.map((s) => (s.endsWith('right') ? 'y2:hot' : 'y2:cold')),
+  eq(TILE_STARTS.map((s) => aislesOf(cols(s))), TILE_STARTS.map((s) => (s.endsWith('right') ? 'y2:-' : 'y2:cold')),
      'an aisle down the page, from every corner: tile 1 on the right turns the same racks\' backs to it');
+  eq(TILE_STARTS.map((s) => hotsOf(cols(s))), TILE_STARTS.map((s) => (s.endsWith('right') ? 'A2 B2<a1,b1,a3,b3' : '')),
+     'which then heat the column between them; from the left their backs are to the walls');
 
   // A footprint counts every tile it covers: the 1x2 rack facing south from
   // B1, its front left, reaches back to row A, so its front is what faces the
@@ -3025,7 +3048,7 @@ const segsOf = (cache, net) => {
     layout(m.root, isVisible);
     return m.byKey.get('D/H').tileView.aisles;
   };
-  const aislesFront = (m, isVisible) => front(m, isVisible).map((a) => `${a.along}${a.lines.join('')}:${a.kind || '-'}`).join(' ');
+  const aislesFront = (m, isVisible) => front(m, isVisible).filter((a) => a.lines).map((a) => `${a.along}${a.lines.join('')}:${a.kind || '-'}`).join(' ');
   eq(TILE_STARTS.map((s) => aislesFront(hall(s))), TILE_STARTS.map((s) => aislesOf(hall(s))),
      'from the front, the same aisles as from above, hot, cold or neither, under every tile_start= corner');
   eq(TILE_STARTS.map((s) => aislesFront(cols(s))), TILE_STARTS.map((s) => aislesOf(cols(s))), 'and the same down the page');
@@ -3145,7 +3168,7 @@ const segsOf = (cache, net) => {
   };
   const seen = rendered(tl);
   eq(seen.fronts.length, 8, 'every rack that faces somewhere has its front drawn');
-  eq(seen.aisles, ['cold', 'hot'], 'the cold aisle and the hot one are drawn, the mixed one is not');
+  eq(seen.aisles, ['cold', 'hot', 'hot'], 'the cold aisle and both areas of hot floor are drawn, the mixed aisle is not');
   ok(seen.printed.includes('cold aisle') && seen.printed.includes('hot aisle'), `and named  (${seen.printed.join(', ')})`);
   // The bars filled inside a rack's square, by the edge each lies on.
   const near = (p, q) => Math.abs(p - q) < 1e-6;
@@ -3179,7 +3202,7 @@ const segsOf = (cache, net) => {
   fromFront.ctx.fillText = (text) => frontPrinted.push(text);
   fromFront.drawElement(tl.root);
   eq([seenAgain.fronts.length, frontsDrawn], [8, 0], 'and from the front no rack has a front bar: it is seen from the front');
-  eq(frontAisles, ['cold', 'hot'], 'but its cold aisle and its hot one are drawn from the front too, and the mixed one is not');
+  eq(frontAisles, ['cold', 'hot', 'hot'], 'but its cold aisle and its hot floor are drawn from the front too, and the mixed aisle is not');
   ok(frontPrinted.includes('cold aisle') && frontPrinted.includes('hot aisle'), `and named  (${frontPrinted.join(', ')})`);
 
   // The example hall: rows R and T face each other across row S.
@@ -3191,7 +3214,7 @@ const segsOf = (cache, net) => {
   eq(exRacks.filter((el) => el.span).map((el) => el.facing), ['south', 'south'], 'the spines in row Q face south on their own lines');
   layout(ex.root, undefined, { plan: true });
   const exHall = ex.all.find((el) => el.tileView);
-  eq(exHall.tileView.aisles.map((a) => `${a.along}${a.lines.join('')}:${a.kind}`), ['xS:cold'], 'and row S between them is a cold aisle');
+  eq(exHall.tileView.aisles.filter((a) => a.lines).map((a) => `${a.along}${a.lines.join('')}:${a.kind}`), ['xS:cold'], 'and row S between them is a cold aisle');
   layout(ex.root);
   const exRow = (r) => ex.all.find((el) => el.kind === 'row' && el.id === r).box;
   const [exS] = exHall.tileView.aisles;
@@ -3215,6 +3238,202 @@ const segsOf = (cache, net) => {
   ok(referenceSnippets().some((s) => /\bfacing=south\b/.test(s)) && referenceSnippets().some((s) => /\bfacing=north\b/.test(s)),
      'and the Syntax panel shows it');
   ok(!offer('dc D\n  room H\n#~detail D/H foo=1 ').some((t) => /^facing=/.test(t)), 'and never on a details line');
+}
+
+// ------------------------------------------------- the hot floor (DV-052)
+// Every rack that says which way it faces blows its hot air out of its back
+// -- or its front, where hot= says, and nowhere where it says hot=none -- and
+// the floor that side of it is hot: straight out, as wide as the rack, until
+// it meets the next rack, a device on the floor, a building column or a wall.
+// Doors, tiles kept clear, cable trays and labels stop nothing. A room with
+// no walls has the edge of what is on its floor for walls.
+{
+  const tileRoom = (lines, room = 'room H layout=tiles') => parseLayout(['dc D', `  ${room}`, ...lines.map((l) => `    ${l}`)].join('\n'));
+  const walled = (lines, more = '', start = 'top-left') => tileRoom(lines, `room H layout=tiles tile_start=${start} extent=A1..E5 ${more}`);
+  // Each area as the tiles at least half hot in it and whose air it is.
+  const hotsOf = (m, key = 'D/H') => {
+    const t = m.byKey.get(key).tiles;
+    let [rowMin, rowMax, colMin, colMax] = [Infinity, -Infinity, Infinity, -Infinity];
+    for (const { cover } of t.racks) {
+      rowMin = Math.min(rowMin, cover.r0);
+      rowMax = Math.max(rowMax, cover.r1);
+      colMin = Math.min(colMin, cover.c0);
+      colMax = Math.max(colMax, cover.c1);
+    }
+    const name = ({ i, j }) => `${tileRowLetters(t.flipY ? rowMax - i : rowMin + i)}${t.flipX ? colMax - j : colMin + j}`;
+    return hotFloor(t).map((a) => `${a.tiles.map(name).sort().join(' ')}<${a.racks.map((r) => r.id).join(',')}`).sort().join(' | ');
+  };
+  const hotOfRack = (m, k) => {
+    const el = m.byKey.get(k);
+    return `${el.hot || '-'}${el.hotFrom ? `@${el.hotFrom.id}` : ''}`;
+  };
+
+  // The words.
+  eq(HOTS, ['back', 'front', 'none'], 'the three hot sides, for the editor');
+  eq(['back', 'FRONT', ' None ', 'rear', 'north', 'both', '', undefined, null, '__proto__', 'toString'].map(hotSide),
+     ['back', 'front', 'none', null, null, null, null, null, null, null, null], 'hot= reads back, front and none, in any case, and nothing else');
+
+  // On a row, for every rack in it; a rack's own wins; one that cannot be
+  // read is reported on its line and passed over; back without one.
+  const badHot = 'is not back, front or none (the side of a rack its hot air leaves by, seen from its face) -- ignored, as if it were not written';
+  const m = tileRoom(['row A facing=south hot=front', '  rack a1 grid=A1', '  rack a2 grid=A2 hot=none', '  rack a3 grid=A3 hot=sideways',
+    'row C facing=north', '  rack c1 grid=C1']);
+  eq(m.warnings, [`line 6: "a3": hot=sideways ${badHot}`], 'a hot= that is not back, front or none is reported once, on its line');
+  eq(['A/a1', 'A/a2', 'A/a3', 'C/c1'].map((k) => hotOfRack(m, `D/H/${k}`)), ['front@A', 'none@a2', 'front@A', 'back'],
+     'a row\'s hot= is every rack\'s in it; a rack\'s own wins, one ignored leaves its row\'s, and a rack that says nothing is hot at its back');
+  eq([hotOf(m.byKey.get('D/H/A/a3')).from.key, hotOf(m.byKey.get('D/H/C/c1'))], ['D/H/A', null], 'hotOf says which side, and which line says so');
+  const high = tileRoom(['rack a grid=A1 facing=south', 'rack b grid=C1 facing=north hot=back'], 'room H layout=tiles hot=front');
+  eq([high.warnings, hotOfRack(high, 'D/H/a'), hotOfRack(high, 'D/H/b')], [[], 'front@H', 'back@b'], 'from the room, or anything above, down to every rack');
+  const modelled = parseLayout(['model exhaust hot=front', 'model odd hot=up', 'dc D', '  room H layout=tiles', '    rack r grid=A1 facing=south model=exhaust'].join('\n'));
+  eq([modelled.warnings, modelled.byKey.get('D/H/r').hot], [[`line 2: model "odd": hot=up ${badHot}`], 'front'],
+     'a model line can give a rack its hot side -- airflow is the kit\'s -- and is checked on its own line');
+  const detailed = parseLayout(['dc D', '  room H layout=tiles', '    rack r grid=A1 facing=south', '#~detail D/H/r hot=front serial=SN1'].join('\n'));
+  eq([detailed.warnings, detailed.byKey.get('D/H/r').hot],
+     [['line 4: #~detail D/H/r: hot= shapes the floor plan, so it belongs on the element’s own line, not in the details -- ignored'], 'back'],
+     'a details line may not set it: it shapes the floor plan');
+  ok(DETAIL_REFUSED.has('hot') && STANDARD_KEYS.has('hot'), 'it is a key a details line may not set, and one dccompact keeps on its line');
+
+  // Seen from the rack's face: a rack with none has no hot side, said once,
+  // on the line that wrote the hot=.
+  const faceless = tileRoom(['row R hot=front', '  rack r1 grid=A1', '  rack r2 grid=A2', 'rack s grid=C1 hot=none', 'rack t grid=C3']);
+  eq(faceless.warnings, [
+    'line 3: row "R": hot=front is a side seen from a rack\'s face, and rack "r1" (line 4) takes it with no facing= -- ignored for it, '
+      + 'and for every other rack beneath it with none: they heat no floor',
+    'line 6: rack "s": hot=none is a side seen from the rack\'s face, and it has no facing= -- ignored: it heats no floor',
+  ], 'a hot= a rack with no facing= takes is reported once, on the line that wrote it');
+  eq([hotOfRack(faceless, 'D/H/R/r1'), hotOfRack(faceless, 'D/H/s'), hotsOf(faceless)], ['-', '-', ''], 'and it heats no floor');
+  // Only a rack has a hot side: not a line inside one, a device on the floor or a cable tray.
+  const others = tileRoom(['rack r grid=A1 facing=south', '  node n hot=back', 'node crah grid=C1 hot=front', 'tray T perimeter=1 hot=back']);
+  eq(others.warnings, [
+    'line 4: "n": hot= is the side of a rack its hot air leaves by, and this node is in rack "r", which stands on the floor for it -- ignored',
+    'line 5: "crah": hot= is the side of a rack its hot air leaves by, and this node is not a rack -- ignored; '
+      + 'a device on the floor stops a rack\'s hot air, and heats no floor itself',
+    'line 6: "T": hot= is the side of a rack its hot air leaves by, and this is a cable tray (perimeter=) -- ignored',
+  ], 'hot= on a line in a rack, a device on the floor or a cable tray is reported, and ignored');
+  const outside = parseLayout(['dc D', '  room H', '    row R facing=south hot=front', '      rack r u=42'].join('\n'));
+  eq([outside.warnings, outside.byKey.get('D/H/R/r').hot], [[], 'front'], 'outside a tile room it is read, and draws nothing');
+
+  // Straight out from its hot side to the wall, under every tile_start=:
+  // north is up the page, and tile A1 in any corner.
+  const BACK = { north: 'south', south: 'north', east: 'west', west: 'east' };
+  for (const start of TILE_STARTS) {
+    const [down, across] = [start.startsWith('top') ? 1 : -1, start.endsWith('left') ? 1 : -1];
+    const step = { north: [-down, 0], south: [down, 0], east: [0, across], west: [0, -across] };
+    const got = FACINGS.map((f) => hotsOf(walled([`rack r grid=C3 facing=${f}`], '', start)));
+    const want = FACINGS.map((f) => {
+      const [dr, dc] = step[BACK[f]];
+      return `${[1, 2].map((k) => `${tileRowLetters(3 + k * dr)}${3 + k * dc}`).sort().join(' ')}<r`;
+    });
+    eq(got, want, `from ${start}, a rack facing each way heats the floor behind it to the wall`);
+  }
+  eq([['back', 'A3 B3<r'], ['front', 'D3 E3<r'], ['none', '']].map(([h]) => hotsOf(walled([`rack r grid=C3 facing=south hot=${h}`]))),
+     ['A3 B3<r', 'D3 E3<r', ''], 'hot=back is the default written out; hot=front heats the floor in front of it instead; hot=none, none');
+
+  // What stops it, and what does not.
+  const behind = (lines, more = '') => hotsOf(walled(['rack r grid=E3 facing=south', ...lines], more));
+  eq(behind([]), 'A3 B3 C3 D3<r', 'to the wall: the extent= of the room');
+  eq([behind(['rack x grid=B3']), behind([], 'columns=B3'), behind(['crah K u=40 grid=B3'])], Array(3).fill('C3 D3<r'),
+     'another rack, a building column and a device on the floor each stop it');
+  eq([behind([], 'doors=A3'), behind([], 'nogo=B3..C3'), behind(['#~label B3 Spare']), behind(['tray T perimeter=1'])], Array(4).fill('A3 B3 C3 D3<r'),
+     'a door, a tile kept clear, a label and a cable tray do not: the air goes over them');
+  eq(hotsOf(tileRoom(['rack r grid=E3 facing=south'], 'room H layout=tiles outline=A1..B2,C1..E5')), 'C3 D3<r', 'the wall of an outline= stops it');
+  eq(hotsOf(tileRoom(['rack r grid=E3 facing=south', 'rack q grid=B1'])), 'B3 C3 D3<r',
+     'a room with no walls has the edge of what stands on its floor for walls');
+  eq(hotsOf(walled(['rack r grid=E3 facing=south', 'rack q grid=D3'])), '', 'a rack whose back is against another heats no floor');
+  // Each part of its edge goes as far as it can: half across another rack,
+  // the other half goes on past it.
+  eq(hotsOf(walled(['rack r grid=C1 facing=south footprint=2x1', 'rack x grid=A2'])), 'A1 B1 B2<r', 'each part of its back goes as far as it can');
+  // Racks offset from each other: the floor behind each as long as it is,
+  // one area where they touch, and on paper one outline round the L.
+  const offset = walled(['rack p grid=E1 facing=south', 'rack q grid=E2 facing=south', 'rack x grid=B2']);
+  eq(hotsOf(offset), 'A1 B1 C1 C2 D1 D2<p,q', 'behind racks offset from each other: as far as each can go, and one area where they touch');
+  const lPaper = floorPlan(offset, { date: '2026-12-11' });
+  const lHot = lPaper.sheets[0].items.filter((i) => i.layer === 'AISLES-HOT');
+  eq([lHot.some((i) => i.t === 'poly'), lHot.filter((i) => i.t === 'line').length, lHot.every((i) => i.t === 'text' || i.dash), lHot.filter((i) => i.t === 'text').map((i) => i.s)],
+     [false, 6, true, ['HOT AISLE']], 'Export plan: an L of hot floor is six dashed lines round it, and one HOT AISLE');
+  // Each entity of the DXF as its type and the layer it is on.
+  const lDxf = [];
+  const dxfLines = toDXF(lPaper).split('\n').map((v) => v.trim());
+  for (let k = 0; k + 1 < dxfLines.length; k += 2) {
+    if (dxfLines[k] === '0') lDxf.push({ type: dxfLines[k + 1], layer: null });
+    else if (dxfLines[k] === '8' && lDxf.length && lDxf[lDxf.length - 1].layer === null) lDxf[lDxf.length - 1].layer = dxfLines[k + 1];
+  }
+  const dxfOn = (type, layer) => lDxf.filter((e) => e.type === type && e.layer === layer).length;
+  eq([dxfOn('TEXT', 'AISLES-HOT'), dxfOn('LINE', 'AISLES-HOT'), dxfOn('POLYLINE', 'AISLES-HOT')], [1, 6, 0], 'in the DXF the same: one name, six lines, no outline of a rectangle');
+  const lSvg = toSVG(lPaper);
+  const hotGroup = lSvg.slice(lSvg.indexOf('<g id="aisles-hot"'), lSvg.indexOf('</g>', lSvg.indexOf('<g id="aisles-hot"')));
+  eq([(hotGroup.match(/>HOT AISLE</g) || []).length, (hotGroup.match(/<line /g) || []).length], [1, 6], 'and in the SVG, on its aisles-hot layer');
+  // A rack deeper than a tile heats the floor behind its last tile; anchor=
+  // naming its back tile instead changes nothing.
+  eq([hotsOf(walled(['rack r grid=E3 facing=south footprint=1x2'])), hotsOf(walled(['rack r grid=D3 facing=south footprint=1x2 anchor=back-left']))],
+     ['A3 B3 C3<r', 'A3 B3 C3<r'], 'a rack two tiles deep heats the floor behind its back tile, wherever anchor= puts its grid=');
+  // Floor behind racks that touches is one area: two rows back to back.
+  const backs = walled(['row B facing=north', '  rack b1 grid=B1', '  rack b2 grid=B2', 'row D facing=south', '  rack d1 grid=D1', '  rack d2 grid=D2']);
+  eq(hotsOf(backs), 'C1 C2<b1,b2,d1,d2', 'two rows back to back heat the line between them, one area');
+  const [backArea] = hotFloor(backs.byKey.get('D/H').tiles);
+  eq(backArea.rects.map((r) => [r.x, r.y, r.w, r.h]), [[0, 1, 2, 1]], 'laid once, though both rows\' air is on it');
+  // A back to another row's front is hot now (it was neither): rows all facing the same way.
+  eq(hotsOf(walled(['row B facing=south', '  rack b1 grid=B1', 'row D facing=south', '  rack d1 grid=D1'])), 'A1<b1 | C1<d1',
+     'a row\'s back to the next row\'s front heats the floor between them');
+  // From where it really stands: a rack standing on its front leaves floor
+  // behind it in its own tiles, and that is hot too.
+  const flushed = tileRoom(['rack r grid=C2 facing=south footprint=600x400mm flush=front'], 'room H layout=tiles tile=600mm extent=A1..C3');
+  const [fa] = hotFloor(flushed.byKey.get('D/H').tiles);
+  eq([flushed.warnings, hotsOf(flushed), Math.abs(fa.rects[0].h - 7 / 3) < 1e-6], [[], 'A2 B2<r', true],
+     'from its back as it stands: the third of its own tile behind it is hot, and only whole tiles at least half hot count from the front');
+
+  // Every rack counts, shown or not, and packed racks heat the floor too.
+  const hall = walled(['row B facing=north', '  rack b1 grid=B1', '  rack b2 grid=B2', 'row D facing=south', '  rack d1 grid=D1', '  rack d2 grid=D2']);
+  const hotsDrawn = (mm, isVisible, opts = { plan: true }) => {
+    layout(mm.root, isVisible, opts);
+    return JSON.stringify(mm.byKey.get('D/H').tileView.aisles.filter((a) => a.kind === 'hot').map((a) => [a.rects, a.racks.map((r) => r.id)]));
+  };
+  const allShown = hotsDrawn(hall);
+  eq(hotsDrawn(hall, (el) => el.id !== 'b1' && el.id !== 'd2'), allShown, 'a rack the filter hides still heats the floor');
+  hall.byKey.get('D/H/B').collapsed = true;
+  eq(hotsDrawn(hall), allShown, 'and so does a closed row\'s');
+  // Packing stands it in A1, its back to the south.
+  const loose = walled(['row R facing=north', '  rack p1']);
+  eq([hotsDrawn(loose, undefined, { plan: true }), JSON.parse(hotsDrawn(loose, undefined, { plan: true, pack: true })).flatMap(([, ids]) => ids)],
+     ['[]', ['p1']], 'a packed rack heats the floor behind it, where packing stood it');
+
+  // A cold aisle the hot floor reaches into keeps its mark on the rest of
+  // it (hot wins on the tiles it reaches): here f2's back heats column 2
+  // through the gaps in rows B and D, across the cold aisle C.
+  const gappy = tileRoom(['row B facing=south', '  rack b1 grid=B1', '  rack b3 grid=B3', 'row D facing=north', '  rack d1 grid=D1', '  rack d3 grid=D3',
+    'rack f2 grid=F2 facing=south'], 'room H layout=tiles extent=A1..F3');
+  const gt = gappy.byKey.get('D/H').tiles;
+  const [gc] = tileAisles(gt).filter((a) => a.kind === 'cold');
+  eq([gappy.warnings, gc.lines, gc.hotIn.map((r) => [r.x, r.y, r.w, r.h])], [[], ['C'], [[1, 1, 1, 1]]],
+     'the cold aisle in row C stays cold, and says where the hot floor in it is: tile C2 (counted from B1, the racks\' corner)');
+  layout(gappy.root, undefined, { plan: true });
+  const drawn = gappy.byKey.get('D/H').tileView.aisles;
+  const coldDrawn = drawn.find((a) => a.kind === 'cold');
+  const hotDrawn = drawn.filter((a) => a.kind === 'hot');
+  const overlaps = (p, q) => Math.min(p.x + p.w, q.x + q.w) - Math.max(p.x, q.x) > 1e-6 && Math.min(p.y + p.h, q.y + q.h) - Math.max(p.y, q.y) > 1e-6;
+  eq([coldDrawn.rects.length, hotDrawn.length, coldDrawn.rects.some((c) => hotDrawn.some((h) => h.rects.some((r) => overlaps(c, r))))], [2, 1, false],
+     'from above it is drawn round the hot floor, in two pieces either side of it, the two tints never laid one over the other');
+  ok(coldDrawn.rects.some((r) => coldDrawn.name.x >= r.x - 1e-6 && coldDrawn.name.x + coldDrawn.name.w <= r.x + r.w + 1e-6), 'its name in one of its pieces');
+  // On paper the same: the cold aisle edged round what is left of it, and its name.
+  const paper = floorPlan(gappy, { date: '2026-12-11' }).sheets[0].items;
+  const coldPaper = paper.filter((i) => i.layer === 'AISLES-COLD');
+  const hotPaper = paper.filter((i) => i.layer === 'AISLES-HOT');
+  eq([coldPaper.some((i) => i.t === 'poly'), coldPaper.every((i) => i.t === 'text' || (i.t === 'line' && i.dash)), coldPaper.filter((i) => i.t === 'text').map((i) => i.s),
+    hotPaper.every((i) => i.t === 'text' || (i.t === 'line' && i.dash)), hotPaper.filter((i) => i.t === 'text').map((i) => i.s)],
+  [false, true, ['COLD AISLE'], true, ['HOT AISLE']], 'Export plan edges each, dashed, round what it is, and names it once');
+
+  // The union of rectangles: laid once each, the line round them, and the
+  // biggest rectangle in them; a hole cut out of it.
+  const u = unionOf([{ x: 0, y: 0, w: 2, h: 1 }, { x: 1, y: 0, w: 2, h: 2 }]);
+  const areaOf = (rs) => rs.reduce((n, r) => n + r.w * r.h, 0);
+  const lengthOf = (ss) => ss.reduce((n, e) => n + Math.abs(e.x1 - e.x0) + Math.abs(e.y1 - e.y0), 0);
+  eq([areaOf(u.rects), u.rects.some((p, k) => u.rects.some((q, j) => j !== k && overlaps(p, q))), lengthOf(u.outline), u.biggest],
+     [5, false, 10, { x: 1, y: 0, w: 2, h: 2 }], 'unionOf: two overlapping rectangles, laid once, the line round them, and the biggest rectangle in them');
+  const cut = shapeOf([{ x: 0, y: 0, w: 4, h: 1 }], [{ x: 1, y: -1, w: 1, h: 3 }]);
+  eq([cut.rects.map((r) => [r.x, r.y, r.w, r.h]), cut.biggest], [[[0, 0, 1, 1], [2, 0, 2, 1]], { x: 2, y: 0, w: 2, h: 1 }], 'shapeOf cuts a hole through it');
+  eq(unionOf([]), { rects: [], outline: [], biggest: null }, 'and nothing is nothing');
+  eq(unionOf([{ x: 0.1, y: 0, w: 0.2, h: 1 }, { x: 0.30000000000000004, y: 0, w: 0.1, h: 1 }]).rects.length, 1,
+     'two edges a rounding apart are one edge');
 }
 
 // ------------------------------------------ moving what is on the floor (DV-027)
@@ -3259,7 +3478,7 @@ const segsOf = (cache, net) => {
     return JSON.stringify(m.all.map((el) => [el.key, el.box]));
   };
   eq(boxes(netbox), boxes(corners), 'and from above they draw where those do');
-  eq(netbox.byKey.get('D/H').tileView.aisles.map((a) => `${a.along}${a.lines.join('')}:${a.kind}`), ['xC:cold'], 'level, across a cold aisle in row C');
+  eq(netbox.byKey.get('D/H').tileView.aisles.filter((a) => a.lines).map((a) => `${a.along}${a.lines.join('')}:${a.kind}`), ['xC:cold'], 'level, across a cold aisle in row C');
   // A file written for 1.77.0, which moved NetBox's tiles to those corners
   // with shift=, is moved twice now: what that runs off the floor is said.
   eq(tileRoom(['row N facing=south shift=north', '  rack N01 grid=B1 footprint=2x2'], room).warnings,
@@ -4555,7 +4774,12 @@ const segsOf = (cache, net) => {
   const onLayer = (name) => D.entities.filter((e) => e.codes['8'] === name).length;
   eq(['RACKS', 'RACK-NAMES', 'RACK-FRONTS', 'EQUIPMENT', 'WALLS', 'DOORS', 'COLUMNS', 'NOGO', 'AISLES-COLD', 'GRID', 'GRID-LABELS', 'DIMENSIONS', 'TITLE', 'SCALE', 'TRAYS', 'TRAY-NAMES'].map((l) => onLayer(l) > 0),
      Array(16).fill(true), 'racks, their names and fronts, equipment, walls, doors, columns, no-go, the cold aisle, the grid, its labels, dimensions, title block, scale bar and the cable tray each on a layer');
-  eq(onLayer('AISLES-HOT'), 0, 'and no hot aisle, as there is none');
+  // The hot floor (DV-052): behind row T, to the wall over the door (T150)
+  // and the no-go strip (T154, T155) -- T152's stops at once at the PDU on
+  // U152 -- behind R156 to the column on P156, and behind spine 2 to the top
+  // wall: four areas, each edged and named.
+  eq(D.entities.filter((e) => e.type === 'TEXT' && e.codes['8'] === 'AISLES-HOT').map((e) => e.codes['1']), Array(4).fill('HOT AISLE'),
+     'and the hot floor behind the racks, each area of it named HOT AISLE on its own layer');
   eq(D.entities.filter((e) => e.type === 'ARC' && e.codes['8'] === 'DOORS').length, 1, 'the door on U150 swings into the hall');
 
   // The sheet: sized in mm for A3, so it prints at its stated scale, and well formed.
@@ -13135,7 +13359,8 @@ if (python.error) {
       `${view}, a label is over its tiles: as wide as tiles 1 to 4, in line B`);
     eq([spare.box.w, plan ? spare.box.h : spare.box.h > g2.tallest], [RACK_W, plan ? RACK_W : true],
       `${view}, one tile: a tile wide, and a tile deep from above or a line tall from the front`);
-    eq(room.tileView.aisles.filter((a) => a.kind).map((a) => !!a.labelled), [true], `${view}, a label over the middle of an aisle names it`);
+    eq(room.tileView.aisles.filter((a) => a.kind).map((a) => `${a.kind}:${!!a.labelled}`), ['cold:true', 'hot:false', 'hot:false'],
+       `${view}, a label over the middle of an aisle names it; the hot floor behind row C, to the wall, keeps its own`);
   }
   const grows = parse(['dc D', '  room H layout=tiles', '    #~label D1 far', '    rack a1 u=42 grid=A1']);
   layout(grows.root, undefined, { plan: true });

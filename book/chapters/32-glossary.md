@@ -19,8 +19,9 @@ to the section that explains it. A word in *italics* has an entry of its own.
 
 [Aisle]{.ix t="aisles"}
 :   A run of whole lines of floor tiles with no rack on them, between two
-    lines of racks. In a *tile room* the viewer marks it hot, cold or
-    neither from the way the racks either side face: see
+    lines of racks. In a *tile room* the viewer marks it cold where the
+    racks either side face it; hot floor is wherever racks blow their hot
+    air, aisle or not: see
     [Which way racks face](#which-way-racks-face-facing-and-hot-and-cold-aisles).
 
 `apply`{.ix} rule
@@ -181,8 +182,10 @@ to the section that explains it. A word in *italics* has an entry of its own.
     `+stor*`. Selectors and the filter take them.
 
 [Hot aisle]{.ix t="hot aisle; aisles!hot"}
-:   An aisle that every rack along both sides has its back to, so it is
-    where their hot air goes. The viewer tints it a faint red and names it.
+:   The floor racks blow their hot air onto: from the back of each rack
+    that faces (or its front, with `hot=front`), as far as the next rack,
+    device on the floor, column or wall. Floor that touches is one hot
+    aisle; the viewer tints it a faint red and names it once.
 
 [Id]{.ix t="ids"}
 :   The word after the kind on a layout line: `R01`, `u05`. It need not be

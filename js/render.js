@@ -806,9 +806,11 @@ export class Renderer {
   }
 
   /**
-   * A hot or cold aisle (DV-023), from above or from the front (DV-026): the
-   * floor between the two lines of racks either side of it tinted, and its
-   * name in it, across the aisle or, for one that runs down the page, along it.
+   * A cold aisle (DV-023) or an area of hot floor (DV-052), from above or
+   * from the front (DV-026): the floor tinted, and its name in it, across it
+   * or, for one that runs down the page, along it. An aisle is one box; hot
+   * floor, and a cold aisle hot floor reaches into, is the rectangles it is
+   * made of, tinted once each, and the line round them.
    */
   drawAisle(room, aisle) {
     const scale = this.camera.scale;
@@ -816,14 +818,23 @@ export class Renderer {
     if (!this.intersects(b) || b.w * scale < 3 || b.h * scale < 3) return;
     const ctx = this.ctx;
     const cold = aisle.kind === 'cold';
+    const [ox, oy] = [room.box.x, room.box.y];
     ctx.fillStyle = cold ? THEME.coldFill : THEME.hotFill;
-    ctx.fillRect(b.x, b.y, b.w, b.h);
+    if (aisle.rects) for (const r of aisle.rects) ctx.fillRect(ox + r.x, oy + r.y, r.w, r.h);
+    else ctx.fillRect(b.x, b.y, b.w, b.h);
     // Its edge, in its own colour (DV-044): an aisle reads as a panel on
     // the floor, a contained one most of all.
     ctx.strokeStyle = cold ? THEME.coldLine : THEME.hotLine;
     ctx.lineWidth = 1 / scale;
-    ctx.strokeRect(b.x, b.y, b.w, b.h);
-    if (aisle.labelled) return;   // a label of the file's own names it (DV-034)
+    if (aisle.outline) {
+      ctx.beginPath();
+      for (const s of aisle.outline) {
+        ctx.moveTo(ox + s.x0, oy + s.y0);
+        ctx.lineTo(ox + s.x1, oy + s.y1);
+      }
+      ctx.stroke();
+    } else ctx.strokeRect(b.x, b.y, b.w, b.h);
+    if (aisle.labelled || !aisle.name) return;   // a label of the file's own names it (DV-034)
     const n = aisle.name;
     const across = aisle.along === 'x';
     // The name is sized as a door's or a no-go area's is, from the room the
