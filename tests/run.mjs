@@ -14740,6 +14740,18 @@ if (!existsSync(join(root, 'book', 'book.json'))) {
   ok(!/\\tiny\b/.test(readFileSync(join(bookDir, 'tex/interior.latex'), 'utf8')), 'the interior\'s template sets nothing in \\tiny, which is under 5 pt');
   ok(!/'\.pdf'/.test(readFileSync(join(bookDir, 'filters/book.lua'), 'utf8')), 'book.lua places every print picture as a PNG, never a PDF page');
   {
+    // The contents (DV-053): 25.10 ran into its title, as "25.10buffer=".
+    const leaders = Array.from({ length: 30 }, () => ({ text: '.' }));
+    const page = (...texts) => ({ words: [...texts.map((text) => ({ text })), ...leaders] });
+    eq(chk.contentsProblems([page('25.9', 'breakout=', '195'), page('25.10buffer=', '195', '24.18A')]).map((p) => p.replace(/: a section.*$/, '')),
+       ['interior.pdf: page 2: "25.10buffer="', 'interior.pdf: page 2: "24.18A"'], 'a section number run into its title in the contents is reported, by page');
+    eq(chk.contentsProblems([page('25.10', 'buffer=', '195', '3.7.2', '25.1'), { words: [{ text: '0.5in' }, { text: '.' }] }]), [],
+       'a number with its gap, a version, and a body page with no leader dots are not');
+    const tex = readFileSync(join(bookDir, 'tex/interior.latex'), 'utf8');
+    ok(/\\settowidth\{\\booksecnumwidth\}\{\\cftsecfont 88\.88\}/.test(tex) && /\\setlength\{\\cftsecnumwidth\}/.test(tex),
+       'the contents\' section number box is measured to hold 88.88, two digits each side of the point');
+  }
+  {
     const size = chk.coverSize(352);
     ok(Math.abs(size.width - (2 * 7.44 + 352 / 444 + 0.06 + 0.25)) < 1e-9 && Math.abs(size.height - (9.68 + 0.25)) < 1e-9,
        `the cover is back, spine and front, and 0.125 in of bleed all round  (${size.width} x ${size.height})`);

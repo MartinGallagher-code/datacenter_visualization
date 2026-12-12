@@ -12,6 +12,18 @@ command-line tools**. A file that loads today loads on every later 1.x. The
 JavaScript modules are internal: they are read, forked and patched freely, but
 their shapes are not a promise.
 
+## 3.7.3 — 2026-12-12
+
+DV-053: **room in the contents for a two-digit section number.** In the
+book's table of contents a section number with two digits after the point
+ran into its title, as "25.10buffer=": tocloft's 2.3 em holds 25.1 and no
+more. That was 78 lines, 19.10 to 19.13, 24.10 to 24.18, 25.10 to 25.73 and
+28.10. The number's box is now as wide as 88.88 in the contents' own font,
+with a gap after it (`book/tex/interior.latex`), and `book/check.mjs` fails
+a contents line whose number runs into its title. The first edition on
+Lulu is rebuilt from this version: the 3.7.1 viewer, and nothing about it
+changes.
+
 ## 3.7.2 — 2026-12-11
 
 DV-053: **the book's ISBNs, and the barcode Lulu asks for.** The first
