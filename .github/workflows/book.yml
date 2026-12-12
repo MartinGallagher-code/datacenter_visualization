@@ -60,7 +60,7 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             pandoc texlive-luatex texlive-latex-recommended texlive-latex-extra \
             texlive-fonts-recommended texlive-plain-generic lmodern \
-            fonts-texgyre fonts-inter fonts-jetbrains-mono fonts-dejavu-core \
+            fonts-texgyre fonts-inter fonts-jetbrains-mono fonts-dejavu-core python3-fonttools \
             poppler-utils default-jre-headless
       # Ubuntu's own epubcheck is version 4; Lulu asks for 5.
       - name: Install EPUBCheck ${{ env.EPUBCHECK_VERSION }}

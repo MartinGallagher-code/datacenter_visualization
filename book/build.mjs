@@ -61,6 +61,13 @@ export const FROM = [
 
 // ------------------------------------------------------------------ small things
 
+/** The Inter files tex/interior.latex and tex/cover.latex load, from the folder LuaTeX runs in. */
+export const INTER = [
+  'Inter-Regular.otf', 'Inter-Bold.otf', 'Inter-Italic.otf', 'Inter-BoldItalic.otf',
+  'Inter-Medium.otf', 'Inter-SemiBold.otf', 'Inter-SemiBoldItalic.otf',
+  'InterDisplay-Bold.otf', 'InterDisplay-Light.otf',
+];
+
 function need(cmd, args = ['--version']) {
   const r = spawnSync(cmd, args, { encoding: 'utf8' });
   if (r.error) throw new Error(`${cmd} is not installed: book/README.md says what the build needs`);
@@ -394,7 +401,7 @@ export async function buildBook({ out, edition = false, figuresDir = null, stub 
     pandoc: need('pandoc'), lualatex: need('lualatex'), makeindex: need('makeindex', ['-q', '/dev/null']),
     pdfinfo: need('pdfinfo', ['-v']), pdftoppm: need('pdftoppm', ['-v']),
   };
-  need('pdffonts', ['-v']); need('pdfimages', ['-v']); need('pdftotext', ['-v']);
+  need('pdffonts', ['-v']); need('pdfimages', ['-v']); need('pdftotext', ['-v']); need('python3');
   if (!/^pandoc 3\./.test(tools.pandoc)) throw new Error(`${tools.pandoc}: the build is written for Pandoc 3`);
   const checker = epubcheck ? findEpubcheck() : null;
   if (epubcheck && !checker) throw new Error('EPUBCheck is not here: set EPUBCHECK to its .jar (book/README.md), or pass --no-epubcheck to build without it');
@@ -413,6 +420,11 @@ export async function buildBook({ out, edition = false, figuresDir = null, stub 
   rmSync(out, { recursive: true, force: true });
   const work = join(out, 'work');
   mkdirSync(work, { recursive: true });
+  // Inter with its em made 1000 units, where the templates load it (Path=./):
+  // LuaTeX writes Inter's own 2048-unit em at a scaled size, which Lulu's
+  // file review reads as text under 5 pt (book/upem.py).
+  run('python3', [join(here, 'upem.py'), work, ...INTER]);
+  log(`  fonts: ${INTER.length} Inter files with a 1000-unit em`);
 
   // The pictures.
   const { hash, date } = commitOf();

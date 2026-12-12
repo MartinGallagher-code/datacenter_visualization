@@ -29,6 +29,21 @@ fix came with 4.0.2. Nothing about the viewer changes from 4.0.0.
   - *Writing a layout shorter* says that `dccompact` writes no `apply`
     rules, and keeps what they name as it keeps what link rules and model
     lines name (the README's `dccompact` section too).
+- **Lulu's "smaller than 5 pt" note, answered.** The owner passed on the
+  note Lulu's file review gives the cover. Inter's em is 2048 units, and
+  LuaTeX writes a CFF font whose em is not 1000 at a scaled size (Inter at
+  7.7 pt went into the PDF as 3.76), which Lulu reads as the text's size: on
+  the cover the smallest read 2.63 pt, in the interior 3.76.
+  - `book/upem.py` gives the build a copy of each Inter file the templates
+    load with its em made 1000 units (fontTools; outlines, advances and
+    kerning scaled together), and `tex/interior.latex` and `tex/cover.latex`
+    load those (`Path=./`). The type looks and sets as it did.
+  - Nothing on the cover is under 6 pt, the least Lulu asks for small text:
+    the sheet's zone letters and the title block's labels go from 5.5 and
+    5.4 pt to 6, and the source line from 5.9 to 6.1.
+  - `book/check.mjs` reads the size every run of text is set at, in both
+    PDFs, and fails one under 5 pt (`textProblems()`).
+  - The book's workflow installs `python3-fonttools`.
 - **`book/README.md`** names the 4.0.3 edition as the first edition; the
   `claude/dv-053-first-edition` branch (3.7.3) is retired.
 

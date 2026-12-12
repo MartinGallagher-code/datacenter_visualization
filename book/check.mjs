@@ -10,14 +10,16 @@
 //
 //   interior.pdf   the trim size, 32 to 800 pages, every font embedded, no
 //                  picture under 300 DPI or over 600 PPI as placed, no line
-//                  thinner than 0.14 pt, no picture placed as a PDF page
+//                  thinner than 0.14 pt, no text set under 5 pt as Lulu reads
+//                  it, no picture placed as a PDF page
 //                  (whose lines and lettering are scaled where this cannot
 //                  see), no word within the 0.5 in safety margin, none
 //                  within Lulu's gutter for the page count on the spine side,
 //                  and no section number in the contents run into its title
 //   cover.pdf      back, spine and front with 0.125 in of bleed all round,
 //                  the spine as Lulu's formula gives it for that page count,
-//                  every font embedded, and once book.json has the
+//                  every font embedded, no text set under 5 pt as Lulu reads
+//                  it, and once book.json has the
 //                  paperback's ISBN, that ISBN over the barcode on the back
 //   book.epub      EPUBCheck (when it is here), and what Lulu's eBook
 //                  distribution refuses: scripts or forms, links to shops, a
@@ -45,9 +47,10 @@ function run(cmd, args, opts = {}) {
 
 // ------------------------------------------------------------------ Lulu's numbers
 
-/** What Lulu's file review flags in an interior: a picture over 600 PPI as placed, a line under 0.14 pt. */
+/** What Lulu's file review flags: a picture over 600 PPI as placed, a line under 0.14 pt, text under 5 pt. */
 export const MOST_PPI = 600;
 export const THINNEST_LINE = 0.14;
+export const SMALLEST_TEXT = 5;
 /** Inches the build adds to Lulu's inside margin (book/build.mjs). */
 export const INNER_SLACK = 0.0625;
 
@@ -153,11 +156,15 @@ export function pictureProblems(pics) {
  * XObjects). LaTeX draws its rules unscaled, so a width read here is the
  * width printed. A placed PDF page is drawn at whatever scale it is placed,
  * so its lines and lettering can print far finer than its own file says:
- * the book's pictures are PNG, and a placed page is reported.
+ * the book's pictures are PNG, and a placed page is reported. And every size
+ * text is set at (the Tf operator), which is what Lulu's file review reads
+ * as the text's size: LuaTeX writes a CFF font whose em is not 1000 units at
+ * a scaled size there (book/upem.py).
  */
 export function drawing(buf) {
   const text = buf.toString('latin1');
   const widths = [];
+  const sizes = [];
   let forms = 0;
   const at = /stream\r?\n/g;
   let m;
@@ -177,9 +184,18 @@ export function drawing(buf) {
     if (/\/FlateDecode\b/.test(dict)) {
       try { data = inflateSync(data); } catch { continue; }
     } else if (/\/Filter\b/.test(dict)) continue;
-    for (const w of data.toString('latin1').matchAll(/(?:^|[\s\]])(\d*\.?\d+)\s+w(?=\s)/g)) widths.push(Number(w[1]));
+    const ops = data.toString('latin1');
+    for (const w of ops.matchAll(/(?:^|[\s\]])(\d*\.?\d+)\s+w(?=\s)/g)) widths.push(Number(w[1]));
+    for (const f of ops.matchAll(/\/[^\s/[\]()<>{}%]+\s+(\d*\.?\d+)\s+Tf(?=\s)/g)) sizes.push(Number(f[1]));
   }
-  return { widths, forms };
+  return { widths, forms, sizes };
+}
+
+/** Text Lulu's file review reads as under 5 pt, in the file named: its size as the PDF sets it. */
+export function textProblems(sizes, file) {
+  const small = sizes.filter((s) => s < SMALLEST_TEXT);
+  if (!small.length) return [];
+  return [`${file}: ${small.length} run(s) of text set as small as ${Math.min(...small)} pt (Lulu's file review flags text under ${SMALLEST_TEXT} pt: a CFF font whose em is not 1000 units is written at a scaled size, book/upem.py)`];
 }
 
 /** What is wrong with the drawing: a line under 0.14 pt, a picture placed as a PDF page. */
@@ -241,7 +257,8 @@ export function checkInterior(file, { print = BOOK.print, inner = null } = {}) {
   const loose = fontsNotEmbedded(file);
   if (loose.length) problems.push(`interior.pdf: fonts not embedded: ${[...new Set(loose)].join(', ')}`);
   problems.push(...pictureProblems(pictures(file)));
-  problems.push(...drawingProblems(drawing(readFileSync(file))));
+  const drawn = drawing(readFileSync(file));
+  problems.push(...drawingProblems(drawn), ...textProblems(drawn.sizes, 'interior.pdf'));
   const want = insideMargin(pages, print);
   if (inner !== null && inner < want - 1e-6) {
     problems.push(`interior.pdf: set with a ${inner} in inside margin, and Lulu's gutter table asks for ${want} in at ${pages} pages`);
@@ -283,6 +300,7 @@ export function checkCover(file, pages, { print = BOOK.print, isbn = '' } = {}) 
   }
   const loose = fontsNotEmbedded(file);
   if (loose.length) problems.push(`cover.pdf: fonts not embedded: ${[...new Set(loose)].join(', ')}`);
+  problems.push(...textProblems(drawing(readFileSync(file)).sizes, 'cover.pdf'));
   for (const p of pictures(file)) {
     if (Math.min(p.xppi, p.yppi) < 299) problems.push(`cover.pdf: a picture at ${Math.min(p.xppi, p.yppi)} DPI as placed (300 is the least)`);
   }

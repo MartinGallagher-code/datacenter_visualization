@@ -26,13 +26,17 @@
 \exhyphenpenalty=10000
 
 % ---------------------------------------------------------------- type
-\setmainfont{Inter}[
+% Inter from the folder LuaTeX runs in, where book/upem.py has made its em
+% 1000 units, so that its size is written as it is (Lulu's file review reads
+% Inter's own 2048-unit em as text under 5 pt). Nothing is under 6 pt, the
+% least Lulu asks for small text.
+\setmainfont{Inter}[Path=./,
   UprightFont=Inter-Regular.otf, BoldFont=Inter-SemiBold.otf,
   ItalicFont=Inter-Italic.otf, BoldItalicFont=Inter-SemiBoldItalic.otf]
-\newfontfamily\coverdisplay{InterDisplay-Bold.otf}
-\newfontfamily\coverlight{InterDisplay-Light.otf}
-\newfontfamily\coverlabel{Inter-SemiBold.otf}[LetterSpace=14]
-\newfontfamily\coverzone{Inter-Medium.otf}
+\newfontfamily\coverdisplay{InterDisplay-Bold.otf}[Path=./]
+\newfontfamily\coverlight{InterDisplay-Light.otf}[Path=./]
+\newfontfamily\coverlabel{Inter-SemiBold.otf}[Path=./, LetterSpace=14]
+\newfontfamily\coverzone{Inter-Medium.otf}[Path=./]
 \newfontfamily\covermono{JetBrains Mono}[Scale=0.9, RawFeature={-calt;-liga}]
 \newcommand\covercode[1]{{\covermono\color{covermark}#1}}
 
@@ -78,8 +82,8 @@
   \pgfmathsetmacro\zb{(\frameIn+\frameOut)/2}%
   \foreach \i in {1,...,#2} {
     \pgfmathsetmacro\zx{\fx+\frameOut+(\i-0.5)*\zw}
-    \node[coverrule, font=\coverzone\fontsize{5.5}{6}\selectfont] at (\zx, \topY-\zb) {\i};
-    \node[coverrule, font=\coverzone\fontsize{5.5}{6}\selectfont] at (\zx, \botY+\zb) {\i};
+    \node[coverrule, font=\coverzone\fontsize{6}{7}\selectfont] at (\zx, \topY-\zb) {\i};
+    \node[coverrule, font=\coverzone\fontsize{6}{7}\selectfont] at (\zx, \botY+\zb) {\i};
   }
   \pgfmathtruncatemacro\zn{#2-1}%
   \foreach \i in {1,...,\zn} {
@@ -90,8 +94,8 @@
   \pgfmathsetmacro\zh{(\trimH-2*\frameOut)/8}%
   \foreach \l [count=\i] in {A,B,C,D,E,F,G,H} {
     \pgfmathsetmacro\zy{\topY-\frameOut-(\i-0.5)*\zh}
-    \node[coverrule, font=\coverzone\fontsize{5.5}{6}\selectfont] at (\fx+\zb, \zy) {\l};
-    \node[coverrule, font=\coverzone\fontsize{5.5}{6}\selectfont] at (\fx+\trimW-\zb, \zy) {\l};
+    \node[coverrule, font=\coverzone\fontsize{6}{7}\selectfont] at (\fx+\zb, \zy) {\l};
+    \node[coverrule, font=\coverzone\fontsize{6}{7}\selectfont] at (\fx+\trimW-\zb, \zy) {\l};
   }
   \foreach \i in {1,...,7} {
     \pgfmathsetmacro\zy{\topY-\frameOut-\i*\zh}
@@ -107,7 +111,7 @@
 
 % A cell of a title block: its label small and yellow, its value under it.
 \newcommand\blockcell[2]{%
-  {\coverlabel\fontsize{5.4}{6}\selectfont\color{covermark}\MakeUppercase{#1}}\\[1.5pt]
+  {\coverlabel\fontsize{6}{7}\selectfont\color{covermark}\MakeUppercase{#1}}\\[1.5pt]
   {\fontsize{8.6}{10}\selectfont\color{coverink}#2}}
 
 \begin{document}
@@ -227,7 +231,7 @@
   % Who published it, what it may be shared under, and where its source is.
   \node[anchor=south west, inner sep=0pt, text width=3.15in, text=coverdim,
     font=\fontsize{7.2}{9.4}\selectfont] at (\bl, \botY + 0.9)
-    {\raggedright @@imprint@@\\ @@licence-line@@\\ {\covermono\fontsize{6.6}{9.4}\selectfont @@source@@ }};
+    {\raggedright @@imprint@@\\ @@licence-line@@\\ {\covermono\fontsize{6.8}{9.4}\selectfont @@source@@ }};
 
   % The ISBN's barcode, where Lulu asks for it on a cover uploaded as a PDF
   % (help.lulu.com, "ISBN: The Basics"): black on white, 2.5 x 1.7 in with

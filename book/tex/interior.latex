@@ -23,7 +23,12 @@
   })
 }
 \setmainfont{TeX Gyre Pagella}[Ligatures=TeX, RawFeature={fallback=bookfallback}]
-\setsansfont{Inter}[Scale=MatchLowercase, RawFeature={fallback=bookfallback}]
+% Inter from the folder LuaTeX runs in, where book/upem.py has made its em
+% 1000 units: Inter's own 2048 is written at a scaled size, which Lulu's file
+% review reads as text under 5 pt.
+\setsansfont{Inter}[Path=./, Extension=.otf,
+  UprightFont=*-Regular, BoldFont=*-Bold, ItalicFont=*-Italic, BoldItalicFont=*-BoldItalic,
+  Scale=MatchLowercase, RawFeature={fallback=bookfallback}]
 \setmonofont{JetBrains Mono}[Scale=0.84, RawFeature={fallback=bookfallback;-calt;-liga}]
 \linespread{1.06}
 \usepackage[protrusion=true,expansion=true]{microtype}

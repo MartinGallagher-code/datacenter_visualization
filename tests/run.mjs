@@ -14977,6 +14977,30 @@ if (!existsSync(join(root, 'book', 'book.json'))) {
        'the contents\' section number box is measured to hold 88.88, two digits each side of the point');
   }
   {
+    // Text Lulu reads as under 5 pt (DV-053): LuaTeX wrote Inter, whose em is
+    // 2048 units, at its size x 1000/2048, 7.7 pt as 3.76 in the Tf.
+    const { deflateSync } = await import('node:zlib');
+    const content = deflateSync(Buffer.from('BT /F46 3.76137 Tf 1 0 0 1 72 72 Tm [(a)]TJ /F12 9.96264 Tf (b) Tj ET\n'));
+    const pdf = Buffer.concat([
+      Buffer.from(`%PDF-1.5\n1 0 obj\n<< /Length ${content.length} /Filter /FlateDecode >>\nstream\n`), content, Buffer.from('\nendstream\nendobj\n%%EOF\n'),
+    ]);
+    eq(chk.drawing(pdf).sizes, [3.76137, 9.96264], 'every size the page sets text at is read from its stream');
+    eq(chk.textProblems([3.76137, 9.96264, 5.97758], 'cover.pdf').map((p) => p.replace(/ \(.*$/, '')), ['cover.pdf: 1 run(s) of text set as small as 3.76137 pt'],
+       'text set under 5 pt is reported, in the file named');
+    eq(chk.textProblems([5, 5.97758, 7.7], 'interior.pdf'), [], 'and text at 5 pt or more is not');
+    const interior = readFileSync(join(bookDir, 'tex/interior.latex'), 'utf8');
+    const cover = bld.coverTemplate();
+    const loaded = [
+      ...[...interior.matchAll(/(?:Upright|Bold|Italic|BoldItalic)Font=\*-([A-Za-z]+)/g)].map((m) => `Inter-${m[1]}.otf`),
+      ...[...cover.matchAll(/\b(Inter(?:Display)?-[A-Za-z]+\.otf)/g)].map((m) => m[1]),
+    ];
+    ok(loaded.length >= 10, `the templates load Inter by file  (${[...new Set(loaded)].join(', ')})`);
+    eq([...new Set(loaded)].filter((f) => !bld.INTER.includes(f)), [], 'and every file they load is one book/upem.py gives an em of 1000 units');
+    const inters = [...`${interior}\n${cover}`.matchAll(/\\(?:setsansfont|setmainfont|newfontfamily\\\w+)\{Inter[^}]*\}\[([^\]]*)\]/g)];
+    ok(inters.length === 6 && inters.every((m) => /(^|[\s,])Path=\.\//.test(m[1])), `each loads it from the folder LuaTeX runs in, Path=./  (${inters.length} families)`);
+    eq([...cover.matchAll(/\\fontsize\{([\d.]+)\}/g)].map((m) => Number(m[1])).filter((s) => s < 6), [], 'the cover sets nothing under 6 pt, the least Lulu asks for small text');
+  }
+  {
     const size = chk.coverSize(352);
     ok(Math.abs(size.width - (2 * 7.44 + 352 / 444 + 0.06 + 0.25)) < 1e-9 && Math.abs(size.height - (9.68 + 0.25)) < 1e-9,
        `the cover is back, spine and front, and 0.125 in of bleed all round  (${size.width} x ${size.height})`);
@@ -15041,7 +15065,7 @@ if (!existsSync(join(root, 'book', 'book.json'))) {
     ok(/path = \["book\/chapters\/\*\*", "book\/parts\/\*\*", "book\/book\.json"\]\nprecedence = "closest"\nSPDX-FileCopyrightText = "[^"]+"\nSPDX-License-Identifier = "CC-BY-SA-4\.0"/.test(reuse),
        'REUSE.toml puts the book\'s text under CC BY-SA 4.0');
     ok(/Attribution-ShareAlike 4\.0 International/.test(readFileSync(join(root, 'LICENSES/CC-BY-SA-4.0.txt'), 'utf8')), 'and LICENSES/ holds that licence\'s text');
-    const code = ['build.mjs', 'check.mjs', 'coverage.mjs', 'figures.mjs', 'filters/book.lua', 'tex/interior.latex', 'tex/cover.latex', 'tex/book.ist', 'epub/book.css'];
+    const code = ['build.mjs', 'check.mjs', 'coverage.mjs', 'figures.mjs', 'upem.py', 'filters/book.lua', 'tex/interior.latex', 'tex/cover.latex', 'tex/book.ist', 'epub/book.css'];
     eq(code.filter((f) => !/SPDX-License-Identifier: GPL-3\.0-or-later/.test(readFileSync(join(bookDir, f), 'utf8').slice(0, 400))), [], 'the book\'s build files carry the GPL header');
     const pyproject = readFileSync(join(root, 'pyproject.toml'), 'utf8');
     ok(!/"\/?book"/.test(pyproject), 'pyproject.toml puts nothing of book/ in the wheel or the sdist');
