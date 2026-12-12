@@ -43,9 +43,9 @@ dc DATA name="Hosts in the data" +generated
 []{.ix t="`apply`!`dccompact`"}**It writes no `apply` rules.** A setting
 that racks named alike share stays on each of their lines wherever the lines
 cannot merge, racks of different heights for one. Say it once, by hand, with
-an [`apply` rule](#settings-by-selector-apply): `dccompact` keeps every
-`apply` line as written, and every attribute a selector reads on its
-elements' lines.
+an `apply` rule (see [Settings by selector](#settings-by-selector-apply)):
+`dccompact` keeps every `apply` line as written, and every attribute a
+selector reads on its elements' lines.
 
 []{.ix t="details part!`dccompact`"}**What moves to the details part.** A value only some of a run of
 neighbouring lines have keeps them from being one line. Where it is one
