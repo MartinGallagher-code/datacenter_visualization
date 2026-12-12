@@ -40,6 +40,13 @@ dc DATA name="Hosts in the data" +generated
         node u[01..08] name={room}{rack}{id} +generated
 ```
 
+[]{.ix t="`apply`!`dccompact`"}**It writes no `apply` rules.** A setting
+that racks named alike share stays on each of their lines wherever the lines
+cannot merge, racks of different heights for one. Say it once, by hand, with
+an [`apply` rule](#settings-by-selector-apply): `dccompact` keeps every
+`apply` line as written, and every attribute a selector reads on its
+elements' lines.
+
 []{.ix t="details part!`dccompact`"}**What moves to the details part.** A value only some of a run of
 neighbouring lines have keeps them from being one line. Where it is one
 the viewer does not read, it moves to that element's `#~detail` line at the
@@ -58,8 +65,9 @@ floor plan and cables it does without them, then 80 `#~detail` and 80
 - []{.ix t="`dccompact`!what never moves"}**What never moves:** `name=` (results files find elements by it), every
   setting the viewer reads (`id=`, `u=`, `at=`, `role=`, `color=`, `gbps=`,
   `ports=`, `model=`, `nic_gbps=`, `uplinks=` and the rest), the `+switch`
-  tag, and any attribute or tag the file's own link rules or model lines
-  name: a rule that selects on `serial=` keeps every `serial=` on its line.
+  tag, and any attribute or tag the file's own link rules, model lines or
+  `apply` rules name: a rule that selects on `serial=` keeps every
+  `serial=` on its line.
 - []{.ix t="`#~detail`!`dccompact`"}**Only from a line that makes one element**, since a details line names one
   path; and not for an element that has a details line already.
 - **A folded link line's comment** — the ports `dcfabric` writes — becomes a

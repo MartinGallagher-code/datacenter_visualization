@@ -12,6 +12,26 @@ command-line tools**. A file that loads today loads on every later 1.x. The
 JavaScript modules are internal: they are read, forked and patched freely, but
 their shapes are not a promise.
 
+## 4.0.3 — 2026-12-12
+
+DV-053: **the first edition describes the latest viewer.** The owner asked
+for the book's text to be brought up to the latest version, the `apply`
+rules among it, so the edition on Lulu is now built here, at 4.0.3, and no
+longer on the 3.7.1 viewer (3.7.2 and 3.7.3, below, were drafts on Lulu and
+were never published). It carries DV-052's hot floor, and 3.7.3's contents
+fix came with 4.0.2. Nothing about the viewer changes from 4.0.0.
+
+- **The text, brought up to 4.0:**
+  - *What the viewer is* says what many elements share is said once, on
+    the line above them, in a model or in an `apply` rule, and draws the
+    hot floor behind the racks rather than hot aisles between rows.
+  - *Device models* says a `model=` may come from an `apply` rule.
+  - *Writing a layout shorter* says that `dccompact` writes no `apply`
+    rules, and keeps what they name as it keeps what link rules and model
+    lines name (the README's `dccompact` section too).
+- **`book/README.md`** names the 4.0.3 edition as the first edition; the
+  `claude/dv-053-first-edition` branch (3.7.3) is retired.
+
 ## 4.0.2 — 2026-12-12
 
 DV-053: **the contents' fix, from the first edition's 3.7.3.** 3.7.3, below,
