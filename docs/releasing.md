@@ -29,16 +29,33 @@ Everything else derives:
 ## What a number means
 
 Semantic versioning against two public contracts: **the file formats** (`.dc`
-layouts, `.tsv`/JSON results) and **the command-line tools**. A file that
-loads today loads on every later 1.x. The JavaScript modules are internal —
-read and patch them freely, but their shapes are not a promise, and a rename
-in `js/` is not a major bump.
+layouts, `.tsv`/JSON results) and **the command-line tools**. The promise is
+about loading: a file that loads with no warning today loads with no warning
+on every later version with the same first number. How it is drawn is not
+part of the promise, and can get better in a minor version. The JavaScript
+modules are internal — read and patch them freely, but their shapes are not
+a promise, and a rename in `js/` is not a major bump.
 
-- **Patch** — fixes, no new syntax, no new flags.
+- **Patch** — fixes, documentation, tests and CI: no new syntax, no new
+  flags.
 - **Minor** — new `.dc` syntax, new result metadata keys, new tool flags,
-  new viewer features. Old files still load.
-- **Major** — an old file no longer loads the way it did, or a tool flag
-  changes meaning.
+  new viewer features. Old files still load, and with no new warning.
+  **A change to how a file that still loads cleanly is drawn is minor**:
+  a rack now standing elsewhere on its tiles, floor now marked that was not.
+  Its changelog entry says what draws differently in a file from before,
+  and how to get the old drawing back where there is a way.
+- **Major** — only when a file that loaded with no warning on the version
+  before now fails to load, or loads with a warning or error it did not
+  have: a key or value no longer read, or now refused. Also when a tool flag
+  is removed or changes meaning. Its changelog entry says how to convert a
+  file.
+
+One case is minor however it reads: **a new key** whose name a file had
+already used as an attribute of its own. Such a file may now get a warning
+for a value the new key does not take, but every new key could do that to
+some file, and the changelog entry names the key. The rule dates from 4.0.1
+(DV-055). Earlier numbers are not changed: under it, 4.0.0 would have been
+3.8.0.
 
 ## Every change moves the version
 

@@ -8,9 +8,34 @@ print the same string.
 
 Versions follow [semantic versioning](https://semver.org/) against two public
 contracts — **the file formats** (`.dc` layouts, `.tsv`/JSON results) and **the
-command-line tools**. A file that loads today loads on every later 1.x. The
-JavaScript modules are internal: they are read, forked and patched freely, but
-their shapes are not a promise.
+command-line tools**. A file that loads with no warning today loads with no
+warning on every later version with the same first number; how it is drawn
+can change in a minor version, and that version's entry says what draws
+differently. Since 4.0.1 a major version is only for a file that stops
+loading or gets a new warning or error, or a tool flag removed or changed in
+meaning (`docs/releasing.md`). The JavaScript modules are internal: they are
+read, forked and patched freely, but their shapes are not a promise.
+
+## 4.0.1 — 2026-12-12
+
+DV-055: **a major version only when a file stops loading the way it did.**
+Nothing in the viewer, the formats or the tools changes; this is the rule
+for numbering them.
+
+- **Major** now means a file that loaded with no warning on the version
+  before fails to load, or loads with a warning or error it did not have,
+  or a tool flag is removed or changes meaning.
+- **A file that still loads cleanly but is drawn differently is minor.**
+  Its entry says what draws differently, and how to get the old drawing
+  back where there is a way.
+- **A new key** whose name a file had used as an attribute of its own is
+  minor, though that file may now get a warning: every new key could do
+  that to some file.
+- Written in `docs/releasing.md` ("What a number means"), `CLAUDE.md`, the
+  paragraphs above and the README's version paragraph. Published numbers
+  are not changed. Under this rule 4.0.0 (DV-052: hot floor behind every
+  facing rack) would have been 3.8.0, since a 3.x file loads as it did and
+  only draws more hot floor.
 
 ## 4.0.0 — 2026-12-11
 
