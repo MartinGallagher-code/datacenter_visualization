@@ -14720,6 +14720,22 @@ if (!existsSync(join(root, 'book', 'book.json'))) {
      `a print picture is at most ${fig.PRINT_MOST} px across: never over 400 PPI, and still set at the text's full width at 300 DPI, at any page count`);
   ok(fig.DRAWING_WIDTH / fig.TEXT_WIDTH.least <= 600 && fig.DRAWING_WIDTH / fig.TEXT_WIDTH.most >= 300,
      `a floor plan drawing is ${fig.DRAWING_WIDTH} px across: never over Lulu's 600 PPI, and set at the text's full width`);
+  {
+    // A drawing's finest pen, widened to print: a picture's lines are not
+    // measured by Lulu or check.mjs, so they are made wide enough here.
+    const printed = (w, wmm) => w * (fig.TEXT_WIDTH.least / wmm) * 72;   // pt, sheet units in mm
+    const toy = fig.printSheet('<svg width="420mm" height="297mm" viewBox="0 0 420 297"><path stroke-width="0.13"/><path stroke-width="0.5"/><g style="stroke-width: 0.1"/></svg>', 420);
+    ok(toy.least >= 0.17 && toy.least < 0.18 && printed(toy.least, 420) >= chk.THINNEST_LINE,
+       `on an A3 sheet the least stroke is ${toy.least} mm, ${printed(toy.least, 420).toFixed(3)} pt as printed at the narrowest text: over Lulu's ${chk.THINNEST_LINE} pt`);
+    eq([...toy.svg.matchAll(/stroke-width[=:]"?\s*([\d.]+)/g)].map((m) => Number(m[1])), [toy.least, 0.5, toy.least], 'a thinner stroke is widened to it, as an attribute or a style; a wider one is left as it is');
+    const svg = toSVG(floorPlan(parseLayout(readFileSync(join(root, 'examples/tiles.dc'), 'utf8')), { date: '2026-12-12', file: 'tiles.dc' }));
+    const wmm = Number(/width="([\d.]+)mm"/.exec(svg)[1]);
+    const sheet = fig.printSheet(svg, wmm);
+    const widths = [...sheet.svg.matchAll(/stroke-width="([\d.]+)"/g)].map((m) => Number(m[1]));
+    ok(widths.length > 0 && Math.min(...widths) >= sheet.least && printed(Math.min(...widths), wmm) >= chk.THINNEST_LINE,
+       `examples/tiles.dc's sheet, for print: ${widths.length} strokes, the thinnest ${Math.min(...widths)} mm, ${printed(Math.min(...widths), wmm).toFixed(3)} pt as printed`);
+    ok([...svg.matchAll(/stroke-width="([\d.]+)"/g)].some((m) => printed(Number(m[1]), wmm) < chk.THINNEST_LINE), 'and as drawn it has a pen that would print under 0.14 pt, so the widening is needed');
+  }
   ok(fig.FIGURES.some((f) => f.drawing) && fig.FIGURES.every((f) => !f.vector), 'the floor plan drawing is taken as a picture, and no figure is vector art placed as a PDF page');
   ok(!/\\tiny\b/.test(readFileSync(join(bookDir, 'tex/interior.latex'), 'utf8')), 'the interior\'s template sets nothing in \\tiny, which is under 5 pt');
   ok(!/'\.pdf'/.test(readFileSync(join(bookDir, 'filters/book.lua'), 'utf8')), 'book.lua places every print picture as a PNG, never a PDF page');

@@ -46,15 +46,18 @@ here, only the book's build.
   from.
 - **Lulu's file review, answered.** With the interior uploaded, Lulu said
   some lines were thinner than 0.14 pt, some pictures over 600 PPI and some
-  text under 5 pt. The thin lines and the tiny lettering were the floor-plan
-  drawing, placed as a PDF page and shrunk to the text width: it is now a
-  picture, 600 PPI across the narrowest text width. Every other picture's
-  print copy is kept to 400 PPI, still over 300 at any width the text takes,
-  which also makes `interior.pdf` smaller. The code's mark where a line
-  wraps is set at 7 pt, not 5. `book/check.mjs` now also fails a picture
-  over 600 PPI as placed, a line under 0.14 pt and a picture placed as a PDF
-  page. What is left of the under-5-pt report is Lulu reading Inter's size
-  without its 2048-unit em (`book/README.md`, Lulu's rules).
+  text under 5 pt. The thin lines were the floor-plan drawing's, an A3
+  sheet placed as a PDF page at a third of its size: its 0.13 mm pen
+  printed at 0.125 pt. It is now a picture, 600 PPI across the narrowest
+  text width, drawn with every line widened to print at 0.16 pt or more
+  (`printSheet()` in `book/figures.mjs`). Every other picture's print copy
+  is kept to 400 PPI, still over 300 at any width the text takes. That does
+  not make `interior.pdf` smaller: a screenshot made smaller compresses
+  worse, and it stays at 11.9 MB. The code's mark where a line wraps is set
+  at 7 pt, not 5. `book/check.mjs` now also fails a picture over 600 PPI as
+  placed, a line under 0.14 pt and a picture placed as a PDF page. What is
+  left of the under-5-pt report is Lulu reading Inter's size without its
+  2048-unit em (`book/README.md`, Lulu's rules).
 
 ## 3.7.1 — 2026-12-11
 

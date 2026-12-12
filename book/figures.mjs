@@ -16,10 +16,13 @@
 // is made that wide: past 400 PPI a printer shows nothing more, and Lulu's
 // file review flags anything over 600 PPI as a file made larger for nothing.
 // A floor plan drawing (js/floorplan.js's sheet) is a picture too, at
-// DRAWING_PPI: an A3 sheet set at the width of the page is about a third of
-// its size, so its finest pen lines are under the 0.14 pt Lulu flags and its
-// lettering under 3 pt. As vector art (a PDF page placed in the book) every
-// one of them is reported; as a picture each prints as it looks.
+// DRAWING_PPI. An A3 sheet set at the width of the page is about a third of
+// its size, so its 0.13 mm pen would print at 0.125 pt, under the 0.14 pt
+// Lulu flags, and would print as faintly as a picture as it would as vector
+// art: printSheet() widens every stroke to print at DRAWING_LEAST_LINE or
+// more first. Its lettering prints at under 3 pt, a sheet seen whole, not
+// read. A picture, not a PDF page placed in the book, so that check.mjs
+// measures it as it does every other.
 //
 // It writes, into OUT:
 //   print/NAME.png                   the print edition's pictures
@@ -57,6 +60,30 @@ export const PRINT_MOST = Math.floor(PRINT_PPI * TEXT_WIDTH.least);
 /** A floor plan drawing's pixels across: line work, so 600 PPI at the narrowest text. */
 export const DRAWING_PPI = 600;
 export const DRAWING_WIDTH = Math.floor(DRAWING_PPI * TEXT_WIDTH.least);
+/** The thinnest line a drawing prints, in points: a margin over the 0.14 pt Lulu flags. */
+export const DRAWING_LEAST_LINE = 0.16;
+
+/**
+ * A sheet's SVG (js/floorplan.js's toSVG), wmm across, for print: no stroke
+ * thinner than prints DRAWING_LEAST_LINE pt once the sheet is set at the
+ * narrowest text width. An A3 sheet there is a third of its size, so its
+ * 0.13 mm pen would print at 0.125 pt, whether placed as vector art or as a
+ * picture; it is drawn at the least instead. Returns the SVG and that least
+ * width in the sheet's own units.
+ */
+export function printSheet(svg, wmm) {
+  const box = /viewBox="[-\d.]+ [-\d.]+ ([\d.]+) [\d.]+"/.exec(svg);
+  if (!box) throw new Error('the sheet\'s SVG has no viewBox');
+  const mmPerUnit = wmm / Number(box[1]);
+  const least = Number(((DRAWING_LEAST_LINE / 72) * (wmm / TEXT_WIDTH.least) / mmPerUnit).toFixed(4));
+  const widen = (w) => String(Math.max(Number(w), least));
+  return {
+    svg: svg
+      .replace(/stroke-width="([\d.]+)"/g, (_, w) => `stroke-width="${widen(w)}"`)
+      .replace(/stroke-width:\s*([\d.]+)/g, (_, w) => `stroke-width:${widen(w)}`),
+    least,
+  };
+}
 /** The most an EPUB picture is across, in pixels: small files, and far under Apple's 5.6 million pixels. */
 export const EPUB_WIDTH = 1400;
 export const EPUB_MAX_PIXELS = 5_600_000;
@@ -500,18 +527,21 @@ async function drawingFigure(browser, fig, out, date) {
   if (!wmm || !hmm) throw new Error(`${fig.name}: the sheet's SVG gives no size in mm`);
   const context = await browser.newContext({ viewport: { width: EPUB_WIDTH, height: EPUB_WIDTH }, deviceScaleFactor: 1 });
   const page = await context.newPage();
-  // The sheet drawn w pixels across, on white, into file.
-  const draw = async (w, file) => {
+  // The sheet, as given, drawn w pixels across, on white, into file.
+  const draw = async (sheet, w, file) => {
     const h = Math.round((hmm / wmm) * w);
     await page.setViewportSize({ width: w, height: h });
-    await page.setContent(`<!DOCTYPE html><html><body style="margin:0;background:#fff">${svg.replace(/width="[\d.]+mm" height="[\d.]+mm"/, `width="${w}" height="${h}" style="display:block"`)}</body></html>`);
+    await page.setContent(`<!DOCTYPE html><html><body style="margin:0;background:#fff">${sheet.replace(/width="[\d.]+mm" height="[\d.]+mm"/, `width="${w}" height="${h}" style="display:block"`)}</body></html>`);
     await page.screenshot({ path: file, clip: { x: 0, y: 0, width: w, height: h } });
     return { width: w, height: h };
   };
-  const print = await draw(DRAWING_WIDTH, join(out, 'print', `${fig.name}.png`));
-  const epub = await draw(EPUB_WIDTH, join(out, 'epub', `${fig.name}.png`));
+  // Print with its finest lines widened to print (printSheet); the eBook's
+  // reader zooms in, so it has the sheet as it is.
+  const forPrint = printSheet(svg, wmm);
+  const print = await draw(forPrint.svg, DRAWING_WIDTH, join(out, 'print', `${fig.name}.png`));
+  const epub = await draw(svg, EPUB_WIDTH, join(out, 'epub', `${fig.name}.png`));
   await context.close();
-  return { ...print, epub, drawing: true, sheet: `${wmm} x ${hmm} mm` };
+  return { ...print, epub, drawing: true, sheet: `${wmm} x ${hmm} mm`, leastLine: forPrint.least };
 }
 
 /**
