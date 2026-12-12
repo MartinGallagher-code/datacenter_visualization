@@ -54,9 +54,11 @@ nothing of the building it is in. Its line can say more:
   rooms that says `layout=tiles`, each of the five is reported and ignored;
   anywhere else it is a note, as an unknown key always is.
 - None of them inherits, a `#~detail` line may not set them, and
-  `dccompact` keeps them on their lines. Hot and cold aisles are found from
-  the racks alone: a device standing in an aisle does not undo
-  it, and a wall or column does not make one.
+  `dccompact` keeps them on their lines. Cold aisles are found from the
+  racks alone: a device standing in one does not undo it, and a wall or
+  column does not make one. [Hot floor](#which-way-racks-face-facing-and-hot-and-cold-aisles)
+  stops at a device on the floor, a column or a wall, and goes over a door
+  or a tile kept clear.
 
 ## Equipment on the floor: a device at its tile {ix="devices!on the floor; equipment on the floor; CRAH and CRAC units"}
 

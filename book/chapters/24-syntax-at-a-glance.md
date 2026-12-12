@@ -83,6 +83,8 @@ the rooms reach every room beneath it.
 | `row R facing=south footprint=800x1070mm flush=left` | on 600 mm tiles, racks close up end to end, each against the one before it | [Sharing a tile](#racks-that-share-a-tile-and-flushmagnetic) |
 | `flush=magnetic` | its sides towards the racks beside it: against one, centred between two, centred in its tiles with none | [Sharing a tile](#racks-that-share-a-tile-and-flushmagnetic) |
 | `row T facing=north` | facing row R across an empty row of tiles: a cold aisle | [`facing=`](#which-way-racks-face-facing-and-hot-and-cold-aisles) |
+| `row R facing=south hot=back` | the default, written out: the floor behind every rack in row R is hot, to the next rack, device, column or wall | [`hot=`](#which-way-racks-face-facing-and-hot-and-cold-aisles) |
+| `hot=front` | or `back` (the default), `none`: the side its hot air leaves by, seen from its face | [`hot=`](#which-way-racks-face-facing-and-hot-and-cold-aisles) |
 | `row S facing=north shift=west` | every rack in row S drawn one tile west of the tile its line gives | [`shift=`](#moving-what-is-on-the-floor-shift) |
 | `shift=north:2,west` | two tiles north and one west; a rack's own adds to its row's and its room's | [`shift=`](#moving-what-is-on-the-floor-shift) |
 | `room HC42 layout=tiles extent=A1..Z40` | rows A to Z and tiles 1 to 40, walls round them, whatever stands there | [The floor](#the-floor-itself-extent-outline-columns-doors-and-nogo) |

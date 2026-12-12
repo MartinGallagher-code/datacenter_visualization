@@ -29,7 +29,7 @@
 // multiplied by the scale where they are placed.
 
 import { TILE_MM, tileRowLetters } from './parse.js';
-import { tileAisles, wallsOf } from './layout.js';
+import { hotFloor, shapeOf, tileAisles, wallsOf } from './layout.js';
 import { bandOf, longestRun, outlineOf, trayPath } from './trays.js';
 import { VERSION } from './version.js';
 
@@ -476,29 +476,46 @@ function drawRoom(d, ox, oy, n, add) {
     for (const [a, b] of down(k)) add({ t: 'line', layer: 'GRID', x1: X(k), y1: Y(a), x2: X(k), y2: Y(b), w: W.thin });
   }
 
-  // Hot and cold aisles (DV-023): a dashed edge just inside the aisle, and
-  // its name along it. An aisle the racks either side do not agree on is
-  // not marked, as in the plan view.
+  // Cold aisles (DV-023) and the hot floor (DV-052): a dashed edge just
+  // inside each, and its name along it. An aisle the racks either side do
+  // not agree on is not marked, as in the plan view; hot floor is each
+  // rack's, behind it to whatever stops its air, and a cold aisle it reaches
+  // into is edged round what is left of it.
   // The labels on the floor (DV-034), where they are on the page: one over the
   // middle of an aisle names it, in place of the aisle's own name.
   const labelled = (t.labels || []).map((label) => boxOf(onPage(label)));
-  for (const a of tileAisles(t, g)) {
-    if (!a.kind) continue;
-    const box = a.along === 'x'
-      ? { x: X(a.start), y: Y(a.from), w: (a.end - a.start + 1) * T, h: (a.to - a.from + 1) * T }
-      : { x: X(a.from), y: Y(a.start), w: (a.to - a.from + 1) * T, h: (a.end - a.start + 1) * T };
-    const layer = a.kind === 'cold' ? 'AISLES-COLD' : 'AISLES-HOT';
+  const hot = hotFloor(t, g);
+  const aisleName = (layer, text, box, rot) => {
+    const [mx, my] = [box.x + box.w / 2, box.y + box.h / 2];
+    if (labelled.some((b) => mx >= b.x && mx <= b.x + b.w && my >= b.y && my <= b.y + b.h)) return;
+    const along = rot ? box.h : box.w;
+    const width = rot ? box.w : box.h;
+    const h = fitHeight(text, along * 0.8, width * 0.5, P(H.aisle));
+    add({ t: 'text', layer, x: mx, y: my, h, s: text, align: 'center', valign: 'middle', rot, fit: along * 0.8 });
+  };
+  // An area of floor made of rectangles, in the page's tiles: its edge,
+  // dashed, and its name in its biggest rectangle.
+  const area = (layer, text, u) => {
+    for (const e of u.outline) add({ t: 'line', layer, x1: X(e.x0), y1: Y(e.y0), x2: X(e.x1), y2: Y(e.y1), w: W.fine, dash: true });
+    const b = u.biggest;
+    aisleName(layer, text, { x: X(b.x), y: Y(b.y), w: b.w * T, h: b.h * T }, b.w >= b.h ? 0 : 90);
+  };
+  for (const a of tileAisles(t, g, hot)) {
+    if (a.kind !== 'cold') continue;
+    const [x0, y0, w, h] = a.along === 'x'
+      ? [a.start, a.from, a.end - a.start + 1, a.to - a.from + 1]
+      : [a.from, a.start, a.to - a.from + 1, a.end - a.start + 1];
+    if (a.hotIn.length) {
+      area('AISLES-COLD', 'COLD AISLE', shapeOf([{ x: x0, y: y0, w, h }], a.hotIn));
+      continue;
+    }
+    const box = { x: X(x0), y: Y(y0), w: w * T, h: h * T };
     const inset = Math.min(P(0.8), Math.min(box.w, box.h) / 6);
     const inner = { x: box.x + inset, y: box.y + inset, w: box.w - 2 * inset, h: box.h - 2 * inset };
-    add({ t: 'poly', layer, pts: rect(inner), closed: true, w: W.fine, dash: true });
-    const [mx, my] = [box.x + box.w / 2, box.y + box.h / 2];
-    if (labelled.some((b) => mx >= b.x && mx <= b.x + b.w && my >= b.y && my <= b.y + b.h)) continue;
-    const text = a.kind === 'cold' ? 'COLD AISLE' : 'HOT AISLE';
-    const along = a.along === 'x' ? inner.w : inner.h;
-    const width = a.along === 'x' ? inner.h : inner.w;
-    const h = fitHeight(text, along * 0.8, width * 0.5, P(H.aisle));
-    add({ t: 'text', layer, x: box.x + box.w / 2, y: box.y + box.h / 2, h, s: text, align: 'center', valign: 'middle', rot: a.along === 'x' ? 0 : 90, fit: along * 0.8 });
+    add({ t: 'poly', layer: 'AISLES-COLD', pts: rect(inner), closed: true, w: W.fine, dash: true });
+    aisleName('AISLES-COLD', 'COLD AISLE', inner, a.along === 'x' ? 0 : 90);
   }
+  for (const a of hot) area('AISLES-HOT', 'HOT AISLE', a);
 
   if (floor) {
     // Tiles kept clear: hatched, and named.
