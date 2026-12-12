@@ -210,9 +210,8 @@ Publishing is the owner's call, and nothing in this repository does it:
 the workflow builds and checks the files and keeps them as an artifact.
 
 **The first edition** is on Lulu as a paperback (ISBN 978-0-557-45829-5)
-and an eBook (ISBN 978-0-557-45814-1), built at version 4.0.3 from DV-053's
-branch: it describes the 4.0 viewer, with the hot floor and `apply` rules.
-(The commit is named here once the edition is built from it.) A file Lulu
+and an eBook (ISBN 978-0-557-45814-1), built from commit 96852f2: version
+4.0.3, the 4.0 viewer, with the hot floor and `apply` rules. A file Lulu
 asks for again is built from that commit (a branch made at it, then **Run
 workflow** on that branch with *edition* ticked), not from `main`, which
 moves on. An edition built from a later `main` is a new edition, and takes

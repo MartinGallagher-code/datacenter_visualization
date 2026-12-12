@@ -44,8 +44,10 @@ fix came with 4.0.2. Nothing about the viewer changes from 4.0.0.
   - `book/check.mjs` reads the size every run of text is set at, in both
     PDFs, and fails one under 5 pt (`textProblems()`).
   - The book's workflow installs `python3-fonttools`.
-- **`book/README.md`** names the 4.0.3 edition as the first edition; the
-  `claude/dv-053-first-edition` branch (3.7.3) is retired.
+- **`book/README.md`** names the first edition's commit, 96852f2 (4.0.3);
+  the `claude/dv-053-first-edition` branch (3.7.3) is retired. Both Lulu
+  projects hold that commit's files, and Lulu's file review of them gives
+  no "smaller than 5 pt" note.
 
 ## 4.0.2 — 2026-12-12
 
