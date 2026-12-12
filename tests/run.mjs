@@ -14697,6 +14697,32 @@ if (!existsSync(join(root, 'book', 'book.json'))) {
   eq([1, 60, 61, 150, 151, 400, 401, 600, 601].map((n) => chk.insideMargin(n)), [0.5, 0.5, 0.625, 0.625, 1, 1, 1.125, 1.125, 1.25],
      'the inside margin is the 0.5 in safety plus Lulu\'s gutter for the page count');
   ok(Math.abs(chk.spineWidth(444) - 1.06) < 1e-9, 'the spine is pages / 444 + 0.06 in');
+  // What Lulu's file review flagged in the first upload (DV-053): pictures over 600 PPI, lines under 0.14 pt, text under 5 pt.
+  eq(chk.pictureProblems([{ page: 1, xppi: 382, yppi: 382 }, { page: 2, xppi: 250, yppi: 250 }, { page: 3, xppi: 625, yppi: 610 }, { page: 4, xppi: 300, yppi: 600 }]).map((p) => p.replace(/ \(.*$/, '')),
+     ['interior.pdf: page 2: a picture at 250 DPI as placed', 'interior.pdf: page 3: a picture at 625 PPI as placed'],
+     'a picture under 300 DPI or over 600 PPI as placed is reported, and one from 300 to 600 is not');
+  {
+    const { deflateSync } = await import('node:zlib');
+    const content = deflateSync(Buffer.from('q 0.1 w 0 0 m 10 0 l S Q\n0.598 w 0 0 m 0 10 l S\n[1 2] 0 d .4 w\n'));
+    const pdf = Buffer.concat([
+      Buffer.from(`%PDF-1.5\n1 0 obj\n<< /Length ${content.length} /Filter /FlateDecode >>\nstream\n`), content, Buffer.from('\nendstream\nendobj\n'),
+      Buffer.from('2 0 obj\n<< /Type /XObject /Subtype /Form /BBox [0 0 1 1] /Length 4 >>\nstream\nq Q\nendstream\nendobj\n'),
+      Buffer.from('3 0 obj\n<< /Type /XObject /Subtype /Image /Width 1 /Height 1 /Length 9 >>\nstream\n 0.01 w \nendstream\nendobj\n%%EOF\n'),
+    ]);
+    const d = chk.drawing(pdf);
+    eq([d.widths, d.forms], [[0.1, 0.598, 0.4], 1], 'the drawing is read from the page and form streams (inflated), and not from a picture\'s');
+    eq(chk.drawingProblems(d).map((p) => p.replace(/ \(.*$|, whose.*$/, '')), ['interior.pdf: 1 line(s) as thin as 0.1 pt', 'interior.pdf: 1 picture(s) placed as a PDF page'],
+       'a line under 0.14 pt and a picture placed as a PDF page are each reported');
+    eq(chk.drawingProblems({ widths: [0.398, 0.598, 0.797], forms: 0 }), [], 'LaTeX\'s own rules, 0.4 to 0.8 pt, are not');
+  }
+  ok(Math.abs(fig.TEXT_WIDTH.least - 5.3775) < 1e-9 && Math.abs(fig.TEXT_WIDTH.most - 6.1275) < 1e-9, 'the text is 5.3775 to 6.1275 in wide, whatever the page count');
+  ok(fig.PRINT_MOST / fig.TEXT_WIDTH.least <= 400 && fig.PRINT_MOST / fig.TEXT_WIDTH.most >= 300,
+     `a print picture is at most ${fig.PRINT_MOST} px across: never over 400 PPI, and still set at the text's full width at 300 DPI, at any page count`);
+  ok(fig.DRAWING_WIDTH / fig.TEXT_WIDTH.least <= 600 && fig.DRAWING_WIDTH / fig.TEXT_WIDTH.most >= 300,
+     `a floor plan drawing is ${fig.DRAWING_WIDTH} px across: never over Lulu's 600 PPI, and set at the text's full width`);
+  ok(fig.FIGURES.some((f) => f.drawing) && fig.FIGURES.every((f) => !f.vector), 'the floor plan drawing is taken as a picture, and no figure is vector art placed as a PDF page');
+  ok(!/\\tiny\b/.test(readFileSync(join(bookDir, 'tex/interior.latex'), 'utf8')), 'the interior\'s template sets nothing in \\tiny, which is under 5 pt');
+  ok(!/'\.pdf'/.test(readFileSync(join(bookDir, 'filters/book.lua'), 'utf8')), 'book.lua places every print picture as a PNG, never a PDF page');
   {
     const size = chk.coverSize(352);
     ok(Math.abs(size.width - (2 * 7.44 + 352 / 444 + 0.06 + 0.25)) < 1e-9 && Math.abs(size.height - (9.68 + 0.25)) < 1e-9,

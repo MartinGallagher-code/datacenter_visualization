@@ -97,7 +97,10 @@
 \usepackage{fvextra}
 \DefineVerbatimEnvironment{bookcode}{Verbatim}{
   fontsize=\small, breaklines=true, breakanywhere=true,
-  breaksymbolleft={\tiny\ensuremath{\hookrightarrow}},
+  % A wrapped line's mark at 7 pt: fvextra's own, at 4.98 pt, is under the
+  % 5 pt Lulu's file review flags. (Its mark where a line breaks, a
+  % subscript at \footnotesize, is 6 pt.)
+  breaksymbolleft={\scriptsize\ensuremath{\hookrightarrow}},
   frame=leftline, framerule=0.6pt, rulecolor=\color{bookrule},
   framesep=0.7em, xleftmargin=0.3em,
 }

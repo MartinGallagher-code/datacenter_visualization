@@ -12,13 +12,17 @@
 // For print, the pictures are in the light theme, taken at 3 device pixels
 // to a CSS pixel and cropped to the part being described, so the viewer's
 // lettering is readable at its printed size; book.lua never sets one wider
-// than its pixels allow at 300 DPI. Floor plan drawings are vector art:
-// js/floorplan.js draws the sheet as SVG, and Chromium prints it to a PDF
-// with its fonts embedded (the module's own PDF names Helvetica without
-// embedding it, which a printer refuses).
+// than its pixels allow at 300 DPI. A picture wider than PRINT_MOST pixels
+// is made that wide: past 400 PPI a printer shows nothing more, and Lulu's
+// file review flags anything over 600 PPI as a file made larger for nothing.
+// A floor plan drawing (js/floorplan.js's sheet) is a picture too, at
+// DRAWING_PPI: an A3 sheet set at the width of the page is about a third of
+// its size, so its finest pen lines are under the 0.14 pt Lulu flags and its
+// lettering under 3 pt. As vector art (a PDF page placed in the book) every
+// one of them is reported; as a picture each prints as it looks.
 //
 // It writes, into OUT:
-//   print/NAME.png, print/NAME.pdf   the print edition's pictures
+//   print/NAME.png                   the print edition's pictures
 //   epub/NAME.png                    the same, at most EPUB_WIDTH across
 //   figures.json                     each picture's size, and what it shows
 //
@@ -31,12 +35,28 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { deflateSync, crc32 } from 'node:zlib';
 
 import { loadChromium, quiet, serve, SHOTS, TYPING } from '../site/shots.mjs';
+import { BOOK, INNER_SLACK, insideMargin } from './check.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = join(here, '..');
 
 /** Device pixels to a CSS pixel, for the print pictures. */
 export const FIGURE_SCALE = 3;
+/**
+ * The narrowest and widest the text can be, in inches, whatever the page
+ * count: the inside margin grows with it (Lulu's gutter table). A picture
+ * is set at the text's width, so its PPI as printed is its pixels over this.
+ */
+export const TEXT_WIDTH = {
+  least: BOOK.print.trim[0] - BOOK.print.margins.outer - insideMargin(Infinity) - INNER_SLACK,
+  most: BOOK.print.trim[0] - BOOK.print.margins.outer - insideMargin(0) - INNER_SLACK,
+};
+/** The most pixels across a print picture has: 400 PPI at the narrowest text. */
+export const PRINT_PPI = 400;
+export const PRINT_MOST = Math.floor(PRINT_PPI * TEXT_WIDTH.least);
+/** A floor plan drawing's pixels across: line work, so 600 PPI at the narrowest text. */
+export const DRAWING_PPI = 600;
+export const DRAWING_WIDTH = Math.floor(DRAWING_PPI * TEXT_WIDTH.least);
 /** The most an EPUB picture is across, in pixels: small files, and far under Apple's 5.6 million pixels. */
 export const EPUB_WIDTH = 1400;
 export const EPUB_MAX_PIXELS = 5_600_000;
@@ -271,7 +291,7 @@ export const FIGURES = [
   {
     name: 'drawing',
     what: 'tiles.dc as Export plan draws it: a sheet to scale with its title block',
-    vector: { layout: 'examples/tiles.dc' },
+    drawing: { layout: 'examples/tiles.dc' },
   },
   // The cover's (book/tex/cover.latex): the dark look, the blueprint the
   // cover is drawn as, cropped to the drawing so that the cover's own
@@ -403,14 +423,14 @@ async function clipOf(page, clip, window = WINDOW) {
 }
 
 /** A picture at most `most` pixels across, drawn by the browser from a bigger one. */
-async function shrink(browser, src, dest, most = EPUB_WIDTH) {
+async function shrink(browser, src, dest, most = EPUB_WIDTH, pixels = EPUB_MAX_PIXELS) {
   const buf = readFileSync(src);
   const { width, height } = pngSize(buf);
   let w = width;
   let h = height;
   if (w > most) { h = Math.round((h * most) / w); w = most; }
-  if (w * h > EPUB_MAX_PIXELS) {
-    const k = Math.sqrt(EPUB_MAX_PIXELS / (w * h)) * 0.98;
+  if (w * h > pixels) {
+    const k = Math.sqrt(pixels / (w * h)) * 0.98;
     w = Math.floor(w * k); h = Math.floor(h * k);
   }
   if (w === width && h === height) { copyFileSync(src, dest); return { width: w, height: h }; }
@@ -468,29 +488,30 @@ async function drawingBox(browser, file, ground = SHEET_DARK) {
   return box;
 }
 
-/** A floor plan drawing: the sheet js/floorplan.js draws, printed to PDF by Chromium. */
-async function vectorFigure(browser, fig, out, date) {
+/** A floor plan drawing: the sheet js/floorplan.js draws, as a picture at DRAWING_PPI (print) and EPUB_WIDTH (eBook). */
+async function drawingFigure(browser, fig, out, date) {
   const { parseLayout } = await import(pathToFileURL(join(root, 'js/parse.js')).href);
   const { floorPlan, PAPER, toSVG } = await import(pathToFileURL(join(root, 'js/floorplan.js')).href);
-  const model = parseLayout(readFileSync(join(root, fig.vector.layout), 'utf8'));
-  const plan = floorPlan(model, { paper: PAPER, scale: null, room: null, date, dateWins: true, file: fig.vector.layout.split('/').pop() });
+  const model = parseLayout(readFileSync(join(root, fig.drawing.layout), 'utf8'));
+  const plan = floorPlan(model, { paper: PAPER, scale: null, room: null, date, dateWins: true, file: fig.drawing.layout.split('/').pop() });
   const svg = toSVG(plan, 0);
   const mm = (attr) => Number((new RegExp(`${attr}="([\\d.]+)mm"`).exec(svg) || [])[1]);
   const [wmm, hmm] = [mm('width'), mm('height')];
   if (!wmm || !hmm) throw new Error(`${fig.name}: the sheet's SVG gives no size in mm`);
-  const context = await browser.newContext({ viewport: { width: Math.round(wmm * 4), height: Math.round(hmm * 4) }, deviceScaleFactor: 1 });
+  const context = await browser.newContext({ viewport: { width: EPUB_WIDTH, height: EPUB_WIDTH }, deviceScaleFactor: 1 });
   const page = await context.newPage();
-  const sized = svg.replace(/width="[\d.]+mm" height="[\d.]+mm"/, `width="${wmm}mm" height="${hmm}mm" style="display:block"`);
-  await page.setContent(`<!DOCTYPE html><html><head><style>@page{size:${wmm}mm ${hmm}mm;margin:0}html,body{margin:0}</style></head><body>${sized}</body></html>`);
-  await page.pdf({ path: join(out, 'print', `${fig.name}.pdf`), width: `${wmm}mm`, height: `${hmm}mm`, printBackground: true, pageRanges: '1' });
-  // The EPUB's: the same sheet as a picture.
-  const pxW = EPUB_WIDTH;
-  const pxH = Math.round((hmm / wmm) * pxW);
-  await page.setViewportSize({ width: pxW, height: pxH });
-  await page.setContent(`<!DOCTYPE html><html><body style="margin:0;background:#fff">${svg.replace(/width="[\d.]+mm" height="[\d.]+mm"/, `width="${pxW}" height="${pxH}"`)}</body></html>`);
-  await page.screenshot({ path: join(out, 'epub', `${fig.name}.png`), clip: { x: 0, y: 0, width: pxW, height: pxH } });
+  // The sheet drawn w pixels across, on white, into file.
+  const draw = async (w, file) => {
+    const h = Math.round((hmm / wmm) * w);
+    await page.setViewportSize({ width: w, height: h });
+    await page.setContent(`<!DOCTYPE html><html><body style="margin:0;background:#fff">${svg.replace(/width="[\d.]+mm" height="[\d.]+mm"/, `width="${w}" height="${h}" style="display:block"`)}</body></html>`);
+    await page.screenshot({ path: file, clip: { x: 0, y: 0, width: w, height: h } });
+    return { width: w, height: h };
+  };
+  const print = await draw(DRAWING_WIDTH, join(out, 'print', `${fig.name}.png`));
+  const epub = await draw(EPUB_WIDTH, join(out, 'epub', `${fig.name}.png`));
   await context.close();
-  return { width: pxW, height: pxH, vector: true, sheet: `${wmm} x ${hmm} mm` };
+  return { ...print, epub, drawing: true, sheet: `${wmm} x ${hmm} mm` };
 }
 
 /**
@@ -524,9 +545,9 @@ export async function takeFigures(out, { stub = false, only = '', log = console.
   try {
     for (const fig of chosen) {
       const t = performance.now();
-      if (fig.vector) {
-        manifest.figures[fig.name] = { what: fig.what, ...(await vectorFigure(browser, fig, out, date)) };
-        log(`  figure  ${fig.name} (vector)  ${Math.round(performance.now() - t)} ms`);
+      if (fig.drawing) {
+        manifest.figures[fig.name] = { what: fig.what, ...(await drawingFigure(browser, fig, out, date)) };
+        log(`  figure  ${fig.name} (drawing)  ${manifest.figures[fig.name].width}x${manifest.figures[fig.name].height}  ${Math.round(performance.now() - t)} ms`);
         continue;
       }
       const scale = fig.scale || FIGURE_SCALE;
@@ -563,9 +584,11 @@ export async function takeFigures(out, { stub = false, only = '', log = console.
           const tight = { x: clip.x + b.x0 / scale, y: clip.y + b.y0 / scale, width: (b.x1 - b.x0 + 1) / scale, height: (b.y1 - b.y0 + 1) / scale };
           await page.screenshot({ path: file, clip: tight });
         }
-        const size = pngSize(readFileSync(file));
         // The cover's pictures are the cover's alone: the eBook has its front as a whole.
         const epub = fig.cover ? null : await shrink(browser, file, join(out, 'epub', `${fig.name}.png`));
+        // Then the print picture, at most PRINT_MOST across (the cover's are set by the cover).
+        if (!fig.cover) await shrink(browser, file, file, PRINT_MOST, Infinity);
+        const size = pngSize(readFileSync(file));
         manifest.figures[fig.name] = { what: fig.what, url: fig.url || '', ...size, ...(epub ? { epub } : { cover: true }) };
         if (said.length) problems.push(`${fig.name}: ${said.join('; ')}`);
         log(`  figure  ${fig.name}  ${size.width}x${size.height}  ${Math.round(performance.now() - t)} ms`);

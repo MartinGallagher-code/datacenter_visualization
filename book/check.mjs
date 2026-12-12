@@ -9,9 +9,11 @@
 // The rules and where they come from are in book/README.md ("Lulu's rules").
 //
 //   interior.pdf   the trim size, 32 to 800 pages, every font embedded, no
-//                  picture under 300 DPI as placed, no word within the 0.5 in
-//                  safety margin, and none within Lulu's gutter for the page
-//                  count on the spine side
+//                  picture under 300 DPI or over 600 PPI as placed, no line
+//                  thinner than 0.14 pt, no picture placed as a PDF page
+//                  (whose lines and lettering are scaled where this cannot
+//                  see), no word within the 0.5 in safety margin, and none
+//                  within Lulu's gutter for the page count on the spine side
 //   cover.pdf      back, spine and front with 0.125 in of bleed all round,
 //                  the spine as Lulu's formula gives it for that page count,
 //                  every font embedded, and once book.json has the
@@ -27,7 +29,7 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join, posix, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { inflateRawSync } from 'node:zlib';
+import { inflateRawSync, inflateSync } from 'node:zlib';
 
 const here = dirname(fileURLToPath(import.meta.url));
 export const BOOK = JSON.parse(readFileSync(join(here, 'book.json'), 'utf8'));
@@ -41,6 +43,12 @@ function run(cmd, args, opts = {}) {
 }
 
 // ------------------------------------------------------------------ Lulu's numbers
+
+/** What Lulu's file review flags in an interior: a picture over 600 PPI as placed, a line under 0.14 pt. */
+export const MOST_PPI = 600;
+export const THINNEST_LINE = 0.14;
+/** Inches the build adds to Lulu's inside margin (book/build.mjs). */
+export const INNER_SLACK = 0.0625;
 
 /** The inside margin Lulu asks for at this page count: the safety margin and the gutter. */
 export function insideMargin(pages, print = BOOK.print) {
@@ -127,6 +135,61 @@ export function pictures(file) {
   }).filter((p) => p.type === 'image');
 }
 
+/** What is wrong with the pictures as placed: under 300 DPI, or over Lulu's 600 PPI. */
+export function pictureProblems(pics) {
+  const problems = [];
+  for (const p of pics) {
+    const [lo, hi] = [Math.min(p.xppi, p.yppi), Math.max(p.xppi, p.yppi)];
+    if (lo < 299) problems.push(`interior.pdf: page ${p.page}: a picture at ${lo} DPI as placed (300 is the least)`);
+    else if (hi > MOST_PPI) problems.push(`interior.pdf: page ${p.page}: a picture at ${hi} PPI as placed (Lulu flags over ${MOST_PPI}: it makes the file larger and prints no better)`);
+  }
+  return problems;
+}
+
+/**
+ * The PDF's drawing, read from its streams: every line width a page sets
+ * (the w operator), and how many pictures are placed as PDF pages (Form
+ * XObjects). LaTeX draws its rules unscaled, so a width read here is the
+ * width printed. A placed PDF page is drawn at whatever scale it is placed,
+ * so its lines and lettering can print far finer than its own file says:
+ * the book's pictures are PNG, and a placed page is reported.
+ */
+export function drawing(buf) {
+  const text = buf.toString('latin1');
+  const widths = [];
+  let forms = 0;
+  const at = /stream\r?\n/g;
+  let m;
+  while ((m = at.exec(text))) {
+    const head = text.lastIndexOf('obj', m.index);
+    if (head < 0) continue;
+    const dict = text.slice(head, m.index);
+    if (!dict.trimEnd().endsWith('>>')) continue;
+    const start = m.index + m[0].length;
+    const end = text.indexOf('endstream', start);
+    if (end < 0) break;
+    at.lastIndex = end;
+    if (/\/Subtype\s*\/Form\b/.test(dict)) forms++;
+    // Only page and form content: not pictures, fonts, colour profiles, metadata or object streams.
+    if (/\/Subtype\s*\/(Image|Type1C|CIDFontType0C|OpenType|XML)\b|\/Length[123]\b|\/Type\s*\/(ObjStm|XRef|Metadata|EmbeddedFile)\b|\/N\s+\d/.test(dict)) continue;
+    let data = buf.subarray(start, end);
+    if (/\/FlateDecode\b/.test(dict)) {
+      try { data = inflateSync(data); } catch { continue; }
+    } else if (/\/Filter\b/.test(dict)) continue;
+    for (const w of data.toString('latin1').matchAll(/(?:^|[\s\]])(\d*\.?\d+)\s+w(?=\s)/g)) widths.push(Number(w[1]));
+  }
+  return { widths, forms };
+}
+
+/** What is wrong with the drawing: a line under 0.14 pt, a picture placed as a PDF page. */
+export function drawingProblems({ widths, forms }) {
+  const problems = [];
+  const thin = widths.filter((w) => w < THINNEST_LINE);
+  if (thin.length) problems.push(`interior.pdf: ${thin.length} line(s) as thin as ${Math.min(...thin)} pt (Lulu flags under ${THINNEST_LINE} pt: they may print faintly or not at all)`);
+  if (forms) problems.push(`interior.pdf: ${forms} picture(s) placed as a PDF page, whose lines and lettering print at the scale it is placed: give it as a PNG`);
+  return problems;
+}
+
 /** Every word on every page, with its box in points from the top left. */
 export function words(file) {
   const html = run('pdftotext', ['-bbox', file, '-']);
@@ -160,9 +223,8 @@ export function checkInterior(file, { print = BOOK.print, inner = null } = {}) {
   });
   const loose = fontsNotEmbedded(file);
   if (loose.length) problems.push(`interior.pdf: fonts not embedded: ${[...new Set(loose)].join(', ')}`);
-  for (const p of pictures(file)) {
-    if (Math.min(p.xppi, p.yppi) < 299) problems.push(`interior.pdf: page ${p.page}: a picture at ${Math.min(p.xppi, p.yppi)} DPI as placed (300 is the least)`);
-  }
+  problems.push(...pictureProblems(pictures(file)));
+  problems.push(...drawingProblems(drawing(readFileSync(file))));
   const want = insideMargin(pages, print);
   if (inner !== null && inner < want - 1e-6) {
     problems.push(`interior.pdf: set with a ${inner} in inside margin, and Lulu's gutter table asks for ${want} in at ${pages} pages`);

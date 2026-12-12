@@ -43,7 +43,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { bookFiles, BOOK, coverage, exampleProblems, figureProblems, linkProblems, readBook } from './coverage.mjs';
-import { checkCover, checkEpub, checkInterior, coverSize, ean13, findEpubcheck, insideMargin, isbnDigits, isbnProblems } from './check.mjs';
+import { checkCover, checkEpub, checkInterior, coverSize, ean13, findEpubcheck, INNER_SLACK, insideMargin, isbnDigits, isbnProblems } from './check.mjs';
 import { takeFigures } from './figures.mjs';
 import { ramp } from '../js/palette.js';
 
@@ -145,7 +145,7 @@ export function indexTwice(ind) {
   return twice;
 }
 
-export const INNER_SLACK = 0.0625;
+export { INNER_SLACK };
 
 function printEdition({ work, figures, meta, files, log }) {
   const [tw, th] = BOOK.print.trim;

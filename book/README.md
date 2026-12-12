@@ -18,7 +18,7 @@ writes the three files Lulu takes into `OUT/`:
 
 | File | What it is |
 |---|---|
-| `interior.pdf` | the paperback's pages: Crown Quarto (7.44 x 9.68 in), fonts embedded, every picture at 300 DPI or more, the inside margin Lulu asks for at its page count |
+| `interior.pdf` | the paperback's pages: Crown Quarto (7.44 x 9.68 in), fonts embedded, every picture at 300 DPI to 600 PPI, the inside margin Lulu asks for at its page count |
 | `cover.pdf` | back, spine and front in one piece, 0.125 in of bleed round it, the spine as wide as the page count makes it |
 | `book.epub` | the eBook: EPUB 3, checked by EPUBCheck 5, with an index whose entries are links |
 
@@ -191,7 +191,10 @@ viewer has changed enough that a reader of the last one would be misled;
 | Inside margin by page count: nothing extra to 60 pages, +0.125 in to 150, +0.5 to 400, +0.625 to 600, +0.75 past that | `book.json` `print.gutter`; the build sets the margin for the page count it comes to, a sixteenth of an inch wider than Lulu's least so that punctuation hung past a line's end stays clear of it, and builds again if that changes the count |
 | 0.5 in safety margin | `check.mjs` finds every word on every page and fails one closer to the edge |
 | Fonts embedded | `check.mjs`, with `pdffonts` |
-| Pictures at 300 DPI or more | `figures.mjs` takes them at three pixels to a CSS pixel; `book.lua` never sets one wider than that allows; `check.mjs` measures each, with `pdfimages` |
+| Pictures at 300 DPI or more | `figures.mjs` takes them at three pixels to a CSS pixel; `book.lua` never sets one wider than that allows; `check.mjs` measures each as placed, with `pdfimages` |
+| Pictures at most 600 PPI (Lulu's file review flags more; optional) | `figures.mjs` keeps each print copy to 400 PPI across the narrowest text width (2151 px), and the floor-plan drawing to 600 (3226 px); `check.mjs` fails one over 600 as placed |
+| Lines at least 0.14 pt (Lulu's file review flags thinner) | the page's own rules are 0.4 to 0.8 pt, and every figure is a PNG: a PDF page placed as a picture prints its hairlines and lettering at the scale it is placed, so `book.lua` places none. `check.mjs` reads every line width the pages set and fails one under 0.14 pt, and fails a picture placed as a PDF page |
+| Text at least 5 pt (Lulu's file review flags smaller; optional) | the smallest text is the code's marks where a line wraps, about 6 pt and 7 pt (`tex/interior.latex`). Lulu's review may still say some text is under 5 pt: Inter's em is 2048 units, and LuaTeX writes its size scaled to that (Inter at 7.7 pt is written 3.76), which a reader that skips the font's own matrix takes for the size. Nothing prints under 5 pt |
 | Cover: one piece, spine = pages / 444 + 0.06 in, 0.125 in bleed | `check.mjs` `coverSize()`, which the cover is drawn to and checked against |
 | The ISBN's barcode on the back of an uploaded cover: EAN-13, black on white, 2.5 x 1.7 in with 0.25 in of white padding, bottom right, at least 0.25 in from any edge (Lulu adds one only to covers made in its own cover tool) | `build.mjs` `barcodeTikz()` draws it from `isbn.print` into the box `tex/cover.latex` leaves; `check.mjs` finds the ISBN over it |
 | An ISBN-13 that is real: 978 or 979, and its check digit right; the paperback's and the eBook's different | `build.mjs` refuses `book.json` otherwise (`isbnFaults()`) |
