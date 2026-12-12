@@ -23,7 +23,12 @@
   })
 }
 \setmainfont{TeX Gyre Pagella}[Ligatures=TeX, RawFeature={fallback=bookfallback}]
-\setsansfont{Inter}[Scale=MatchLowercase, RawFeature={fallback=bookfallback}]
+% Inter from the folder LuaTeX runs in, where book/upem.py has made its em
+% 1000 units: Inter's own 2048 is written at a scaled size, which Lulu's file
+% review reads as text under 5 pt.
+\setsansfont{Inter}[Path=./, Extension=.otf,
+  UprightFont=*-Regular, BoldFont=*-Bold, ItalicFont=*-Italic, BoldItalicFont=*-BoldItalic,
+  Scale=MatchLowercase, RawFeature={fallback=bookfallback}]
 \setmonofont{JetBrains Mono}[Scale=0.84, RawFeature={fallback=bookfallback;-calt;-liga}]
 \linespread{1.06}
 \usepackage[protrusion=true,expansion=true]{microtype}
@@ -64,6 +69,13 @@
 \renewcommand{\cftpartpagefont}{\sffamily\bfseries\color{bookaccent}}
 \renewcommand{\cftchapfont}{\sffamily\bfseries}
 \renewcommand{\cftchappagefont}{\sffamily\bfseries}
+% A section number's box as wide as 88.88 in the contents' own font, and
+% the gap after it: tocloft's 2.3em holds 25.1 and no more, so 25.10 ran
+% into its title. Measured once the fonts are loaded.
+\newlength{\booksecnumwidth}
+\AtBeginDocument{%
+  \settowidth{\booksecnumwidth}{\cftsecfont 88.88}%
+  \setlength{\cftsecnumwidth}{\dimexpr\booksecnumwidth+0.6em\relax}}
 
 % ---------------------------------------------------------------- running heads
 \usepackage{fancyhdr}
@@ -97,7 +109,10 @@
 \usepackage{fvextra}
 \DefineVerbatimEnvironment{bookcode}{Verbatim}{
   fontsize=\small, breaklines=true, breakanywhere=true,
-  breaksymbolleft={\tiny\ensuremath{\hookrightarrow}},
+  % A wrapped line's mark at 7 pt: fvextra's own, at 4.98 pt, is under the
+  % 5 pt Lulu's file review flags. (Its mark where a line breaks, a
+  % subscript at \footnotesize, is 6 pt.)
+  breaksymbolleft={\scriptsize\ensuremath{\hookrightarrow}},
   frame=leftline, framerule=0.6pt, rulecolor=\color{bookrule},
   framesep=0.7em, xleftmargin=0.3em,
 }

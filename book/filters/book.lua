@@ -242,35 +242,29 @@ local inline_filter = {
     return nil
   end,
   Image = function(el)
-    -- figures/NAME: the print picture (a PDF where there is one) or the EPUB's.
+    -- figures/NAME: the print picture or the EPUB's. Every one is a PNG:
+    -- a PDF page placed here would print its lines and lettering at the
+    -- scale it was set at, which book/check.mjs cannot see (figures.mjs).
     local name = el.src:match('^figures/([%w%-_]+)$')
     if not name then return nil end
     if is_latex then
-      local pdf = FIGURES .. '/print/' .. name .. '.pdf'
       local png = FIGURES .. '/print/' .. name .. '.png'
-      local f = io.open(pdf, 'rb')
-      if f then
-        f:close()
-        el.src = pdf
-        if not el.attributes.width then el.attributes.width = string.format('%.2fin', TEXTWIDTH_IN) end
-      else
-        el.src = png
-        -- Never wider than its pixels allow at 300 DPI.
-        local fh = io.open(png, 'rb')
-        if fh then
-          local head = fh:read(24)
-          fh:close()
-          if head and #head == 24 then
-            local w = string.unpack('>I4', head, 17)
-            local most = w / MIN_DPI
-            local want = TEXTWIDTH_IN
-            local said = el.attributes.width
-            if said then
-              local pct = said:match('^(%d+)%%$')
-              if pct then want = TEXTWIDTH_IN * tonumber(pct) / 100 end
-            end
-            el.attributes.width = string.format('%.2fin', math.min(want, most))
+      el.src = png
+      -- Never wider than its pixels allow at 300 DPI.
+      local fh = io.open(png, 'rb')
+      if fh then
+        local head = fh:read(24)
+        fh:close()
+        if head and #head == 24 then
+          local w = string.unpack('>I4', head, 17)
+          local most = w / MIN_DPI
+          local want = TEXTWIDTH_IN
+          local said = el.attributes.width
+          if said then
+            local pct = said:match('^(%d+)%%$')
+            if pct then want = TEXTWIDTH_IN * tonumber(pct) / 100 end
           end
+          el.attributes.width = string.format('%.2fin', math.min(want, most))
         end
       end
     elseif is_epub then

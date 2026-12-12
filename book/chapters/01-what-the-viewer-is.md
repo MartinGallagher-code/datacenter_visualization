@@ -37,8 +37,8 @@ The viewer draws this in two ways.
 - **From above.** A room whose line says `layout=tiles` stands each rack
   on its floor tile, and the **Plan view** draws it from above as a floor
   plan, to scale: each rack the size of its footprint on the tiles, the
-  hot and cold aisles between the rows, the walls, columns, doors and cable
-  trays, and a scale bar. **Export plan** saves the same floor plan as a
+  hot floor behind the racks and the cold aisles in front of them, the
+  walls, columns, doors and cable trays, and a scale bar. **Export plan** saves the same floor plan as a
   drawing for CAD or to print. Chapter 8 explains [the plan
   view](#from-above-the-plan-view).
 
@@ -57,9 +57,13 @@ The viewer reads two kinds of file.
 - **The layout**, a `.dc` file, is what is where: the tree above and its
   networks. It is indented text, one line per element or per range of
   elements, so the lines `rack R[01..12] u=42` and `node u[01..20]
-  role=server` beneath it make twelve racks of twenty servers. Part II
-  describes every line it can hold, starting with [Describing a
-  site](#the-layout-file-dc).
+  role=server` beneath it make twelve racks of twenty servers. What many
+  elements share is said once: on the line that holds them, in a device
+  model they name, or in an `apply` rule that picks them by name, as
+  `apply kind=rack,id=A_HC_* footprint=600x1200mm` gives every rack whose
+  id begins `A_HC_` its footprint (see [Settings by
+  selector](#settings-by-selector-apply)). Part II describes every line it
+  can hold, starting with [Describing a site](#the-layout-file-dc).
 - **Results**, a `.tsv` file, are readings: one sample a line, the name
   of a test, the element it was measured on, and the value. A results file
   is added to, never rewritten: a new run's lines go on the end. The
