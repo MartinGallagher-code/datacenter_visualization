@@ -34,10 +34,14 @@ examples read by the viewer's own parser and its pictures taken from the
 viewer each time; [book/README.md](book/README.md) says how, and how an
 edition is published. Its text is licensed CC BY-SA 4.0.
 
-Current version **4.0.0** — see [CHANGELOG.md](CHANGELOG.md). One number
+Current version **4.0.1** — see [CHANGELOG.md](CHANGELOG.md). One number
 covers the viewer, the file formats and the tools; the formats are the
-compatibility promise, so a file that loads today loads on every later 4.x
-([how a release is cut](docs/releasing.md)). 2.0.0 changed one thing from
+compatibility promise, so a file that loads with no warning today loads with
+no warning on every later 4.x. How it is drawn can change in a minor version,
+which says what draws differently; since 4.0.1 only a file that stops loading
+or gets a new warning, or a tool flag removed or changed in meaning, takes a
+new first number ([what a number means](docs/releasing.md#what-a-number-means)).
+2.0.0 changed one thing from
 1.x: a rack that says which way it faces now stands its footprint at its
 front-left tile. 3.0.0 changed two from 2.x: a floor tile is written only
 as `grid=` (`tile_row=` and `tile_col=` are no longer read), and
