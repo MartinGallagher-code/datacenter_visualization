@@ -41,38 +41,52 @@ def font_files(folders=None):
     return found
 
 
+def convert(job):
+    """One font: (name, its em as found, or None, and what went wrong, or None)."""
+    name, src, out = job
+    from fontTools.ttLib import TTFont
+    from fontTools.ttLib.scaleUpem import scale_upem
+    try:
+        font = TTFont(src)
+        was = font['head'].unitsPerEm
+        if was != 1000:
+            scale_upem(font, 1000)
+        font.save(os.path.join(out, name))
+        return name, was, None
+    except Exception as e:  # a font fontTools cannot read or write
+        return name, None, str(e)
+
+
 def main(argv):
     if len(argv) < 2 or argv[0] in ('-h', '--help'):
         print(__doc__.strip().split('\n\n')[0], file=sys.stderr)
         return 2
     try:
-        from fontTools.ttLib import TTFont
-        from fontTools.ttLib.scaleUpem import scale_upem
+        import fontTools.ttLib.scaleUpem  # noqa: F401  (4.37 and later)
     except ImportError:
         print('upem.py: needs fontTools 4.38 or later (apt install python3-fonttools, or pip install fonttools)', file=sys.stderr)
         return 1
     out, names = argv[0], argv[1:]
     files = font_files()
     status = 0
+    jobs = []
     for name in names:
-        src = files.get(name)
-        if not src:
+        if name in files:
+            jobs.append((name, files[name], out))
+        else:
             print(f'upem.py: {name}: not in {", ".join(f for f in FOLDERS if os.path.isdir(f))}', file=sys.stderr)
             status = 1
-            continue
-        try:
-            font = TTFont(src)
-            was = font['head'].unitsPerEm
-            if was != 1000:
-                scale_upem(font, 1000)
-            font.save(os.path.join(out, name))
-        except Exception as e:  # a font fontTools cannot read or write
-            print(f'upem.py: {name}: {e}', file=sys.stderr)
-            status = 1
-            continue
-        print(f'{name}: em {was} -> 1000' if was != 1000 else f'{name}: em 1000, copied')
+    # A font takes some seconds (every glyph's outline is rewritten), and
+    # each is its own: one process each, as many at once as there are CPUs.
+    from concurrent.futures import ProcessPoolExecutor
+    with ProcessPoolExecutor(max_workers=max(1, min(len(jobs), os.cpu_count() or 1))) as pool:
+        for name, was, err in pool.map(convert, jobs):
+            if err:
+                print(f'upem.py: {name}: {err}', file=sys.stderr)
+                status = 1
+            else:
+                print(f'{name}: em {was} -> 1000' if was != 1000 else f'{name}: em 1000, copied')
     return status
-
 
 if __name__ == '__main__':
     sys.exit(main(sys.argv[1:]))
