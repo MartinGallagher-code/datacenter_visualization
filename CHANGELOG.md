@@ -12,6 +12,14 @@ command-line tools**. A file that loads today loads on every later 1.x. The
 JavaScript modules are internal: they are read, forked and patched freely, but
 their shapes are not a promise.
 
+## 4.0.2 — 2026-12-12
+
+DV-053: **the contents' fix, from the first edition's 3.7.3.** 3.7.3, below,
+gives a two-digit section number room in the book's table of contents, made
+on the 3.7.1 viewer so that the first edition on Lulu could be rebuilt with
+it, from commit 9ace340. Here it joins 4.0.1. Nothing about the viewer
+changes from 4.0.0.
+
 ## 4.0.1 — 2026-12-12
 
 DV-053: **the first edition's ISBNs and Lulu fixes, on `main`.** 3.7.2,
@@ -104,6 +112,18 @@ it drew none** (see *Converting a 3.x file* below).
   hot floor is checked through `hotFloor`, and the rendered and exported
   aisles now carry the hot areas (`tiles.dc`'s DXF has four HOT AISLE
   texts where it had none).
+
+## 3.7.3 — 2026-12-12
+
+DV-053: **room in the contents for a two-digit section number.** In the
+book's table of contents a section number with two digits after the point
+ran into its title, as "25.10buffer=": tocloft's 2.3 em holds 25.1 and no
+more. That was 78 lines, 19.10 to 19.13, 24.10 to 24.18, 25.10 to 25.73 and
+28.10. The number's box is now as wide as 88.88 in the contents' own font,
+with a gap after it (`book/tex/interior.latex`), and `book/check.mjs` fails
+a contents line whose number runs into its title. The first edition on
+Lulu is rebuilt from this version: the 3.7.1 viewer, and nothing about it
+changes.
 
 ## 3.7.2 — 2026-12-11
 

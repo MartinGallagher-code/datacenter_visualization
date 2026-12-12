@@ -12,8 +12,9 @@
 //                  picture under 300 DPI or over 600 PPI as placed, no line
 //                  thinner than 0.14 pt, no picture placed as a PDF page
 //                  (whose lines and lettering are scaled where this cannot
-//                  see), no word within the 0.5 in safety margin, and none
-//                  within Lulu's gutter for the page count on the spine side
+//                  see), no word within the 0.5 in safety margin, none
+//                  within Lulu's gutter for the page count on the spine side,
+//                  and no section number in the contents run into its title
 //   cover.pdf      back, spine and front with 0.125 in of bleed all round,
 //                  the spine as Lulu's formula gives it for that page count,
 //                  every font embedded, and once book.json has the
@@ -204,6 +205,22 @@ export function words(file) {
   return pages;
 }
 
+/**
+ * A section number in the contents run into its title ("25.10buffer="),
+ * as pdftotext reads it: on a page of the contents, known by its leader
+ * dots, a word that is a number with a point and then a letter at once.
+ */
+export function contentsProblems(pages) {
+  const problems = [];
+  pages.forEach((page, i) => {
+    if (page.words.filter((w) => w.text === '.').length < 20) return;
+    for (const w of page.words) {
+      if (/^\d+\.\d+[^\d.\s]/.test(w.text)) problems.push(`interior.pdf: page ${i + 1}: "${w.text.slice(0, 30)}": a section number in the contents runs into its title`);
+    }
+  });
+  return problems;
+}
+
 // ------------------------------------------------------------------ the checks
 
 /**
@@ -232,7 +249,9 @@ export function checkInterior(file, { print = BOOK.print, inner = null } = {}) {
   const safety = print.safety * PT;
   const gutter = want * PT;
   const tol = 2;     // points: a word's box overhangs its letters a little
-  words(file).forEach((page, i) => {
+  const pageWords = words(file);
+  problems.push(...contentsProblems(pageWords));
+  pageWords.forEach((page, i) => {
     const recto = (i + 1) % 2 === 1;
     for (const w of page.words) {
       if (!w.text.trim()) continue;

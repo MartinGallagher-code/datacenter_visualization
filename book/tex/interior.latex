@@ -64,6 +64,13 @@
 \renewcommand{\cftpartpagefont}{\sffamily\bfseries\color{bookaccent}}
 \renewcommand{\cftchapfont}{\sffamily\bfseries}
 \renewcommand{\cftchappagefont}{\sffamily\bfseries}
+% A section number's box as wide as 88.88 in the contents' own font, and
+% the gap after it: tocloft's 2.3em holds 25.1 and no more, so 25.10 ran
+% into its title. Measured once the fonts are loaded.
+\newlength{\booksecnumwidth}
+\AtBeginDocument{%
+  \settowidth{\booksecnumwidth}{\cftsecfont 88.88}%
+  \setlength{\cftsecnumwidth}{\dimexpr\booksecnumwidth+0.6em\relax}}
 
 % ---------------------------------------------------------------- running heads
 \usepackage{fancyhdr}
