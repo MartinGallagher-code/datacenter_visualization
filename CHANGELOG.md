@@ -16,6 +16,27 @@ loading or gets a new warning or error, or a tool flag removed or changed in
 meaning (`docs/releasing.md`). The JavaScript modules are internal: they are
 read, forked and patched freely, but their shapes are not a promise.
 
+## 4.0.5 — 2026-12-13
+
+DV-054: **the book has moved to
+[MartinGallagher-code/books](https://github.com/MartinGallagher-code/books).**
+*Datacenter Layout Viewer: A Guide and Reference* now lives there, in
+`datacenter-layout-viewer/`, with its history, and is built against this
+repository at the commit it describes (96852f2, 4.0.3, the first edition's)
+rather than against whatever is checked out beside it. Nothing changed on
+Lulu: the projects and ISBNs are the ones 4.0.3 set up.
+
+- `book/`, `.github/workflows/book.yml`, the book's section of
+  `tests/run.mjs` and `LICENSES/CC-BY-SA-4.0.txt` (only the book's text
+  used it) are gone from here; `REUSE.toml` no longer names them.
+- The README's paragraph on the book and its file map point at the books
+  repository.
+- `js/hints.js` (`completedWords`, `referenceSnippets`) and `site/shots.mjs`
+  say that the book imports them at its pinned commit: a new edition that
+  moves the pin needs them still there.
+- A pull request here no longer reports the book's coverage: the book is
+  held to the commit it pins, not to `main`.
+
 ## 4.0.4 — 2026-12-13
 
 DV-055: **a major version only when a file stops loading the way it did.**
