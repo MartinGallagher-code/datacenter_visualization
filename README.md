@@ -34,11 +34,11 @@ examples read by the viewer's own parser and its pictures taken from the
 viewer each time; [book/README.md](book/README.md) says how, and how an
 edition is published. Its text is licensed CC BY-SA 4.0.
 
-Current version **4.0.1** — see [CHANGELOG.md](CHANGELOG.md). One number
+Current version **4.0.4** — see [CHANGELOG.md](CHANGELOG.md). One number
 covers the viewer, the file formats and the tools; the formats are the
 compatibility promise, so a file that loads with no warning today loads with
 no warning on every later 4.x. How it is drawn can change in a minor version,
-which says what draws differently; since 4.0.1 only a file that stops loading
+which says what draws differently; since 4.0.4 only a file that stops loading
 or gets a new warning, or a tool flag removed or changed in meaning, takes a
 new first number ([what a number means](docs/releasing.md#what-a-number-means)).
 2.0.0 changed one thing from
@@ -4317,8 +4317,9 @@ floor plan and cables it does without them, then 80 `#~detail` and 80
 - **What never moves:** `name=` (results files find elements by it), every
   setting the viewer reads (`id=`, `u=`, `at=`, `role=`, `color=`, `gbps=`,
   `ports=`, `model=`, `nic_gbps=`, `uplinks=` and the rest), the `+switch`
-  tag, and any attribute or tag the file's own link rules or model lines
-  name: a rule that selects on `serial=` keeps every `serial=` on its line.
+  tag, and any attribute or tag the file's own link rules, model lines or
+  `apply` rules name: a rule that selects on `serial=` keeps every
+  `serial=` on its line.
 - **Only from a line that makes one element**, since a details line names one
   path; and not for an element that has a details line already.
 - **A folded link line's comment** — the ports `dcfabric` writes — becomes a

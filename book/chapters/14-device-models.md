@@ -3,7 +3,10 @@
 A `model`{.ix} line defines a device once, and every element with `model=`{.ix} its
 name takes its settings and tags — `u=`, `+switch`, `gbps=`, `pps=`,
 `buffer=`, `latency=`, `ports=`, `breakout=` and anything else — wherever it
-does not set its own. Names match in any case; a `model=` no `model` line
+does not set its own. The `model=` may be on the element's own line or come
+from an `apply` rule that picks it, so `apply kind=node,id=leaf*
+model=7050DX4-32S` gives every leaf its datasheet at once (see [Settings by
+selector](#settings-by-selector-apply)). Names match in any case; a `model=` no `model` line
 defines is kept as a note, and one a letter off a defined name is named as
 a typo.[]{.ix t="warnings!`model=`!a letter off"} The two [Arista]{.ix t="Arista switches"} switches, from their datasheets:
 

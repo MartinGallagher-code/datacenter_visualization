@@ -14922,12 +14922,113 @@ if (!existsSync(join(root, 'book', 'book.json'))) {
   eq([1, 60, 61, 150, 151, 400, 401, 600, 601].map((n) => chk.insideMargin(n)), [0.5, 0.5, 0.625, 0.625, 1, 1, 1.125, 1.125, 1.25],
      'the inside margin is the 0.5 in safety plus Lulu\'s gutter for the page count');
   ok(Math.abs(chk.spineWidth(444) - 1.06) < 1e-9, 'the spine is pages / 444 + 0.06 in');
+  // What Lulu's file review flagged in the first upload (DV-053): pictures over 600 PPI, lines under 0.14 pt, text under 5 pt.
+  eq(chk.pictureProblems([{ page: 1, xppi: 382, yppi: 382 }, { page: 2, xppi: 250, yppi: 250 }, { page: 3, xppi: 625, yppi: 610 }, { page: 4, xppi: 300, yppi: 600 }]).map((p) => p.replace(/ \(.*$/, '')),
+     ['interior.pdf: page 2: a picture at 250 DPI as placed', 'interior.pdf: page 3: a picture at 625 PPI as placed'],
+     'a picture under 300 DPI or over 600 PPI as placed is reported, and one from 300 to 600 is not');
+  {
+    const { deflateSync } = await import('node:zlib');
+    const content = deflateSync(Buffer.from('q 0.1 w 0 0 m 10 0 l S Q\n0.598 w 0 0 m 0 10 l S\n[1 2] 0 d .4 w\n'));
+    const pdf = Buffer.concat([
+      Buffer.from(`%PDF-1.5\n1 0 obj\n<< /Length ${content.length} /Filter /FlateDecode >>\nstream\n`), content, Buffer.from('\nendstream\nendobj\n'),
+      Buffer.from('2 0 obj\n<< /Type /XObject /Subtype /Form /BBox [0 0 1 1] /Length 4 >>\nstream\nq Q\nendstream\nendobj\n'),
+      Buffer.from('3 0 obj\n<< /Type /XObject /Subtype /Image /Width 1 /Height 1 /Length 9 >>\nstream\n 0.01 w \nendstream\nendobj\n%%EOF\n'),
+    ]);
+    const d = chk.drawing(pdf);
+    eq([d.widths, d.forms], [[0.1, 0.598, 0.4], 1], 'the drawing is read from the page and form streams (inflated), and not from a picture\'s');
+    eq(chk.drawingProblems(d).map((p) => p.replace(/ \(.*$|, whose.*$/, '')), ['interior.pdf: 1 line(s) as thin as 0.1 pt', 'interior.pdf: 1 picture(s) placed as a PDF page'],
+       'a line under 0.14 pt and a picture placed as a PDF page are each reported');
+    eq(chk.drawingProblems({ widths: [0.398, 0.598, 0.797], forms: 0 }), [], 'LaTeX\'s own rules, 0.4 to 0.8 pt, are not');
+  }
+  ok(Math.abs(fig.TEXT_WIDTH.least - 5.3775) < 1e-9 && Math.abs(fig.TEXT_WIDTH.most - 6.1275) < 1e-9, 'the text is 5.3775 to 6.1275 in wide, whatever the page count');
+  ok(fig.PRINT_MOST / fig.TEXT_WIDTH.least <= 400 && fig.PRINT_MOST / fig.TEXT_WIDTH.most >= 300,
+     `a print picture is at most ${fig.PRINT_MOST} px across: never over 400 PPI, and still set at the text's full width at 300 DPI, at any page count`);
+  ok(fig.DRAWING_WIDTH / fig.TEXT_WIDTH.least <= 600 && fig.DRAWING_WIDTH / fig.TEXT_WIDTH.most >= 300,
+     `a floor plan drawing is ${fig.DRAWING_WIDTH} px across: never over Lulu's 600 PPI, and set at the text's full width`);
+  {
+    // A drawing's finest pen, widened to print: a picture's lines are not
+    // measured by Lulu or check.mjs, so they are made wide enough here.
+    const printed = (w, wmm) => w * (fig.TEXT_WIDTH.least / wmm) * 72;   // pt, sheet units in mm
+    const toy = fig.printSheet('<svg width="420mm" height="297mm" viewBox="0 0 420 297"><path stroke-width="0.13"/><path stroke-width="0.5"/><g style="stroke-width: 0.1"/></svg>', 420);
+    ok(toy.least >= 0.17 && toy.least < 0.18 && printed(toy.least, 420) >= chk.THINNEST_LINE,
+       `on an A3 sheet the least stroke is ${toy.least} mm, ${printed(toy.least, 420).toFixed(3)} pt as printed at the narrowest text: over Lulu's ${chk.THINNEST_LINE} pt`);
+    eq([...toy.svg.matchAll(/stroke-width[=:]"?\s*([\d.]+)/g)].map((m) => Number(m[1])), [toy.least, 0.5, toy.least], 'a thinner stroke is widened to it, as an attribute or a style; a wider one is left as it is');
+    const svg = toSVG(floorPlan(parseLayout(readFileSync(join(root, 'examples/tiles.dc'), 'utf8')), { date: '2026-12-12', file: 'tiles.dc' }));
+    const wmm = Number(/width="([\d.]+)mm"/.exec(svg)[1]);
+    const sheet = fig.printSheet(svg, wmm);
+    const widths = [...sheet.svg.matchAll(/stroke-width="([\d.]+)"/g)].map((m) => Number(m[1]));
+    ok(widths.length > 0 && Math.min(...widths) >= sheet.least && printed(Math.min(...widths), wmm) >= chk.THINNEST_LINE,
+       `examples/tiles.dc's sheet, for print: ${widths.length} strokes, the thinnest ${Math.min(...widths)} mm, ${printed(Math.min(...widths), wmm).toFixed(3)} pt as printed`);
+    ok([...svg.matchAll(/stroke-width="([\d.]+)"/g)].some((m) => printed(Number(m[1]), wmm) < chk.THINNEST_LINE), 'and as drawn it has a pen that would print under 0.14 pt, so the widening is needed');
+  }
+  ok(fig.FIGURES.some((f) => f.drawing) && fig.FIGURES.every((f) => !f.vector), 'the floor plan drawing is taken as a picture, and no figure is vector art placed as a PDF page');
+  ok(!/\\tiny\b/.test(readFileSync(join(bookDir, 'tex/interior.latex'), 'utf8')), 'the interior\'s template sets nothing in \\tiny, which is under 5 pt');
+  ok(!/'\.pdf'/.test(readFileSync(join(bookDir, 'filters/book.lua'), 'utf8')), 'book.lua places every print picture as a PNG, never a PDF page');
+  {
+    // The contents (DV-053): 25.10 ran into its title, as "25.10buffer=".
+    const leaders = Array.from({ length: 30 }, () => ({ text: '.' }));
+    const page = (...texts) => ({ words: [...texts.map((text) => ({ text })), ...leaders] });
+    eq(chk.contentsProblems([page('25.9', 'breakout=', '195'), page('25.10buffer=', '195', '24.18A')]).map((p) => p.replace(/: a section.*$/, '')),
+       ['interior.pdf: page 2: "25.10buffer="', 'interior.pdf: page 2: "24.18A"'], 'a section number run into its title in the contents is reported, by page');
+    eq(chk.contentsProblems([page('25.10', 'buffer=', '195', '3.7.2', '25.1'), { words: [{ text: '0.5in' }, { text: '.' }] }]), [],
+       'a number with its gap, a version, and a body page with no leader dots are not');
+    const tex = readFileSync(join(bookDir, 'tex/interior.latex'), 'utf8');
+    ok(/\\settowidth\{\\booksecnumwidth\}\{\\cftsecfont 88\.88\}/.test(tex) && /\\setlength\{\\cftsecnumwidth\}/.test(tex),
+       'the contents\' section number box is measured to hold 88.88, two digits each side of the point');
+  }
+  {
+    // Text Lulu reads as under 5 pt (DV-053): LuaTeX wrote Inter, whose em is
+    // 2048 units, at its size x 1000/2048, 7.7 pt as 3.76 in the Tf.
+    const { deflateSync } = await import('node:zlib');
+    const content = deflateSync(Buffer.from('BT /F46 3.76137 Tf 1 0 0 1 72 72 Tm [(a)]TJ /F12 9.96264 Tf (b) Tj ET\n'));
+    const pdf = Buffer.concat([
+      Buffer.from(`%PDF-1.5\n1 0 obj\n<< /Length ${content.length} /Filter /FlateDecode >>\nstream\n`), content, Buffer.from('\nendstream\nendobj\n%%EOF\n'),
+    ]);
+    eq(chk.drawing(pdf).sizes, [3.76137, 9.96264], 'every size the page sets text at is read from its stream');
+    eq(chk.textProblems([3.76137, 9.96264, 5.97758], 'cover.pdf').map((p) => p.replace(/ \(.*$/, '')), ['cover.pdf: 1 run(s) of text set as small as 3.76137 pt'],
+       'text set under 5 pt is reported, in the file named');
+    eq(chk.textProblems([5, 5.97758, 7.7], 'interior.pdf'), [], 'and text at 5 pt or more is not');
+    const interior = readFileSync(join(bookDir, 'tex/interior.latex'), 'utf8');
+    const cover = bld.coverTemplate();
+    const loaded = [
+      ...[...interior.matchAll(/(?:Upright|Bold|Italic|BoldItalic)Font=\*-([A-Za-z]+)/g)].map((m) => `Inter-${m[1]}.otf`),
+      ...[...cover.matchAll(/\b(Inter(?:Display)?-[A-Za-z]+\.otf)/g)].map((m) => m[1]),
+    ];
+    ok(loaded.length >= 10, `the templates load Inter by file  (${[...new Set(loaded)].join(', ')})`);
+    eq([...new Set(loaded)].filter((f) => !bld.INTER.includes(f)), [], 'and every file they load is one book/upem.py gives an em of 1000 units');
+    const inters = [...`${interior}\n${cover}`.matchAll(/\\(?:setsansfont|setmainfont|newfontfamily\\\w+)\{Inter[^}]*\}\[([^\]]*)\]/g)];
+    ok(inters.length === 6 && inters.every((m) => /(^|[\s,])Path=\.\//.test(m[1])), `each loads it from the folder LuaTeX runs in, Path=./  (${inters.length} families)`);
+    eq([...cover.matchAll(/\\fontsize\{([\d.]+)\}/g)].map((m) => Number(m[1])).filter((s) => s < 6), [], 'the cover sets nothing under 6 pt, the least Lulu asks for small text');
+  }
   {
     const size = chk.coverSize(352);
     ok(Math.abs(size.width - (2 * 7.44 + 352 / 444 + 0.06 + 0.25)) < 1e-9 && Math.abs(size.height - (9.68 + 0.25)) < 1e-9,
        `the cover is back, spine and front, and 0.125 in of bleed all round  (${size.width} x ${size.height})`);
   }
   eq(cov.BOOK.print.trim, [7.44, 9.68], 'the trim is Crown Quarto');
+
+  // The ISBNs (DV-053): real ones, the barcode drawn from the paperback's.
+  eq([chk.isbnProblems('978-0-557-45829-5'), chk.isbnProblems('9780557458141')], [[], []], 'an ISBN-13 with its check digit right passes, with hyphens or without');
+  eq([chk.isbnProblems('978-0-557-45829-4').length, chk.isbnProblems('977-0-557-45829-5').length, chk.isbnProblems('0-557-45829-5').length], [1, 1, 1],
+     'and one with a wrong check digit, a prefix other than 978 or 979, or ten digits does not');
+  eq(bld.isbnFaults(cov.BOOK.isbn), [], 'book.json\'s two ISBNs are good');
+  ok(cov.BOOK.isbn.print && cov.BOOK.isbn.ebook, 'and both are there: the paperback\'s and the eBook\'s, from Lulu');
+  eq(bld.isbnFaults({ print: '978-0-557-45829-5', ebook: '9780557458295' }).length, 1, 'the paperback and the eBook may not share an ISBN');
+  {
+    // 9780557458295, read back as that by a scanner (Chrome's BarcodeDetector) when this was written.
+    const want = '10101110110001001010011101100010111001011101101010101110010011101001000110110011101001001110101';
+    eq(chk.ean13('978-0-557-45829-5'), want, 'the EAN-13 symbol for the paperback\'s ISBN is the one a scanner reads as it');
+    const m = chk.ean13('4006381333931');
+    ok(m.length === 95 && m.startsWith('101') && m.slice(45, 50) === '01010' && m.endsWith('101'),
+       'an EAN-13 symbol is 95 modules: start, centre and end guards in their places');
+    eq(m.slice(3, 45), '0001101' + '0100111' + '0101111' + '0111101' + '0001001' + '0110011', 'its left half uses the sets its first digit picks (4: L G L L G G, from GS1\'s tables)');
+    const tikz = bld.barcodeTikz('978-0-557-45829-5');
+    eq((tikz.match(/\\fill\[black\]/g) || []).length, (chk.ean13('9780557458295').match(/1+/g) || []).length, 'the cover draws one bar for each run of bars in the symbol');
+    ok(/ISBN 978-0-557-45829-5\}/.test(tikz) && (tikz.match(/\\node/g) || []).length === 14, 'with the ISBN over it and its thirteen digits under it');
+    eq(bld.barcodeTikz(''), '', 'and nothing, the box left white, when there is no ISBN yet');
+    const cover = bld.coverTemplate();
+    ok(/\\fill\[white\] \(\\bcx, \\bcy\) rectangle \+\+\(2\.5, 1\.7\);\n@@barcode@@/.test(cover), 'the barcode\'s white box is the 2.5 x 1.7 in Lulu asks for, with the bars in it');
+  }
 
   // The index: one entry however TeX wrote it out, and two of one name found.
   eq(bld.tidyIndex('\\indexentry{stream=@\\texttt  {stream=\\allowbreak  {}}|hyperpage}{108} \\ldots x'),
@@ -14964,7 +15065,7 @@ if (!existsSync(join(root, 'book', 'book.json'))) {
     ok(/path = \["book\/chapters\/\*\*", "book\/parts\/\*\*", "book\/book\.json"\]\nprecedence = "closest"\nSPDX-FileCopyrightText = "[^"]+"\nSPDX-License-Identifier = "CC-BY-SA-4\.0"/.test(reuse),
        'REUSE.toml puts the book\'s text under CC BY-SA 4.0');
     ok(/Attribution-ShareAlike 4\.0 International/.test(readFileSync(join(root, 'LICENSES/CC-BY-SA-4.0.txt'), 'utf8')), 'and LICENSES/ holds that licence\'s text');
-    const code = ['build.mjs', 'check.mjs', 'coverage.mjs', 'figures.mjs', 'filters/book.lua', 'tex/interior.latex', 'tex/cover.latex', 'tex/book.ist', 'epub/book.css'];
+    const code = ['build.mjs', 'check.mjs', 'coverage.mjs', 'figures.mjs', 'upem.py', 'filters/book.lua', 'tex/interior.latex', 'tex/cover.latex', 'tex/book.ist', 'epub/book.css'];
     eq(code.filter((f) => !/SPDX-License-Identifier: GPL-3\.0-or-later/.test(readFileSync(join(bookDir, f), 'utf8').slice(0, 400))), [], 'the book\'s build files carry the GPL header');
     const pyproject = readFileSync(join(root, 'pyproject.toml'), 'utf8');
     ok(!/"\/?book"/.test(pyproject), 'pyproject.toml puts nothing of book/ in the wheel or the sdist');

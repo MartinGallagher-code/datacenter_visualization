@@ -53,7 +53,7 @@ a promise, and a rename in `js/` is not a major bump.
 One case is minor however it reads: **a new key** whose name a file had
 already used as an attribute of its own. Such a file may now get a warning
 for a value the new key does not take, but every new key could do that to
-some file, and the changelog entry names the key. The rule dates from 4.0.1
+some file, and the changelog entry names the key. The rule dates from 4.0.4
 (DV-055). Earlier numbers are not changed: under it, 4.0.0 would have been
 3.8.0.
 

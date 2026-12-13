@@ -11,12 +11,12 @@ contracts — **the file formats** (`.dc` layouts, `.tsv`/JSON results) and **th
 command-line tools**. A file that loads with no warning today loads with no
 warning on every later version with the same first number; how it is drawn
 can change in a minor version, and that version's entry says what draws
-differently. Since 4.0.1 a major version is only for a file that stops
+differently. Since 4.0.4 a major version is only for a file that stops
 loading or gets a new warning or error, or a tool flag removed or changed in
 meaning (`docs/releasing.md`). The JavaScript modules are internal: they are
 read, forked and patched freely, but their shapes are not a promise.
 
-## 4.0.1 — 2026-12-12
+## 4.0.4 — 2026-12-13
 
 DV-055: **a major version only when a file stops loading the way it did.**
 Nothing in the viewer, the formats or the tools changes; this is the rule
@@ -36,6 +36,67 @@ for numbering them.
   are not changed. Under this rule 4.0.0 (DV-052: hot floor behind every
   facing rack) would have been 3.8.0, since a 3.x file loads as it did and
   only draws more hot floor.
+
+## 4.0.3 — 2026-12-12
+
+DV-053: **the first edition describes the latest viewer.** The owner asked
+for the book's text to be brought up to the latest version, the `apply`
+rules among it, so the edition on Lulu is now built here, at 4.0.3, and no
+longer on the 3.7.1 viewer (3.7.2 and 3.7.3, below, were drafts on Lulu and
+were never published). It carries DV-052's hot floor, and 3.7.3's contents
+fix came with 4.0.2. Nothing about the viewer changes from 4.0.0.
+
+- **The text, brought up to 4.0:**
+  - *What the viewer is* says what many elements share is said once, on
+    the line above them, in a model or in an `apply` rule, and draws the
+    hot floor behind the racks rather than hot aisles between rows.
+  - *Device models* says a `model=` may come from an `apply` rule.
+  - *Writing a layout shorter* says that `dccompact` writes no `apply`
+    rules, and keeps what they name as it keeps what link rules and model
+    lines name (the README's `dccompact` section too).
+- **Lulu's "smaller than 5 pt" note, answered.** The owner passed on the
+  note Lulu's file review gives the cover. Inter's em is 2048 units, and
+  LuaTeX writes a CFF font whose em is not 1000 at a scaled size (Inter at
+  7.7 pt went into the PDF as 3.76), which Lulu reads as the text's size: on
+  the cover the smallest read 2.63 pt, in the interior 3.76.
+  - `book/upem.py` gives the build a copy of each Inter file the templates
+    load with its em made 1000 units (fontTools; outlines, advances and
+    kerning scaled together), and `tex/interior.latex` and `tex/cover.latex`
+    load those (`Path=./`). The type looks and sets as it did.
+  - Nothing on the cover is under 6 pt, the least Lulu asks for small text:
+    the sheet's zone letters and the title block's labels go from 5.5 and
+    5.4 pt to 6, and the source line from 5.9 to 6.1.
+  - `book/check.mjs` reads the size every run of text is set at, in both
+    PDFs, and fails one under 5 pt (`textProblems()`).
+  - The book's workflow installs `python3-fonttools`.
+- **`book/README.md`** names the first edition's commit, 96852f2 (4.0.3);
+  the `claude/dv-053-first-edition` branch (3.7.3) is retired. Both Lulu
+  projects hold that commit's files, and Lulu's file review of them gives
+  no "smaller than 5 pt" note.
+
+## 4.0.2 — 2026-12-12
+
+DV-053: **the contents' fix, from the first edition's 3.7.3.** 3.7.3, below,
+gives a two-digit section number room in the book's table of contents, made
+on the 3.7.1 viewer so that the first edition on Lulu could be rebuilt with
+it, from commit 9ace340. Here it joins 4.0.1. Nothing about the viewer
+changes from 4.0.0.
+
+## 4.0.1 — 2026-12-12
+
+DV-053: **the first edition's ISBNs and Lulu fixes, on `main`.** 3.7.2,
+below, was this pull request's own round, made on the 3.7.1 viewer because
+the first edition describes 3.7.1: the paperback and the eBook on Lulu are
+built from commit f283c4b, and print "version 3.7.2" and that commit.
+4.0.0 merged while the pull request was open, and this is where the two
+meet. Nothing about the viewer changes from 4.0.0.
+
+- **`book/book.json` keeps both ISBNs,** and the book's build keeps the
+  barcode, the ISBN checks and the answers to Lulu's file review.
+- **The book here now describes 4.0.x,** DV-052's hot floor in its chapters
+  and pictures, so an edition built from `main` is no longer the one on
+  Lulu, though it prints the same ISBNs. To build the first edition again,
+  build commit f283c4b (`book/README.md`).
 
 ## 4.0.0 — 2026-12-11
 
@@ -113,6 +174,65 @@ it drew none** (see *Converting a 3.x file* below).
   hot floor is checked through `hotFloor`, and the rendered and exported
   aisles now carry the hot areas (`tiles.dc`'s DXF has four HOT AISLE
   texts where it had none).
+
+## 3.7.3 — 2026-12-12
+
+DV-053: **room in the contents for a two-digit section number.** In the
+book's table of contents a section number with two digits after the point
+ran into its title, as "25.10buffer=": tocloft's 2.3 em holds 25.1 and no
+more. That was 78 lines, 19.10 to 19.13, 24.10 to 24.18, 25.10 to 25.73 and
+28.10. The number's box is now as wide as 88.88 in the contents' own font,
+with a gap after it (`book/tex/interior.latex`), and `book/check.mjs` fails
+a contents line whose number runs into its title. The first edition on
+Lulu is rebuilt from this version: the 3.7.1 viewer, and nothing about it
+changes.
+
+## 3.7.2 — 2026-12-11
+
+DV-053: **the book's ISBNs, and the barcode Lulu asks for.** The first
+edition of Datacenter Layout Viewer: A Guide and Reference is set up on
+Lulu as a paperback (ISBN **978-0-557-45829-5**) and an eBook (ISBN
+**978-0-557-45814-1**), each with a free Lulu ISBN under the imprint
+Lulu.com, both now in `book/book.json`. The edition describes the viewer as
+it is at 3.7.1: nothing about the viewer, the formats or the tools changes
+here, only the book's build.
+
+- **The back cover carries the paperback's barcode.** Lulu adds a barcode
+  only to covers made in its own cover tool, not to one uploaded as a PDF,
+  so `book/build.mjs` draws the EAN-13 symbol itself from `isbn.print`:
+  black on white, in a 2.5 x 1.7 in box with 0.25 in of padding at the
+  bottom right of the back, as Lulu's ISBN help asks. The picture above it
+  is a little smaller and higher to make room. Until there is an ISBN the
+  box stays white, as before.
+- **The ISBNs are checked.** The build refuses an ISBN that is not
+  thirteen digits starting 978 or 979 with the right check digit, and a
+  paperback ISBN the same as the eBook's. `book/check.mjs` fails a cover
+  whose back does not give the paperback's ISBN over its barcode, and
+  `report.txt` names both ISBNs.
+- **The imprint line reads "Imprint: Lulu.com"**, as Lulu's own copyright
+  page does, and the eBook names Lulu.com as its publisher.
+- **The Lulu runbook in `book/README.md`** follows Lulu's pages as they are:
+  the two projects, the distribution choice (Global Distribution reaches
+  Amazon and Lulu's other retailers together), where the ISBN is taken,
+  what is locked once a book is in distribution, and the upload order. It
+  no longer says Lulu adds the barcode. It now also covers the eBook's
+  accessibility declaration, what goes in each project's Details, and
+  Lulu's print cost and earnings at a few prices, for the owner to choose
+  from.
+- **Lulu's file review, answered.** With the interior uploaded, Lulu said
+  some lines were thinner than 0.14 pt, some pictures over 600 PPI and some
+  text under 5 pt. The thin lines were the floor-plan drawing's, an A3
+  sheet placed as a PDF page at a third of its size: its 0.13 mm pen
+  printed at 0.125 pt. It is now a picture, 600 PPI across the narrowest
+  text width, drawn with every line widened to print at 0.16 pt or more
+  (`printSheet()` in `book/figures.mjs`). Every other picture's print copy
+  is kept to 400 PPI, still over 300 at any width the text takes. That does
+  not make `interior.pdf` smaller: a screenshot made smaller compresses
+  worse, and it stays at 11.9 MB. The code's mark where a line wraps is set
+  at 7 pt, not 5. `book/check.mjs` now also fails a picture over 600 PPI as
+  placed, a line under 0.14 pt and a picture placed as a PDF page. What is
+  left of the under-5-pt report is Lulu reading Inter's size without its
+  2048-unit em (`book/README.md`, Lulu's rules).
 
 ## 3.7.1 — 2026-12-11
 
