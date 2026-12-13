@@ -38,8 +38,12 @@ it.** A pull request into `main` carries its own bump and its own
 `CHANGELOG.md` section — never an "Unreleased" heading left for later.
 
 - Patch for fixes, docs and tests only; minor for new syntax, metadata keys,
-  tool flags or viewer features; major only when an old file stops loading
-  the way it did. `docs/releasing.md` has the table.
+  tool flags or viewer features, **and for a file that still loads cleanly
+  but is drawn differently** (its changelog entry says what draws
+  differently); major only when a file that loaded with no warning now fails
+  to load or gets a new warning or error, or a tool flag is removed or
+  changes meaning. A new key whose name a file used as an attribute of its
+  own is still minor. `docs/releasing.md` has the table (DV-055).
 - Four edits, all in the same pull request: `js/version.js`,
   `python/dcviz/__init__.py`, the README's "Current version" line, and a
   `## X.Y.Z — YYYY-MM-DD` section at the top of `CHANGELOG.md`.
