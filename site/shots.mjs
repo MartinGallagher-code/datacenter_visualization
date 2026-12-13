@@ -20,8 +20,11 @@
 //                                    balloons from it, so they point at the
 //                                    real control however the page moves)
 //
-// The book's figures (book/figures.mjs) are taken with the same browser,
-// server and waiting, imported from here rather than copied.
+// The book's figures (datacenter-layout-viewer/figures.mjs in
+// MartinGallagher-code/books, at the viewer commit it pins) are taken with
+// the same browser, server and waiting, imported from here rather than
+// copied: keep loadChromium, quiet, serve, SHOTS and TYPING, or move the
+// book's pin knowingly.
 //
 // Playwright is found the way tests/browser.mjs finds it, and is never a
 // dependency of the repository. Like that suite, it serves the checkout

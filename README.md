@@ -29,12 +29,14 @@ from `site/` and published by `.github/workflows/pages.yml` on every push to
 manual as a paperback and an eBook for [Lulu](https://www.lulu.com): a guide
 that starts from an empty file, and a reference to every key, results
 column, URL parameter, command, flag and key press, with a glossary and an
-index. It is built from `book/` by `node book/build.mjs OUT`, with its
-examples read by the viewer's own parser and its pictures taken from the
-viewer each time; [book/README.md](book/README.md) says how, and how an
-edition is published. Its text is licensed CC BY-SA 4.0.
+index. Its source and its build are in
+[MartinGallagher-code/books](https://github.com/MartinGallagher-code/books)
+(`datacenter-layout-viewer/`), built against the viewer commit it
+describes, with its examples read by that viewer's own parser and its
+pictures taken from it; its README there says how, and how an edition is
+published. Its text is licensed CC BY-SA 4.0.
 
-Current version **4.0.4** — see [CHANGELOG.md](CHANGELOG.md). One number
+Current version **4.0.5** — see [CHANGELOG.md](CHANGELOG.md). One number
 covers the viewer, the file formats and the tools; the formats are the
 compatibility promise, so a file that loads with no warning today loads with
 no warning on every later 4.x. How it is drawn can change in a minor version,
@@ -5214,13 +5216,7 @@ tests/browser.mjs         the same for the page itself (node tests/browser.mjs) 
                           dependencies.
 .github/workflows/        both suites plus a package build on every push and
                           pull request; release.yml on a v* tag; pages.yml
-                          builds the project site and publishes it from main;
-                          book.yml builds the book and keeps it as an artifact
-book/                     the book (book/README.md): book.json, the chapters
-                          and parts, the Pandoc filter and LaTeX templates,
-                          figures.mjs (its pictures), coverage.mjs (the book
-                          against the code), check.mjs (Lulu's rules) and
-                          build.mjs (all of it); nothing it makes is committed
+                          builds the project site and publishes it from main
 site/                     the project site: index.html and 404.html (each
                           field in double braces is filled in at build),
                           site.css, site.js (the copy buttons and the
@@ -5231,8 +5227,7 @@ site/                     the project site: index.html and 404.html (each
 .github/release_notes.py  the release notes: every changelog section since
                           the last release
 LICENSE                   GNU General Public License v3
-LICENSES/                 the licence texts REUSE.toml names: GPL-3.0-or-later
-                          for the code, CC-BY-SA-4.0 for the book's text
+LICENSES/                 the licence text REUSE.toml names: GPL-3.0-or-later
 ```
 
 ## License

@@ -134,7 +134,8 @@ const CABLE_DETAIL_KEYS = [
 /**
  * Every word the editor completes: the line kinds, the keys of each line
  * type and the details lines. The book's reference is held to these
- * (book/coverage.mjs), as the Syntax panel is held to the parser.
+ * (datacenter-layout-viewer/coverage.mjs in MartinGallagher-code/books, at
+ * the commit it pins), as the Syntax panel is held to the parser.
  */
 export const completedWords = () => ({
   kinds: KINDS.map(([k]) => k),
