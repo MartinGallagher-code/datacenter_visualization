@@ -16,6 +16,75 @@ loading or gets a new warning or error, or a tool flag removed or changed in
 meaning (`docs/releasing.md`). The JavaScript modules are internal: they are
 read, forked and patched freely, but their shapes are not a promise.
 
+## 4.1.0 — 2026-12-14
+
+DV-056: **aisles are marked by hand.** A `#~aisle` line under a tile room
+says which of its tiles are a hot aisle or a cold one, and the viewer tints
+and names exactly those. Nothing is worked out from `facing=` any more:
+there is no hot floor behind racks, and no cold aisle between rows that face
+each other, unless a line says so.
+
+```
+  room H1 layout=tiles extent=A1..F12
+    #~aisle C1..C10 cold
+    #~aisle A1..A10 hot
+```
+
+**What draws differently.** A file that loaded cleanly on 4.0.5 still does,
+with no new warning. It is drawn differently:
+
+- **No aisle appears from `facing=`.** The hot floor 4.0.0 drew behind every
+  facing rack (DV-052) is gone, and so is the cold aisle drawn between rows
+  that face each other since DV-023. Racks still show their fronts. To get
+  an aisle back, give it a `#~aisle` line; the examples now mark the aisles
+  their comments describe.
+- **`hot=` is an ordinary attribute again.** Nothing reads it, so it draws
+  nothing, and it is no warning anywhere. That covers a tray, a device, a
+  line in a rack, a rack with no `facing=`, a details line, and any value
+  besides back, front or none. The inspector lists it with the element's
+  other attributes and no longer shows a hot side. `dccompact` treats it
+  like any other key.
+- **Export plan** draws each aisle on `AISLES-COLD` or `AISLES-HOT` as a
+  dashed edge round its tiles, with its name. The cold aisle is no longer
+  drawn as an inset rectangle.
+
+**The new line**: `#~aisle TILES hot|cold`.
+
+- The tiles are one tile or a range written as its two corners. The kind
+  may come before or after the tiles, in any case.
+- It goes under the room, or under anything in the room. Each room of a
+  ranged room has it.
+- It takes no tile, and moves nothing.
+- Lines of one kind whose tiles touch are one aisle, named once. A `#~label`
+  over the middle of an aisle names it instead.
+- The grid reaches it, as it reaches a label.
+- The room's inspector lists its aisles.
+- `dccompact` keeps the lines, and its check, like `dcfabric links`', fails
+  if an aisle is lost or changes kind.
+- The editor completes `#~aisle`, then `hot` and `cold` after the tiles, and
+  the Syntax panel shows it.
+- A line that cannot be drawn is one warning on its line and is left out.
+  That covers no tiles, no kind, tiles that cannot be read, several places,
+  tiles off the floor, tiles the other kind already marks, and no tile room
+  to be in. Words after the tiles and the kind are reported and not read.
+
+**Why this is minor, not major.** Before 4.1.0 a `#~aisle` line was a
+comment like any other, so a file could hold one with no warning. A
+well-formed one now draws an aisle. One that cannot be read now gets a
+warning, as a new key can give a file that used that name for an attribute
+of its own (4.0.4). Owner's decision, DV-056.
+
+- README: "Hot and cold aisles: `#~aisle`" is a section of its own, apart
+  from "Which way racks face: `facing=`", and every link to it is updated.
+  The floor, `flush=`, `anchor=`, `shift=`, Export plan and editor sections
+  are updated too.
+- Examples: tiles, labels, ai-cluster, colocation, enterprise, hpc,
+  hyperscale and mega mark their aisles. mega.dc is now 90 lines, and its
+  `#~aisle` lines come after the rows, so the line numbers the tests and
+  the site use are unchanged.
+- Internal modules: `HOTS`, `hotSide`, `hotOf`, `hotFloor` and `tileAisles`
+  are gone. `AISLE_KINDS` (parse) and `floorAisles` (layout) are new.
+
 ## 4.0.5 — 2026-12-13
 
 DV-054: **the book has moved to

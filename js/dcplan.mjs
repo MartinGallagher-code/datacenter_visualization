@@ -38,7 +38,7 @@ Each rack is its footprint in millimetres, from the tile it stands on and
 its footprint=, on tiles as big as the room's tile= says (600 mm where it
 says nothing, which the sheet notes). Around the racks: the room's walls,
 doors, columns and tiles kept clear, equipment standing on the floor, which
-way racks face and the hot and cold aisles between them, the faint tile
+way racks face and the hot and cold aisles marked on the floor, the faint tile
 grid with its row letters and tile numbers, the overall dimensions, a scale
 bar, a north arrow (north is the top of the sheet, as in the plan view) and
 a title block. What has no tile is listed in the notes, not drawn.

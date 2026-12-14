@@ -20,7 +20,7 @@
 //   - `apply SELECTOR ...` (DV-050) points at every element its selector
 //     picked.
 // Anything else -- a comment, a blank line, net, link, title, #~cable,
-// #~label -- makes no element and points at none.
+// #~label, #~aisle -- makes no element and points at none.
 
 import { modelFor } from './parse.js';
 

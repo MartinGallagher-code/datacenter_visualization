@@ -28,6 +28,9 @@
 dc HQ name="Head office" site="Head office, basement server room" company="Pellham & Rowe Manufacturing"
 
   room SR1 name="Server room" layout=tiles tile=600mm tile_start=top-left outline=A1..L16 doors=L8..L9 nogo=C14..I14
+    #~aisle F5..G12 cold
+    #~aisle A5..C12 hot
+    #~aisle J5..L12 hot
     #~label F5..G12 "Cold aisle, contained"
     tray LT1 name="Data ladder" perimeter=1 width=450mm
     tray PT1 name="Power, under the floor" perimeter=2 width=300mm level=underfloor

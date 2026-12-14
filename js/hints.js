@@ -13,10 +13,10 @@
 
 // What a #~detail line may not set, which it is never offered, the layouts
 // layout= takes, the corners tile_start= takes, the sides facing= names, the
-// sides and ends flush= names, the sides hot= names and the levels a tray's
-// level= takes: the
+// sides and ends flush= names, the levels a tray's level= takes and what a
+// #~aisle line calls an aisle: the
 // parser's own lists, so the two cannot drift.
-import { ANCHORS, APPLY_REFUSED, DETAIL_REFUSED, FACINGS, FLUSH_DEPTHS, FLUSH_MAGNETIC, FLUSH_SIDES, HOTS, LAYOUTS, TILE_STARTS, TRAY_LEVELS } from './parse.js';
+import { AISLE_KINDS, ANCHORS, APPLY_REFUSED, DETAIL_REFUSED, FACINGS, FLUSH_DEPTHS, FLUSH_MAGNETIC, FLUSH_SIDES, LAYOUTS, TILE_STARTS, TRAY_LEVELS } from './parse.js';
 
 const KINDS = [
   ['dc', 'the root'],
@@ -67,7 +67,6 @@ const ELEMENT_KEYS = [
   ['tile=', 'how big a floor tile is, on a layout=tiles room line (or beside layout=tiles above rooms): tile=600mm, 60cm, 0.6m, 24in or 2ft -- the plan view is drawn to it'],
   ['footprint=', 'the floor a rack (or a device outside any rack) covers in a layout=tiles room, wide then deep seen from its face: footprint=1x2 tiles, 2.25x1 (part of a tile), or footprint=600x1200mm; on a row or room, every rack’s in it that gives none'],
   ['facing=', 'which way a rack’s front is from above: north, south, east or west (up, down, right, left on the page); on a row, every rack in it'],
-  ['hot=', 'which side of a facing rack its hot air leaves by, seen from its face: back (the default), front or none; the floor that side of it is hot as far as the next rack, device, column or wall; on a row, room, dc or model, every rack beneath'],
   ['anchor=', 'which corner of a facing rack its grid= tile is, seen from its face: front-left (the default, NetBox’s), front-right, back-left or back-right; on a row, room or dc, every rack beneath'],
   ['flush=', 'which side and end of a facing rack smaller than its tiles it stands towards, seen from its face, as far as it fits -- against the edge of its tiles or the rack before it: left (the default) or right, back (the default) or front, or one of each, as flush=front-right; magnetic for its sides moves it towards the racks beside it; on a row, room or dc, every rack beneath, each half its own'],
   ['shift=', 'moves every rack and device beneath it in a layout=tiles room by whole tiles: shift=north, shift=west:2, shift=north,west -- for an inventory whose tiles are a whole tile or more off'],
@@ -125,6 +124,7 @@ const DETAIL_LINES = [
   ['#~detail', 'what is unique to one element, by path: #~detail hall/a/r01/u05 serial=SN123 +asset9117'],
   ['#~cable', 'what is unique to one cable: #~cable data hall/a/r01/u05 hall/a/r01/leaf1 ports="eth0 <-> Ethernet5"'],
   ['#~label', 'a label on the floor, indented under a layout=tiles room: #~label C1..C40 "Cold aisle 3" -- over those tiles, taking none'],
+  ['#~aisle', 'an aisle marked by hand, indented under a layout=tiles room: #~aisle C1..C40 cold -- those tiles tinted and named hot or cold'],
 ];
 const CABLE_DETAIL_KEYS = [
   ['ports=', 'its two ports, the first end’s first: ports="eth0 <-> Ethernet5" -- shown when the cable is hovered'],
@@ -239,12 +239,16 @@ export function suggestionsFor(text, caret) {
   // A comment says nothing, but for the details lines, which are written
   // the way a comment starts so that older readers skip them.
   const detailKind = priorTokens.length ? /^#~(detail|cable)$/i.exec(priorTokens[0]) : null;
-  if (line.trimStart().startsWith('#') && !detailKind && !(!priorTokens.length && word.startsWith('#~'))) return null;
+  // And an aisle marked on the floor (DV-056): hot or cold, after its tiles.
+  const aisleLine = priorTokens.length > 0 && /^#~aisle$/i.test(priorTokens[0]);
+  if (line.trimStart().startsWith('#') && !detailKind && !aisleLine && !(!priorTokens.length && word.startsWith('#~'))) return null;
   const h = harvest(text);
 
   let options = [];
   if (!priorTokens.length && word.startsWith('#')) {
     options = [...DETAIL_LINES];
+  } else if (aisleLine) {
+    if (priorTokens.length === 2) options = AISLE_KINDS.map((k) => [k, `the tiles ${priorTokens[1]} are a ${k} aisle`]);
   } else if (detailKind) {
     const eq = word.indexOf('=');
     const key = eq > 0 ? word.slice(0, eq).toLowerCase() : null;
@@ -314,7 +318,7 @@ export function suggestionsFor(text, caret) {
       if (key) {
         options = valueOptions(key, {
           dir: DIRS, align: ALIGNS, spread: SPREADS, layout: LAYOUTS, tile_start: TILE_STARTS,
-          tile: TILE_SIZES, footprint: FOOTPRINTS, facing: FACINGS, hot: HOTS, flush: FLUSHES, anchor: ANCHORS, shift: SHIFTS,
+          tile: TILE_SIZES, footprint: FOOTPRINTS, facing: FACINGS, flush: FLUSHES, anchor: ANCHORS, shift: SHIFTS,
           perimeter: PERIMETERS, width: TRAY_WIDTHS, level: TRAY_LEVELS,
           seq: [...h.kinds], ...(h.models.size ? { model: [...h.models] } : {}),
         }, h);
@@ -497,7 +501,7 @@ const REFERENCE = [
     ['room DH1 spread=yes', 'each row as wide as the room, its racks spaced evenly from edge to edge; inherited by all beneath'],
     ['spread=no', 'not this one or anything beneath it (spread=yes further down turns it on again)', true],
   ]],
-  ['Floor tiles', 'A room with layout=tiles stands each rack, and each device outside a rack, at its floor tile; empty tiles and empty rows of tiles are gaps. Racks may share a tile where they fit, but never overlap: the first listed keeps its place. None of these inherit but facing=, hot=, flush= and anchor=, a row’s footprint= is its racks’, shift= adds up from the room down, and layout=tiles, tile_start= and tile= on a line above rooms reach every room beneath it.', [
+  ['Floor tiles', 'A room with layout=tiles stands each rack, and each device outside a rack, at its floor tile; empty tiles and empty rows of tiles are gaps. Racks may share a tile where they fit, but never overlap: the first listed keeps its place. None of these inherit but facing=, flush= and anchor=, a row’s footprint= is its racks’, shift= adds up from the room down, and layout=tiles, tile_start= and tile= on a line above rooms reach every room beneath it.', [
     ['room HC42 layout=tiles', 'racks by floor tile: the room is as big as its outermost racks'],
     ['dc B42 layout=tiles tile_start=bottom-right tile=600mm', 'every room in the site a tile room, A1 bottom right, 600 mm tiles: on the dc line, or any line above rooms; a room’s own wins'],
     ['room OFFICE layout=rows', 'not this room: drawn as its file lists it, though a line above it says layout=tiles'],
@@ -520,9 +524,8 @@ const REFERENCE = [
     ['flush=front-right', 'or left, right, front, back, or one of each: its front on the near edge instead of its back; each half inherits on its own, from the rack’s line up', true],
     ['row R facing=south footprint=800x1070mm flush=left', 'on 600 mm tiles, racks at grid=R10, R11, R12 and R14 close up end to end: each stops against the rack before it, sharing its tile, or the edge of its own tiles, whichever it meets first'],
     ['flush=magnetic', 'its sides only: against the rack beside it, centred between two, centred in its tiles with none -- decided by the racks’ tiles, not the order they are listed in; flush=magnetic,front for its front on the near edge', true],
-    ['row T facing=north', 'facing row R across an empty row of tiles: that row is a cold aisle'],
-    ['row R facing=south hot=back', 'the default, written out: the floor behind every rack in row R is hot, from its back to the next rack, device on the floor, building column or wall: a hot aisle, named where it is widest'],
-    ['hot=front', 'or back (the default), none: the side its hot air leaves by, seen from its face; on a row, room, dc or model, every rack beneath; a rack’s own wins', true],
+    ['#~aisle S1..S40 cold', 'indented under the tile room: tiles S1 to S40 are a cold aisle, tinted blue and named, from above, from the front and in Export plan; it takes no tile, and nothing is worked out from which way the racks face'],
+    ['#~aisle hot T1..T40', 'or hot, tinted red; the kind first or the tiles first, one tile or a range as its two corners; aisles of one kind that touch are one aisle, and a #~label over one names it', true],
     ['row S facing=north shift=west', 'every rack in row S drawn one tile west of the tile its line gives: for an inventory a tile off'],
     ['shift=north:2,west', 'two tiles north and one west, on the page as drawn; a rack’s own shift= adds to its row’s and its room’s', true],
     ['room HC42 layout=tiles extent=A1..Z40', 'the room is rows A to Z, tiles 1 to 40, whatever stands in it: drawn that big, with walls round it'],

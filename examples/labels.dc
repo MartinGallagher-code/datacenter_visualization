@@ -17,10 +17,14 @@
 #
 # Here the hall has two lines of racks facing each other across a cold aisle
 # (row C), hot aisles behind them, a cable route down the last column, and a
-# spare tile with a word on it.
+# spare tile with a word on it. The aisles are marked hot or cold with
+# #~aisle lines, which tint them; the labels over them name them.
 
 dc B7 name="Building 7"
   room H1 name="Hall 1" layout=tiles tile=600mm extent=A1..F12 doors=F2 label="Customer X cage"
+    #~aisle C1..C10 cold
+    #~aisle A1..A10 hot
+    #~aisle E1..E10 hot
     #~label C1..C10 "Cold aisle {room}-C"
     #~label A1..A10 "Hot aisle"
     #~label E1..E10 "Hot aisle"

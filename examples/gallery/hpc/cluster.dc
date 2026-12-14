@@ -36,6 +36,7 @@ model 4u-8gpu-node u=4 ports=8x400,1x1 gpus=8
 dc RC name="Research computing" site="Science park, building 3, machine room"
 
   room MR1 name="Machine room" layout=tiles tile=600mm tile_start=top-left outline=A1..L18 doors=L2..L3,F18 footprint=600x1200mm
+    #~aisle F4..G14 cold
     tray CT1 name="Fabric cable tray" perimeter=1 width=600mm
     node CDU-1 role=cdu name="Coolant distribution unit 1" grid=D16 footprint=1x2 model=cdu-rdhx-400kw
     node CDU-2 role=cdu name="Coolant distribution unit 2" grid=H16 footprint=1x2 model=cdu-rdhx-400kw

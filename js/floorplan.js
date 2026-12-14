@@ -29,7 +29,7 @@
 // multiplied by the scale where they are placed.
 
 import { TILE_MM, tileRowLetters } from './parse.js';
-import { hotFloor, shapeOf, tileAisles, wallsOf } from './layout.js';
+import { floorAisles, wallsOf } from './layout.js';
 import { bandOf, longestRun, outlineOf, trayPath } from './trays.js';
 import { VERSION } from './version.js';
 
@@ -173,8 +173,9 @@ function roomGrid(room) {
   for (const { cover } of [...t.racks, ...t.devices]) reach(cover.r0, cover.c0, cover.r1, cover.c1);
   const floor = t.floor;
   if (floor) for (const a of [floor.extent, ...floor.outline, ...floor.columns, ...floor.doors, ...floor.nogo]) if (a) reach(a.r0, a.c0, a.r1, a.c1);
-  // Its labels (DV-034), as the plan view's grid reaches them.
-  for (const a of t.labels || []) reach(a.r0, a.c0, a.r1, a.c1);
+  // Its labels (DV-034), and the aisles marked on it (DV-056), as the plan
+  // view's grid reaches them.
+  for (const a of [...(t.labels || []), ...(t.aisles || [])]) reach(a.r0, a.c0, a.r1, a.c1);
   if (rowMin > rowMax) return null;
   return { rowMin, rowMax, colMin, colMax, rows: rowMax - rowMin + 1, cols: colMax - colMin + 1 };
 }
@@ -476,15 +477,12 @@ function drawRoom(d, ox, oy, n, add) {
     for (const [a, b] of down(k)) add({ t: 'line', layer: 'GRID', x1: X(k), y1: Y(a), x2: X(k), y2: Y(b), w: W.thin });
   }
 
-  // Cold aisles (DV-023) and the hot floor (DV-052): a dashed edge just
-  // inside each, and its name along it. An aisle the racks either side do
-  // not agree on is not marked, as in the plan view; hot floor is each
-  // rack's, behind it to whatever stops its air, and a cold aisle it reaches
-  // into is edged round what is left of it.
+  // The aisles marked on the floor by hand (DV-056), as in the plan view:
+  // each a dashed edge round its tiles, and its name along it, on a layer of
+  // its kind's own.
   // The labels on the floor (DV-034), where they are on the page: one over the
   // middle of an aisle names it, in place of the aisle's own name.
   const labelled = (t.labels || []).map((label) => boxOf(onPage(label)));
-  const hot = hotFloor(t, g);
   const aisleName = (layer, text, box, rot) => {
     const [mx, my] = [box.x + box.w / 2, box.y + box.h / 2];
     if (labelled.some((b) => mx >= b.x && mx <= b.x + b.w && my >= b.y && my <= b.y + b.h)) return;
@@ -500,22 +498,10 @@ function drawRoom(d, ox, oy, n, add) {
     const b = u.biggest;
     aisleName(layer, text, { x: X(b.x), y: Y(b.y), w: b.w * T, h: b.h * T }, b.w >= b.h ? 0 : 90);
   };
-  for (const a of tileAisles(t, g, hot)) {
-    if (a.kind !== 'cold') continue;
-    const [x0, y0, w, h] = a.along === 'x'
-      ? [a.start, a.from, a.end - a.start + 1, a.to - a.from + 1]
-      : [a.from, a.start, a.to - a.from + 1, a.end - a.start + 1];
-    if (a.hotIn.length) {
-      area('AISLES-COLD', 'COLD AISLE', shapeOf([{ x: x0, y: y0, w, h }], a.hotIn));
-      continue;
-    }
-    const box = { x: X(x0), y: Y(y0), w: w * T, h: h * T };
-    const inset = Math.min(P(0.8), Math.min(box.w, box.h) / 6);
-    const inner = { x: box.x + inset, y: box.y + inset, w: box.w - 2 * inset, h: box.h - 2 * inset };
-    add({ t: 'poly', layer: 'AISLES-COLD', pts: rect(inner), closed: true, w: W.fine, dash: true });
-    aisleName('AISLES-COLD', 'COLD AISLE', inner, a.along === 'x' ? 0 : 90);
+  for (const a of floorAisles(t, g)) {
+    if (a.kind === 'cold') area('AISLES-COLD', 'COLD AISLE', a);
+    else area('AISLES-HOT', 'HOT AISLE', a);
   }
-  for (const a of hot) area('AISLES-HOT', 'HOT AISLE', a);
 
   if (floor) {
     // Tiles kept clear: hatched, and named.
