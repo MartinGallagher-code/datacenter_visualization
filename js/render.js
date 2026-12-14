@@ -806,11 +806,10 @@ export class Renderer {
   }
 
   /**
-   * A cold aisle (DV-023) or an area of hot floor (DV-052), from above or
-   * from the front (DV-026): the floor tinted, and its name in it, across it
-   * or, for one that runs down the page, along it. An aisle is one box; hot
-   * floor, and a cold aisle hot floor reaches into, is the rectangles it is
-   * made of, tinted once each, and the line round them.
+   * An aisle marked hot or cold by hand (DV-056), from above or from the
+   * front (DV-026): the floor tinted, and its name in it, across it or, for
+   * one that runs down the page, along it. It is the rectangles it is made
+   * of, tinted once each, and the line round them.
    */
   drawAisle(room, aisle) {
     const scale = this.camera.scale;

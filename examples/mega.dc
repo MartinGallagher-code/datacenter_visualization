@@ -59,6 +59,21 @@ dc MEGA name="Hyperscale MEGA-1" +prod region=us-west cols=4 footprint=600x1200m
       rack [43..46] id=SP{i} u=42 grid=YY{id}
         node spine[1..2] u=2 role=spine +switch
 
+    # The aisles between the rows, marked by hand: cold where two rows face each
+    # other, hot where their backs meet.
+    #~aisle D5..E84 cold
+    #~aisle H5..I84 hot
+    #~aisle L5..M84 cold
+    #~aisle P5..Q84 hot
+    #~aisle T5..U84 cold
+    #~aisle X5..Y84 hot
+    #~aisle BB5..CC84 cold
+    #~aisle FF5..GG84 hot
+    #~aisle JJ5..KK84 cold
+    #~aisle NN5..OO84 hot
+    #~aisle RR5..SS84 cold
+    #~aisle VV5..WW84 hot
+
   room MMR name="Meet-Me Room" layout=tiles tile=600mm tile_start=top-left outline=A1..F10 doors=F5..F6 +network
     row CORE facing=south
       rack [03..06] id=C{i} u=42 grid=C{id}

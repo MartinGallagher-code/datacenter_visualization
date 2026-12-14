@@ -68,7 +68,7 @@ export const SHOTS = [
   {
     name: 'plan',
     url: '?layout=examples/tiles.dc&view=plan',
-    what: 'tiles.dc from above: hot and cold aisles, the cable tray, the door and the no-go strip',
+    what: 'tiles.dc from above: the cold aisle, the cable tray, the door and the no-go strip',
     callouts: [
       { n: 1, sel: '#btn-plan', at: 'bottom', dx: 10, dy: 120, label: 'Front and Plan' },
       // The tiles switch and Export plan are in the View menu (DV-044).
@@ -117,7 +117,7 @@ export const SHOTS = [
   {
     name: 'scale',
     url: '?layout=examples/mega.dc',
-    what: 'mega.dc: the scale test, 75 lines of layout',
+    what: 'mega.dc: the scale test, 90 lines of layout',
     wait: 120_000,
     callouts: [
       { n: 1, sel: '#statusinfo', at: 'left', dx: 40, dy: -60, label: 'Elements, drawn, cables' },

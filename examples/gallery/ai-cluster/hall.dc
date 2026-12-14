@@ -38,6 +38,10 @@ model mgmt-48x1g u=1 +switch ports=48x1,4x10
 dc AIX name="Tessaline AI" site="Training campus, building 1" company="Tessaline AI"
 
   room H1 name="Training hall 1" layout=tiles tile=600mm tile_start=top-left outline=A1..W16 doors=W2..W3,K16 footprint=600x1200mm
+    #~aisle F4..G12 cold
+    #~aisle J4..K12 hot
+    #~aisle N4..O12 cold
+    #~aisle R4..S12 hot
 
     # ---- scalable unit 1: faces south into the cold aisle F-G
     row E name="SU 1" facing=south +su

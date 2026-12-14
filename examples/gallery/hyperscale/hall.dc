@@ -50,6 +50,15 @@ model edge-router u=4 +switch ports=36x400
 dc B2 name="Building 2" site="Campus North, building 2" company="Larkspan Cloud"
 
   room DH2 name="Data hall 2" layout=tiles tile=600mm tile_start=top-left outline=A1..CC64 doors=A32..A33,CC32..CC33 columns=I03,Q03,Y03,I32,Q32,Y32,I62,Q62,Y62 footprint=600x1200mm
+    #~aisle E05..F30 hot
+    #~aisle E35..F60 hot
+    #~aisle I05..J60 cold
+    #~aisle M05..N30 hot
+    #~aisle M35..N60 hot
+    #~aisle Q05..R60 cold
+    #~aisle U05..V30 hot
+    #~aisle U35..V60 hot
+    #~aisle Y05..Z60 cold
     #~label E05..F30 "Hot aisle, contained"
     #~label M05..N30 "Hot aisle, contained"
     #~label U05..V30 "Hot aisle, contained"

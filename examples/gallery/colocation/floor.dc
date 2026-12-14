@@ -32,6 +32,9 @@
 dc QL1 name="Quarrymoor Colocation" site="Building 1" company="Quarrymoor Colocation" footprint=600x1200mm
 
   room H1 name="Hall 1" layout=tiles tile=600mm tile_start=top-left outline=A1..V30 doors=V14..V15,K30 nogo=T1..V4
+    #~aisle F3..G28 cold
+    #~aisle J3..K28 hot
+    #~aisle N3..O28 cold
     #~label T1..V4 "Loading bay ramp"
     tray XT1 name="Cross-connect tray" perimeter=1 width=600mm
     node [03,09,15,21,27] id=CRAH-{i} role=crah grid=A{id} footprint=3x2 model=crah-chilled-water-150kw kw=150
@@ -120,6 +123,7 @@ dc QL1 name="Quarrymoor Colocation" site="Building 1" company="Quarrymoor Coloca
     node RPP-2 role=rpp name="Power panel, rows 3-4" grid=R1 footprint=1x2
 
   room MMR name="Meet-me room" layout=tiles tile=600mm outline=A1..H8 doors=D8..E8
+    #~aisle D1..E6 cold
     row FR name="Cross-connect frames" facing=south
       rack MMR-F[1..5] u=48 grid=C{i} name="Frame {i}" label="operator"
         node [01..12] id=fp{id} at={id} role=xc-frame name="Frame {rack} panel {i}" ports=48x10

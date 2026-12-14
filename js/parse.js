@@ -180,6 +180,12 @@ export const DETAIL_LINE = /^[ \t]*#~(detail|cable)(?=[ \t]|$)/i;
 // reader before it it is a comment, so no file that does not use it changes.
 export const LABEL_LINE = /^[ \t]*#~label(?=[ \t]|$)/i;
 
+// An aisle marked on the floor by hand (DV-056): `#~aisle C1..C40 cold`, its
+// tiles and hot or cold. It has its place in the tree as a #~label does --
+// indented under the tile room it is in, or under anything in that room --
+// and, like one, it is a comment to every reader before it.
+export const AISLE_LINE = /^[ \t]*#~aisle(?=[ \t]|$)/i;
+
 function buildSyntaxTree(text, warnings) {
   const root = { kind: '@root', children: [], indent: -1, details: [] };
   const stack = [root];
@@ -197,12 +203,14 @@ function buildSyntaxTree(text, warnings) {
       root.details.push({ kind: detail[1].toLowerCase(), tokens, line: lineNo + 1 });
       return;
     }
-    // A label on the floor belongs to the line it is indented under. That is
-    // found without popping anything: a comment never closed a block, so
-    // the lines after it are read as if it were not there.
+    // A label on the floor, or an aisle marked on it (DV-056), belongs to the
+    // line it is indented under. That is found without popping anything: a
+    // comment never closed a block, so the lines after it are read as if it
+    // were not there.
     const label = LABEL_LINE.exec(raw);
-    if (label) {
-      const tokens = tokenize(raw.slice(label[0].length));
+    const aisle = label ? null : AISLE_LINE.exec(raw);
+    if (label || aisle) {
+      const tokens = tokenize(raw.slice((label || aisle)[0].length));
       if (tokens.open) {
         warnings.push(`line ${lineNo + 1}: a ${tokens.open} is never closed, so the rest of the line `
           + `became one value: ${tokens[tokens.length - 1]}`);
@@ -211,7 +219,8 @@ function buildSyntaxTree(text, warnings) {
       let at = stack.length - 1;
       while (at > 0 && indent <= stack[at].indent) at--;
       const under = stack[at];
-      (under.labels || (under.labels = [])).push({ tokens, line: lineNo + 1 });
+      const list = label ? 'labels' : 'aisles';
+      (under[list] || (under[list] = [])).push({ tokens, line: lineNo + 1 });
       return;
     }
     const tokens = tokenize(raw);
@@ -639,44 +648,6 @@ function checkFacing(attrs, what, model, line) {
   if (raw !== undefined && !facingSide(raw)) {
     warnOnce(model, `facing\u0000${line}\u0000${raw}`, `line ${line}: ${what}: facing=${raw} is not north, south, `
       + 'east or west (or up, down, right or left on the page) -- ignored, as if it were not written');
-  }
-}
-
-// Which side of a rack its hot air leaves by (DV-052): hot= on the rack, or on
-// a row, a room or any line above it, found as facing= is -- the rack's own
-// line, then the nearest above it that can be read. back, the default, is
-// the side behind its face; front is its face, for kit that blows its hot air
-// out of the front; none is neither, for a rack that heats no floor. It is
-// seen from the rack's face, so a rack with no facing= has no hot side
-// whatever hot= says, and that is reported, once, on the line that wrote it.
-export const HOTS = ['back', 'front', 'none'];
-
-/** A hot= value as back, front or none, or null. */
-export function hotSide(raw) {
-  const v = String(raw ?? '').trim().toLowerCase();
-  return HOTS.includes(v) ? v : null;
-}
-
-/**
- * Which side of an element its hot air leaves by, and what says so: its own
- * hot=, or the nearest one above it that can be read. Returns { side, from },
- * or null when nothing above it says (the rack's back is then its hot side).
- */
-export function hotOf(el) {
-  for (let p = el; p; p = p.parent) {
-    const raw = p.attrs ? p.attrs.hot : undefined;
-    if (raw === undefined) continue;
-    const side = hotSide(raw);
-    if (side) return { side, from: p };
-  }
-  return null;
-}
-
-function checkHot(attrs, what, model, line) {
-  const raw = attrs.hot;
-  if (raw !== undefined && !hotSide(raw)) {
-    warnOnce(model, `hot\u0000${line}\u0000${raw}`, `line ${line}: ${what}: hot=${raw} is not back, front or none `
-      + '(the side of a rack its hot air leaves by, seen from its face) -- ignored, as if it were not written');
   }
 }
 
@@ -1242,6 +1213,68 @@ function placeGridLabel(el, { tokens, line }, model) {
   return undefined;
 }
 
+/** The two things a #~aisle line can call an aisle (DV-056). */
+export const AISLE_KINDS = ['hot', 'cold'];
+
+/**
+ * An aisle marked on the floor by hand (DV-056), from a `#~aisle TILES KIND`
+ * line indented under `el`: kept on the tile room `el` is, or is in, as the
+ * area of tiles it covers and its kind, hot or cold. The tiles and the kind
+ * may come in either order, and the kind in any case. Nothing about it is
+ * worked out from the racks: it is hot or cold because the line says so, and
+ * it takes no tile, so whatever stands there still does. What cannot be
+ * drawn -- no tiles, no kind, tiles that cannot be read or that are off the
+ * room's floor, tiles an aisle of the other kind has already marked, or no
+ * tile room to be in -- is one warning on its line, whichever of a range's
+ * rooms it was found in, and is left out. Words after the tiles and the kind
+ * are said once and not read; the aisle is still drawn.
+ */
+function placeGridAisle(el, { tokens, line }, model) {
+  const ctx = { ...contextFor(el), id: el.id, kind: el.kind };
+  const words = tokens.map((t) => subst(t, ctx).trim()).filter(Boolean);
+  for (const w of words) noteUnresolved(w, '#~aisle', ctx, model, line);
+  const k = words.findIndex((w) => AISLE_KINDS.includes(w.toLowerCase()));
+  const kind = k >= 0 ? words[k].toLowerCase() : null;
+  const [at = '', ...extra] = words.filter((_, i) => i !== k);
+  const said = at ? `#~aisle ${at}` : '#~aisle';
+  const warn = (why) => warnOnce(model, `gaisle\u0000${line}`, `line ${line}: ${said}: ${why}; left out`);
+  const how = 'write a tile as C5, or a range of tiles as its two corners, A1..Z40';
+  if (!at) return warn('names no tile -- write the tiles it covers, then hot or cold: #~aisle C1..C40 cold');
+  let room = null;
+  for (let p = el; p; p = p.parent) if (p.tiles) { room = p; break; }
+  if (!room) return warn(`an aisle on the floor is in a room with layout=tiles, and ${el.kind} "${el.id}" is in none`);
+  if (at.includes(',')) return warn(`${at} is more than one place -- give each its own #~aisle line`);
+  const area = readTileArea(at);
+  if (area === null) return warn(`${at} is not a tile or a range of tiles -- ${how}`);
+  if (area === 'range') return warn(`${at} is outside the tiles a room can have (A1 to ${tileName(TILE_ROW_LETTERS * 26, TILE_COL_MAX)})`);
+  if (!kind) {
+    return warn(extra.length ? `${extra[0]} is not hot or cold -- an aisle is one or the other: #~aisle ${at} cold`
+      : `says neither hot nor cold -- write which after the tiles: #~aisle ${at} cold`);
+  }
+  const floor = room.tiles.floor;
+  if (floor && floor.shape) {
+    const t = tileOutside(area, floor.shape);
+    if (t) {
+      const edge = floor.outline.length ? 'outline' : 'extent';
+      return warn(area.r0 === area.r1 && area.c0 === area.c1 ? `it is outside the room's ${edge}`
+        : `it reaches outside the room's ${edge}, at tile ${tileName(t.row, t.col)}`);
+    }
+  }
+  for (const other of room.tiles.aisles) {
+    const both = other.kind !== kind && areaOverlap(area, other);
+    if (both) {
+      return warn(`it marks tile ${tileName(both.r0, both.c0)} ${kind}, and line ${other.line} marks it ${other.kind} -- `
+        + 'an aisle is hot or cold, not both');
+    }
+  }
+  if (extra.length) {
+    warnOnce(model, `gaisle\u0000${line}`, `line ${line}: ${said} ${kind}: ${extra.join(' ')} ${extra.length > 1 ? 'are' : 'is'} `
+      + 'not read -- a #~aisle line is its tiles and hot or cold; name the aisle with a #~label over it');
+  }
+  room.tiles.aisles.push({ ...area, kind, at, line });
+  return undefined;
+}
+
 /** How many tiles a length covers: whole tiles, letting off FOOTPRINT_SLACK of the last. */
 export const tilesCovered = (mm, tile) => Math.max(1, Math.ceil(mm / tile - FOOTPRINT_SLACK));
 
@@ -1448,6 +1481,7 @@ function readTileRoom(el, attrs, what, model, line, below) {
       floor: readFloor(attrs, what, model, line),   // its extent, outline, columns, doors and nogo, or null
       trays: [],            // its cable trays round the walls (DV-032), in the order they were listed
       labels: [],           // its #~label lines (DV-034): { r0, c0, r1, c1, text, at, line }, in file order
+      aisles: [],           // its #~aisle lines (DV-056): { r0, c0, r1, c1, kind, at, line }, in file order
       // The lines that made it one and gave its tile_start= and tile=: its
       // own, or one above it (DV-029), for the inspector. Null where none did,
       // and where the viewer's tiles switch did (forced, DV-048).
@@ -1570,15 +1604,8 @@ function placeOnTile(el, attrs, what, model, line, leaf = true) {
     warnOnce(model, `told\u0000${line}`, `line ${line}: ${el.kind} ${what}: ${said} ${are} no longer read (3.0.0): ${then}`);
   }
   // A cable tray runs round the walls (DV-032), and stands on no one tile:
-  // readTray has said what of a tile its line gave. Nor does it heat the
-  // floor (DV-052).
-  if (el.tray) {
-    if (attrs.hot !== undefined) {
-      warnOnce(model, `hnot\u0000${line}`, `line ${line}: ${what}: hot= is the side of a rack its hot air leaves by, `
-        + 'and this is a cable tray (perimeter=) -- ignored');
-    }
-    return;
-  }
+  // readTray has said what of a tile its line gave.
+  if (el.tray) return;
   if (el.kind !== 'rack' && !device) {
     const which = 'a rack, or a device outside any rack,';
     const isnt = inRack ? `and this ${el.kind} is in rack "${inRack.id}", which stands on the floor for it -- ignored`
@@ -1605,10 +1632,6 @@ function placeOnTile(el, attrs, what, model, line, leaf = true) {
     if (attrs.anchor !== undefined && inRack) {
       warnOnce(model, `anot\u0000${line}`, `line ${line}: ${what}: anchor= is which corner of a rack its tile is, ${isnt}`);
     }
-    // And hot= (DV-052): the rack's hot side, never a line's inside it.
-    if (attrs.hot !== undefined && inRack) {
-      warnOnce(model, `hnot\u0000${line}`, `line ${line}: ${what}: hot= is the side of a rack its hot air leaves by, ${isnt}`);
-    }
     return;
   }
   // A device on the floor has no face to see its sides from (DV-038), or its corners (DV-040).
@@ -1620,11 +1643,6 @@ function placeOnTile(el, attrs, what, model, line, leaf = true) {
     warnOnce(model, `anot\u0000${line}`, `line ${line}: ${what}: anchor= is which corner of a rack its tile is, `
       + `seen from its face, and this ${el.kind} is not a rack -- ignored; the tile a device on the floor gives is the corner of its tiles nearest tile A1`);
   }
-  // Nor does it heat the floor (DV-052): it stops a rack's hot air, as a column does.
-  if (device && attrs.hot !== undefined) {
-    warnOnce(model, `hnot\u0000${line}`, `line ${line}: ${what}: hot= is the side of a rack its hot air leaves by, `
-      + `and this ${el.kind} is not a rack -- ignored; a device on the floor stops a rack's hot air, and heats no floor itself`);
-  }
   // A device that says nothing of a tile is drawn beside the grid, as it
   // always was, and nothing is said about it (beyond tile_row= and
   // tile_col=, above).
@@ -1635,18 +1653,6 @@ function placeOnTile(el, attrs, what, model, line, leaf = true) {
   // facing east or west has its width along the letters (DV-040).
   const facing = kind === 'rack' ? facingOf(el) : null;
   const turn = !!facing && (facing.side === 'east' || facing.side === 'west');
-  // Its hot side (DV-052) is seen from its face too: a rack with no facing=
-  // has none, said once, on the line that wrote the hot=, as flush= is.
-  const hot = kind === 'rack' && !facing ? hotOf(el) : null;
-  if (hot) {
-    const by = hot.from;
-    warnOnce(model, `hface\u0000${by === el ? line : by.line}`, by === el
-      ? `line ${line}: ${kind} ${what}: hot=${by.attrs.hot} is a side seen from the rack's face, and it has no facing= -- `
-        + 'ignored: it heats no floor'
-      : `line ${by.line}: ${by.kind} "${by.id}": hot=${by.attrs.hot} is a side seen from a rack's face, and rack "${el.id}" `
-        + `(line ${line}) takes it with no facing= -- ignored for it, and for every other rack beneath it with none: `
-        + 'they heat no floor');
-  }
   // Read whether or not it has a tile: one drawn beside the grid is drawn
   // at its footprint there too. A rack's is its own line's or the nearest
   // above it (DV-033); a device's only its own.
@@ -2308,7 +2314,6 @@ function materialize(syn, parent, model) {
     checkAlign(attrs, wrote, model, syn.line);
     checkSpread(attrs, wrote, model, syn.line);
     checkFacing(attrs, wrote, model, syn.line);
-    checkHot(attrs, wrote, model, syn.line);
     checkFlush(attrs, wrote, model, syn.line);
     checkAnchor(attrs, wrote, model, syn.line);
     checkCables(attrs, wrote, model, syn.line);
@@ -2376,13 +2381,6 @@ function materialize(syn, parent, model) {
     if (el.kind === 'rack') {
       const facing = facingOf(el);
       if (facing) el.facing = facing.side;
-      // And which side its hot air leaves by (DV-052): its back unless hot=
-      // says otherwise, and none at all without a face.
-      if (facing) {
-        const hot = hotOf(el);
-        el.hot = hot ? hot.side : 'back';
-        el.hotFrom = hot ? hot.from : null;
-      }
     }
 
     // U-slot bookkeeping. Auto-placed children take the lowest run of free slots
@@ -2423,6 +2421,7 @@ function materialize(syn, parent, model) {
 
     el.line = syn.line;
     if (syn.labels) for (const label of syn.labels) placeGridLabel(el, label, model);
+    if (syn.aisles) for (const aisle of syn.aisles) placeGridAisle(el, aisle, model);
     for (const child of syn.children) materialize(child, el, model);
     // Which of its children took which cell matters only while they are made.
     if (el.cellTaken) el.cellTaken = undefined;
@@ -2452,9 +2451,10 @@ function materialize(syn, parent, model) {
 }
 
 /**
- * Labels on the floor (DV-034) written where there is no floor: at the top of
- * the file, under no line, or under a net, link, title or model line, which
- * draw nothing. Each is one warning, and left out.
+ * Labels on the floor (DV-034), and aisles marked on it (DV-056), written
+ * where there is no floor: at the top of the file, under no line, or under a
+ * net, link, title or model line, which draw nothing. Each is one warning,
+ * and left out.
  */
 const DIRECTIVES = new Set(['net', 'link', 'title', 'model']);
 function strayLabels(syntax, model) {
@@ -2462,6 +2462,10 @@ function strayLabels(syntax, model) {
     for (const { line } of node.labels || []) {
       warnOnce(model, `glabel\u0000${line}`, `line ${line}: #~label ${why} -- indent it under the room with `
         + 'layout=tiles it stands in, or under anything in that room; left out');
+    }
+    for (const { line } of node.aisles || []) {
+      warnOnce(model, `gaisle\u0000${line}`, `line ${line}: #~aisle ${why} -- indent it under the room with `
+        + 'layout=tiles it is in, or under anything in that room; left out');
     }
   };
   stray(syntax, 'is under no line');
@@ -2479,7 +2483,7 @@ function strayLabels(syntax, model) {
 // What a details line may not set. On an element: what places it, sizes it,
 // numbers it or decides whether it is made at all -- its details say what it
 // is, never where, so the floor plan is the same with or without them. A
-// rack's tile (grid= or front_grid=), footprint=, facing=, hot=, flush=, anchor= and shift=, its room's layout=, tile_start=,
+// rack's tile (grid= or front_grid=), footprint=, facing=, flush=, anchor= and shift=, its room's layout=, tile_start=,
 // tile= and floor (extent=, outline=, columns=, doors=, nogo=), a cable tray's
 // perimeter= (DV-032), and the cell= an element takes in its parent's grid
 // are where, too. (A tray's width= and level= say what it is, as a datasheet
@@ -2487,7 +2491,7 @@ function strayLabels(syntax, model) {
 // On a cable: its link rule's options, which make the cables.
 export const DETAIL_REFUSED = new Set([
   'id', 'u', 'w', 'at', 'size', 'cols', 'dir', 'gap', 'align', 'seq', 'if', 'cables', 'model',
-  'layout', 'tile_start', 'grid', 'front_grid', 'cell', 'spread', 'tile', 'footprint', 'facing', 'hot', 'flush', 'anchor', 'shift',
+  'layout', 'tile_start', 'grid', 'front_grid', 'cell', 'spread', 'tile', 'footprint', 'facing', 'flush', 'anchor', 'shift',
   'extent', 'outline', 'columns', 'doors', 'nogo', 'perimeter',
 ]);
 export const CABLE_DETAIL_REFUSED = LINK_OPTS;
@@ -2990,7 +2994,6 @@ function readApplyRule(child, model) {
   checkAlign(attrs, what, model, line);
   checkSpread(attrs, what, model, line);
   checkFacing(attrs, what, model, line);
-  checkHot(attrs, what, model, line);
   checkFlush(attrs, what, model, line);
   checkAnchor(attrs, what, model, line);
   checkCables(attrs, what, model, line);
@@ -3269,7 +3272,6 @@ const truthy = (value) => {
           checkUnits(child.attrs, what, model, child.line);
           checkColor(child.attrs, what, model, child.line);
           checkFacing(child.attrs, what, model, child.line);
-          checkHot(child.attrs, what, model, child.line);
           checkFlush(child.attrs, what, model, child.line);
           checkAnchor(child.attrs, what, model, child.line);
           model.models.set(name.toLowerCase(), { name, attrs: { ...child.attrs }, tags: child.tags, line: child.line });

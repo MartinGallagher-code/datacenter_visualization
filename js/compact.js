@@ -60,7 +60,7 @@ export const STANDARD_KEYS = new Set([
   'id', 'name', 'u', 'w', 'at', 'cols', 'dir', 'gap', 'align', 'size', 'seq', 'if', 'cables', 'label', 'model',
   'gbps', 'pps', 'buffer', 'ports', 'breakout', 'latency', 'stream', 'cpugbps', 'rxcost', 'busy', 'cores', 'addr',
   'nic_gbps', 'uplinks', 'uplink_gbps', 'color', 'role', 'layout', 'tile_start', 'grid', 'front_grid', 'cell',
-  'spread', 'tile', 'footprint', 'facing', 'hot', 'flush', 'anchor', 'shift', 'extent', 'outline', 'columns', 'doors', 'nogo',
+  'spread', 'tile', 'footprint', 'facing', 'flush', 'anchor', 'shift', 'extent', 'outline', 'columns', 'doors', 'nogo',
   'perimeter', 'width', 'level',
 ]);
 export const STANDARD_TAGS = new Set(['switch']);
@@ -1594,8 +1594,9 @@ export const normalWarning = (w) => String(w)
  * every element in order, with its path, kind, id, name, parent, own
  * attributes and tags, rack slot and the box layout.js gives it; the nets;
  * every cable, with its details, as a sorted list; the device models; the
- * labels on each tile room's floor (DV-034); and the warnings, by what they
- * say rather than which line they name.
+ * labels on each tile room's floor (DV-034) and the aisles marked on it
+ * (DV-056); and the warnings, by what they say rather than which line they
+ * name.
  *
  * An element's attributes and tags are compared as sets, sorted: a value
  * from its details line is applied after those on its own line, and is the
@@ -1617,7 +1618,11 @@ export function drawingOf(model, extra = null) {
   const labels = model.all.filter((el) => el.tiles).flatMap((room) => room.tiles.labels.map((l) => [
     room.path, JSON.stringify(l.text), l.r0, l.c0, l.r1, l.c1,
   ].join('\u0001')));
-  return { title: model.title, elements, nets, cables: cablesOf(model, extra), models, labels, warnings };
+  // And the aisles marked on it (DV-056): its room, hot or cold, and the tiles.
+  const aisles = model.all.filter((el) => el.tiles).flatMap((room) => room.tiles.aisles.map((a) => [
+    room.path, a.kind, a.r0, a.c0, a.r1, a.c1,
+  ].join('\u0001')));
+  return { title: model.title, elements, nets, cables: cablesOf(model, extra), models, labels, aisles, warnings };
 }
 
 const byKey = (x, y) => (x[0] < y[0] ? -1 : x[0] > y[0] ? 1 : 0);
@@ -1661,6 +1666,7 @@ export function drawingDifference(a, b) {
     || firstDifference(a.cables, b.cables, 'cable')
     || firstDifference(a.models, b.models, 'device model')
     || firstDifference(a.labels || [], b.labels || [], 'floor label')
+    || firstDifference(a.aisles || [], b.aisles || [], 'aisle')
     || firstDifference(a.warnings, b.warnings, 'warning');
 }
 

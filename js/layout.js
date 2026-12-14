@@ -4,9 +4,9 @@
 // Geometry. Turns the element tree into absolute world-space boxes.
 
 import {
-  NUMBERS, TILE_COL_MAX, TILE_ROW_LETTERS, coverFrom, flushFrom, flushOf, intAttr, tileRowLetters,
+  NUMBERS, TILE_COL_MAX, TILE_ROW_LETTERS, coverFrom, flushFrom, flushOf, intAttr,
 } from './parse.js';
-import { depthAxis, fitIn, pageBox, sidesOf } from './stand.js';
+import { depthAxis, fitIn, pageBox } from './stand.js';
 import { bandOf, longestRun, outlineOf, trayPath } from './trays.js';
 //
 // Layout is recomputed whenever collapse state or the visibility predicate
@@ -582,155 +582,12 @@ const union = (a, b) => (!a ? b : !b ? a : {
   x0: Math.min(a.x0, b.x0), y0: Math.min(a.y0, b.y0), x1: Math.max(a.x1, b.x1), y1: Math.max(a.y1, b.y1),
 });
 
-// ---------------------------------------------------------- hot and cold aisles
-
-// The side a rack before an aisle (above it, or left of it) faces to face it,
-// and the side a rack after it (below, or right) does -- for an aisle that
-// runs across the page ('x') and one that runs down it ('y').
-const TOWARDS = { x: ['south', 'north'], y: ['east', 'west'] };
-
-/**
- * The aisles of a tile room seen from above (DV-023). An aisle is a run of
- * whole lines of tiles with no rack on them between two lines of racks: across
- * the page, where a line is a row of tiles, or down it, where it is a column.
- * It is cold where every rack along both sides of it has its front towards it
- * and none of them blows its hot air out of its front (hot=front), and
- * unmarked otherwise: a rack facing along it, or one that does not say which
- * way it faces, makes it neither, and so does any hot floor reaching into it
- * (DV-052: hot wins). Hot floor is no longer an aisle between two lines of
- * backs: it is hotFloor's, below, rack by rack. A footprint counts every tile
- * it covers. All of it is in the page's terms -- north is up the page,
- * whatever corner tile_start= puts tile A1 in -- and every rack on a tile
- * counts, shown or not, so nothing changes when one is hidden.
- *
- * @param grid  the rows and tile numbers the room's grid runs between
- *   ({ rowMin, rowMax, colMin, colMax }), when that differs from what its
- *   racks' footprints reach -- an extent= or a device on the floor (DV-024)
- *   reaches past them, and from the front no footprint counts (DV-026) -- so
- *   the lines and columns returned are counted from the grid's edge; without
- *   it, from the farthest any footprint reaches.
- * @returns [{ along, from, to, start, end, own, kind, lines }] -- along 'x':
- *   the aisle runs across the page, from..to are the page's lines of tiles it
- *   is (0 at the top) and start..end the columns its racks reach along it (0
- *   at the left); along 'y', the same turned. own is { start, end } for the
- *   tiles those racks stand on themselves, their footprints left out, which
- *   is as far as they reach from the front (DV-026). kind is 'cold' or null,
- *   and lines the rows of tiles (letters) or tile numbers it is, in page
- *   order.
- * @param hot  the room's hot floor, as hotFloor(tiles, grid) gives it, where
- *   the caller has it already; worked out here otherwise.
- */
-export function tileAisles(tiles, grid = null, hot = null) {
-  const { racks, flipX, flipY } = tiles;
-  if (!racks.length) return [];
-  let rowMin = Infinity;
-  let rowMax = -Infinity;
-  let colMin = Infinity;
-  let colMax = -Infinity;
-  for (const { cover } of racks) {
-    rowMin = Math.min(rowMin, cover.r0);
-    rowMax = Math.max(rowMax, cover.r1);
-    colMin = Math.min(colMin, cover.c0);
-    colMax = Math.max(colMax, cover.c1);
-  }
-  const pageY = (row) => (flipY ? rowMax - row : row - rowMin);
-  const pageX = (col) => (flipX ? colMax - col : col - colMin);
-  // Each rack as the page's lines (y) and columns (x) it covers, and the
-  // ones its own tile is on (from the front it stands only there).
-  const rects = racks.map((rack) => {
-    const { row, col } = rack.tile;
-    const { r0, c0, r1, c1 } = rack.cover;
-    const [ya, yb, xa, xb] = [pageY(r0), pageY(r1), pageX(c0), pageX(c1)];
-    return { facing: rack.facing || null, hot: rack.hot || 'back', y0: Math.min(ya, yb), y1: Math.max(ya, yb), x0: Math.min(xa, xb), x1: Math.max(xa, xb), oy: pageY(row), ox: pageX(col) };
-  });
-  const out = [];
-  for (const along of ['x', 'y']) {
-    const n = along === 'x' ? rowMax - rowMin + 1 : colMax - colMin + 1;
-    const [lo, hi, a0, a1, oa] = along === 'x' ? ['y0', 'y1', 'x0', 'x1', 'ox'] : ['x0', 'x1', 'y0', 'y1', 'oy'];
-    const used = new Uint8Array(n);
-    const endsOn = Array.from({ length: n }, () => []);     // racks whose last line is this one
-    const startsOn = Array.from({ length: n }, () => []);   // and whose first is
-    for (const r of rects) {
-      used.fill(1, r[lo], r[hi] + 1);
-      endsOn[r[hi]].push(r);
-      startsOn[r[lo]].push(r);
-    }
-    const [before, after] = TOWARDS[along];
-    for (let i = 1; i < n - 1; i++) {
-      if (used[i]) continue;
-      let j = i;
-      while (j + 1 < n && !used[j + 1]) j++;
-      // The first and last lines always hold a rack, so the run is between
-      // two; and nothing on the line before it reaches into it, so every rack
-      // there ends on that line, as every one after it starts on its line.
-      const sides = [...endsOn[i - 1], ...startsOn[j + 1]];
-      let cold = true;
-      let start = Infinity;
-      let end = -Infinity;
-      const own = { start: Infinity, end: -Infinity };
-      for (const r of sides) {
-        const first = r[hi] === i - 1;
-        if (r.facing !== (first ? before : after) || r.hot === 'front') cold = false;
-        start = Math.min(start, r[a0]);
-        end = Math.max(end, r[a1]);
-        own.start = Math.min(own.start, r[oa]);
-        own.end = Math.max(own.end, r[oa]);
-      }
-      const lines = [];
-      for (let k = i; k <= j; k++) {
-        lines.push(along === 'x' ? tileRowLetters(flipY ? rowMax - k : rowMin + k) : String(flipX ? colMax - k : colMin + k));
-      }
-      out.push({ along, from: i, to: j, start, end, own, kind: cold ? 'cold' : null, lines });
-      i = j;
-    }
-  }
-  // Counted from the grid's edge rather than the racks': the lines either
-  // side of the racks that the grid reaches past them, or, from the front,
-  // short of them where tile_start= flips the page and a footprint ran on.
-  if (grid) {
-    const down = flipY ? grid.rowMax - rowMax : rowMin - grid.rowMin;
-    const across = flipX ? grid.colMax - colMax : colMin - grid.colMin;
-    for (const a of out) {
-      const [on, along] = a.along === 'x' ? [down, across] : [across, down];
-      a.from += on;
-      a.to += on;
-      a.start += along;
-      a.end += along;
-      a.own.start += along;
-      a.own.end += along;
-    }
-  }
-  // Hot wins (DV-052) on the tiles it reaches: a cold aisle keeps its mark
-  // on the rest of its floor, as `hotIn`, the hot floor in it, in the page's
-  // tiles, says; one hot floor covers all of is not cold.
-  const areas = hot || hotFloor(tiles, grid);
-  for (const a of out) {
-    a.hotIn = [];
-    if (a.kind !== 'cold') continue;
-    const [x0, x1, y0, y1] = a.along === 'x' ? [a.start, a.end + 1, a.from, a.to + 1] : [a.from, a.to + 1, a.start, a.end + 1];
-    for (const area of areas) {
-      for (const r of area.rects) {
-        const [ix0, ix1] = [Math.max(x0, r.x), Math.min(x1, r.x + r.w)];
-        const [iy0, iy1] = [Math.max(y0, r.y), Math.min(y1, r.y + r.h)];
-        if (ix1 - ix0 > HOT_EPS && iy1 - iy0 > HOT_EPS) a.hotIn.push({ x: ix0, y: iy0, w: ix1 - ix0, h: iy1 - iy0 });
-      }
-    }
-    if (a.hotIn.length && !shapeOf([{ x: x0, y: y0, w: x1 - x0, h: y1 - y0 }], a.hotIn).rects.length) a.kind = null;
-  }
-  return out;
-}
-
-// ---------------------------------------------------------- the hot floor
+// ---------------------------------------------------------- areas of floor
 
 /** How close two edges are to be one, in tiles (stand.js's EPS). */
-const HOT_EPS = 1e-6;
+const SHAPE_EPS = 1e-6;
 /** An edge rounded so that two worked out two ways are one value. */
 const snap = (v) => Math.round(v * 1e6) / 1e6 + 0;
-// A tile of the page as one number, where x and y may be negative (stand.js's
-// coordinates run negative where tile_start= turns the numbers or letters).
-const CELL_OFF = 1 << 16;
-const CELL_SPAN = 1 << 18;
-const cellKey = (X, Y) => (X + CELL_OFF) * CELL_SPAN + (Y + CELL_OFF);
 
 /**
  * The union of some rectangles ({ x, y, w, h }, all in one unit), as three
@@ -745,8 +602,8 @@ export const unionOf = (rects) => shapeOf(rects, []);
 /** As unionOf, of the floor in `rects` and in none of `holes`. */
 export function shapeOf(rects, holes) {
   const edges = (r) => ({ x0: snap(r.x), y0: snap(r.y), x1: snap(r.x + r.w), y1: snap(r.y + r.h) });
-  const list = rects.map(edges).filter((r) => r.x1 - r.x0 > HOT_EPS && r.y1 - r.y0 > HOT_EPS);
-  const cut = holes.map(edges).filter((r) => r.x1 - r.x0 > HOT_EPS && r.y1 - r.y0 > HOT_EPS);
+  const list = rects.map(edges).filter((r) => r.x1 - r.x0 > SHAPE_EPS && r.y1 - r.y0 > SHAPE_EPS);
+  const cut = holes.map(edges).filter((r) => r.x1 - r.x0 > SHAPE_EPS && r.y1 - r.y0 > SHAPE_EPS);
   if (!list.length) return { rects: [], outline: [], biggest: null };
   const xs = [...new Set([...list, ...cut].flatMap((r) => [r.x0, r.x1]))].sort((a, b) => a - b);
   const ys = [...new Set([...list, ...cut].flatMap((r) => [r.y0, r.y1]))].sort((a, b) => a - b);
@@ -817,7 +674,7 @@ export function shapeOf(rects, holes) {
       while (stack.length && stack[stack.length - 1].h >= h) {
         const top = stack.pop();
         const area = top.h * (xs[b] - xs[top.start]);
-        if (top.h > 0 && area > best + HOT_EPS * HOT_EPS) {
+        if (top.h > 0 && area > best + SHAPE_EPS * SHAPE_EPS) {
           best = area;
           biggest = { x: xs[top.start], y: snap(ys[a + 1] - top.h), w: snap(xs[b] - xs[top.start]), h: snap(top.h) };
         }
@@ -830,220 +687,62 @@ export function shapeOf(rects, holes) {
 }
 
 /**
- * The hot floor of a tile room (DV-052). Every rack that says which way it
- * faces blows its hot air out of its back -- or its front, where hot= says,
- * and nowhere where it says hot=none -- and the floor that side of it is hot:
- * straight out from that edge, as wide as the rack is across it, until it
- * meets the next rack, a device on the floor, a building column or a wall.
- * Walls are the room's outline= or extent=; a room with neither has the edge
- * of what is on its floor (its racks, its devices, what is marked on it and
- * its labels) for walls. A door, a tile kept clear, a cable tray and a label
- * stop nothing: the air goes over them. Each part of the rack's edge goes as
- * far as it can, so a rack half across from another heats the floor beside
- * it on past it. Where the floor behind racks touches, it is one area.
+ * The aisles marked on a tile room's floor by hand (DV-056), as areas of the
+ * page's tiles. Each #~aisle line marks its tiles hot or cold, and lines of
+ * one kind whose tiles touch along an edge, or overlap, are one aisle, so an
+ * aisle written as two lines (an L, say) is tinted and named once. Nothing
+ * about them is worked out from the racks: which way a rack faces, what
+ * stands where, walls and columns change none of it. In the page's terms --
+ * north is up the page, whatever corner tile_start= puts tile A1 in.
  *
- * Everything is worked out from where each rack really stands (stand.js:
- * its footprint in its tiles, flush= and all), so a rack standing on its
- * front leaves its own tiles' floor behind it hot too. A rack with no face
- * has no hot side. Every rack on a tile counts, shown or not, so filtering or
- * closing a row changes nothing.
- *
- * @param tiles  the room's tiles ({ racks, devices, floor, labels, flipX,
- *   flipY }), its racks each with { cover, spot, facing, hot }: room.tiles,
- *   or the same with packed racks (DV-048) among its racks.
+ * @param tiles  the room's tiles ({ aisles, flipX, flipY }): room.tiles.
  * @param grid  the rows and tile numbers the page's lines are counted from
- *   ({ rowMin, rowMax, colMin, colMax }), as tileAisles takes it; without it,
- *   from the farthest any rack's footprint reaches.
- * @returns [{ kind: 'hot', rects, outline, biggest, along, tiles, racks }] --
- *   rects, outline and biggest as unionOf gives them, in the page's tiles
- *   (0 at the grid's top left); along 'x' where its biggest rectangle is wider
- *   than tall, so its name runs across the page, else 'y'; tiles the page's
- *   tiles at least half hot, as { i, j } (line, column), for the front view;
- *   racks those whose hot air it is, in the order the room lists them.
+ *   ({ rowMin, rowMax, colMin, colMax }).
+ * @returns [{ kind, rects, outline, biggest, along, lines }] -- kind 'hot' or
+ *   'cold'; rects, outline and biggest as unionOf gives them, in the page's
+ *   tiles (0 at the grid's top left); along 'x' where its biggest rectangle
+ *   is more tiles wide than tall, so its name runs across the page, 'y' where
+ *   it is more tall than wide, and null where it is square, for the drawing
+ *   to decide; lines the #~aisle lines it is made of, in file order. Top to
+ *   bottom, then left to right.
  */
-export function hotFloor(tiles, grid = null) {
-  const { racks, flipX, flipY } = tiles;
-  const devices = tiles.devices || [];
-  const floor = tiles.floor || null;
-  const heating = racks.filter((r) => r.facing && (r.hot || 'back') !== 'none' && sidesOf(r.facing));
-  if (!heating.length) return [];
-  // Where each thing stands on the page, in stand.js's tiles.
-  const boxOf = (r) => {
-    const b = pageBox(r.cover, flipX, flipY);
-    const s = r.spot;
-    return s ? { x0: b.x0 + s.x, y0: b.y0 + s.y, x1: b.x0 + s.x + s.w, y1: b.y0 + s.y + s.h } : b;
-  };
-  // What stops hot air, by the tiles it is on.
-  const index = new Map();
-  const register = (o) => {
-    for (let X = Math.floor(o.x0 + HOT_EPS); X <= Math.ceil(o.x1 - HOT_EPS) - 1; X++) {
-      for (let Y = Math.floor(o.y0 + HOT_EPS); Y <= Math.ceil(o.y1 - HOT_EPS) - 1; Y++) {
-        const k = cellKey(X, Y);
-        const list = index.get(k);
-        if (list) list.push(o);
-        else index.set(k, [o]);
-      }
-    }
-  };
-  const boxes = new Map();
-  for (const r of racks) {
-    const b = { ...boxOf(r), el: r };
-    boxes.set(r, b);
-    register(b);
-  }
-  for (const d of devices) register({ ...boxOf(d), el: d });
-  // The walls, and the building's columns.
-  const shape = floor && floor.shape ? floor.shape : null;
-  let bounds = null;
-  if (!shape) {
-    const grow = (a) => {
-      bounds = !bounds ? { r0: a.r0, c0: a.c0, r1: a.r1, c1: a.c1 } : {
-        r0: Math.min(bounds.r0, a.r0), c0: Math.min(bounds.c0, a.c0), r1: Math.max(bounds.r1, a.r1), c1: Math.max(bounds.c1, a.c1),
-      };
-    };
-    for (const r of racks) grow(r.cover);
-    for (const d of devices) grow(d.cover);
-    if (floor) for (const a of [...floor.columns, ...floor.doors, ...floor.nogo]) grow(a);
-    for (const a of tiles.labels || []) grow(a);
-  }
-  const columns = new Set();
-  for (const a of floor ? floor.columns : []) {
-    for (let r = a.r0; r <= a.r1; r++) for (let c = a.c0; c <= a.c1; c++) columns.add(tileKey(r, c));
-  }
-  const open = (X, Y) => {
-    const c = flipX ? -X : X;
-    const r = flipY ? -Y : Y;
-    if (columns.has(tileKey(r, c))) return false;
-    return shape ? shape.some((a) => r >= a.r0 && r <= a.r1 && c >= a.c0 && c <= a.c1)
-      : r >= bounds.r0 && r <= bounds.r1 && c >= bounds.c0 && c <= bounds.c1;
-  };
-  // Each rack's hot air, line of tiles by line of tiles out from its hot
-  // edge: whatever is in the way, nearest first, ends the part of the edge it
-  // is across, and the rest goes on.
-  const strips = [];
-  const LIMIT = TILE_ROW_LETTERS * 26 + TILE_COL_MAX + 2;
-  for (const r of heating) {
-    const side = sidesOf(r.facing)[r.hot === 'front' ? 'front' : 'back'];
-    const box = boxes.get(r);
-    const axis = side[0];
-    const lat = axis === 'x' ? 'y' : 'x';
-    const dir = side[1] === '0' ? -1 : 1;
-    const e = box[side];
-    const near = (o) => (dir < 0 ? Math.min(o[`${axis}1`], e) : Math.max(o[`${axis}0`], e));
-    let left = [[box[`${lat}0`], box[`${lat}1`]]];
-    let L = dir < 0 ? Math.ceil(e - HOT_EPS) - 1 : Math.floor(e + HOT_EPS);
-    for (let steps = 0; left.length && steps < LIMIT; steps++, L += dir) {
-      const seen = new Set();
-      const found = [];
-      for (const [a, b] of left) {
-        for (let k = Math.floor(a + HOT_EPS); k <= Math.ceil(b - HOT_EPS) - 1; k++) {
-          const [X, Y] = axis === 'y' ? [k, L] : [L, k];
-          if (!open(X, Y)) found.push({ x0: X, y0: Y, x1: X + 1, y1: Y + 1 });
-          for (const o of index.get(cellKey(X, Y)) || []) {
-            if (o.el === r || seen.has(o)) continue;
-            seen.add(o);
-            found.push(o);
-          }
-        }
-      }
-      const ahead = found.filter((o) => (dir < 0 ? o[`${axis}0`] < e - HOT_EPS : o[`${axis}1`] > e + HOT_EPS))
-        .sort((p, q) => Math.abs(near(p) - e) - Math.abs(near(q) - e));
-      for (const o of ahead) {
-        const stop = near(o);
-        const next = [];
-        for (const [a, b] of left) {
-          const lo = Math.max(a, o[`${lat}0`]);
-          const hi = Math.min(b, o[`${lat}1`]);
-          if (hi - lo <= HOT_EPS) {
-            next.push([a, b]);
-            continue;
-          }
-          if (Math.abs(stop - e) > HOT_EPS) {
-            const [d0, d1] = [Math.min(e, stop), Math.max(e, stop)];
-            strips.push(axis === 'y' ? { x0: lo, x1: hi, y0: d0, y1: d1, rack: r } : { x0: d0, x1: d1, y0: lo, y1: hi, rack: r });
-          }
-          if (lo - a > HOT_EPS) next.push([a, lo]);
-          if (b - hi > HOT_EPS) next.push([hi, b]);
-        }
-        left = next;
-        if (!left.length) break;
-      }
-    }
-  }
-  if (!strips.length) return [];
-  // Strips that touch along an edge, or overlap, are one area.
-  const parent = strips.map((_, k) => k);
-  const find = (k) => {
-    while (parent[k] !== k) {
-      parent[k] = parent[parent[k]];
-      k = parent[k];
-    }
-    return k;
-  };
-  const touch = (a, b) => {
-    const ox = Math.min(a.x1, b.x1) - Math.max(a.x0, b.x0);
-    const oy = Math.min(a.y1, b.y1) - Math.max(a.y0, b.y0);
-    return ox >= -HOT_EPS && oy >= -HOT_EPS && (ox > HOT_EPS || oy > HOT_EPS);
-  };
-  const buckets = new Map();
-  strips.forEach((s, k) => {
-    for (let X = Math.floor(s.x0 - HOT_EPS); X <= Math.floor(s.x1 + HOT_EPS); X++) {
-      for (let Y = Math.floor(s.y0 - HOT_EPS); Y <= Math.floor(s.y1 + HOT_EPS); Y++) {
-        const key = cellKey(X, Y);
-        const list = buckets.get(key);
-        if (!list) {
-          buckets.set(key, [k]);
-          continue;
-        }
-        for (const j of list) if (touch(strips[j], s)) parent[find(j)] = find(k);
-        list.push(k);
-      }
-    }
+export function floorAisles(tiles, grid) {
+  const marked = (tiles && tiles.aisles) || [];
+  if (!marked.length || !grid) return [];
+  const { flipX, flipY } = tiles;
+  const pageRow = (r) => (flipY ? grid.rowMax - r : r - grid.rowMin);
+  const pageCol = (c) => (flipX ? grid.colMax - c : c - grid.colMin);
+  const boxes = marked.map((a) => {
+    const [ia, ib, ja, jb] = [pageRow(a.r0), pageRow(a.r1), pageCol(a.c0), pageCol(a.c1)];
+    return { kind: a.kind, line: a.line, i0: Math.min(ia, ib), i1: Math.max(ia, ib), j0: Math.min(ja, jb), j1: Math.max(ja, jb) };
   });
-  // Counted from the grid's top left, as tileAisles counts its lines.
-  let [x0, y0] = [0, 0];
-  if (grid) {
-    x0 = flipX ? -grid.colMax : grid.colMin;
-    y0 = flipY ? -grid.rowMax : grid.rowMin;
-  } else {
-    let [rowMin, rowMax, colMin, colMax] = [Infinity, -Infinity, Infinity, -Infinity];
-    for (const { cover } of racks) {
-      rowMin = Math.min(rowMin, cover.r0);
-      rowMax = Math.max(rowMax, cover.r1);
-      colMin = Math.min(colMin, cover.c0);
-      colMax = Math.max(colMax, cover.c1);
+  // One kind, and touching along an edge or overlapping: one aisle.
+  const parent = boxes.map((_, k) => k);
+  const find = (k) => (parent[k] === k ? k : (parent[k] = find(parent[k])));
+  const overlap = (p, q, lo, hi) => p[lo] <= q[hi] && q[lo] <= p[hi];
+  const near = (p, q, lo, hi) => p[lo] <= q[hi] + 1 && q[lo] <= p[hi] + 1;
+  for (let k = 0; k < boxes.length; k++) {
+    for (let m = 0; m < k; m++) {
+      const [p, q] = [boxes[k], boxes[m]];
+      if (p.kind !== q.kind) continue;
+      if ((overlap(p, q, 'i0', 'i1') && near(p, q, 'j0', 'j1')) || (overlap(p, q, 'j0', 'j1') && near(p, q, 'i0', 'i1'))) {
+        parent[find(k)] = find(m);
+      }
     }
-    x0 = flipX ? -colMax : colMin;
-    y0 = flipY ? -rowMax : rowMin;
   }
   const groups = new Map();
-  strips.forEach((s, k) => {
+  boxes.forEach((b, k) => {
     const root = find(k);
-    const list = groups.get(root);
-    if (list) list.push(s);
-    else groups.set(root, [s]);
+    if (groups.has(root)) groups.get(root).push(b);
+    else groups.set(root, [b]);
   });
-  const order = new Map(racks.map((r, k) => [r, k]));
   const areas = [];
   for (const list of groups.values()) {
-    const u = unionOf(list.map((s) => ({ x: s.x0 - x0, y: s.y0 - y0, w: s.x1 - s.x0, h: s.y1 - s.y0 })));
+    const u = unionOf(list.map((b) => ({ x: b.j0, y: b.i0, w: b.j1 - b.j0 + 1, h: b.i1 - b.i0 + 1 })));
     if (!u.rects.length) continue;
-    // The tiles at least half hot, for the front view, which draws whole tiles.
-    const share = new Map();
-    for (const r of u.rects) {
-      for (let j = Math.floor(r.x + HOT_EPS); j <= Math.ceil(r.x + r.w - HOT_EPS) - 1; j++) {
-        for (let i = Math.floor(r.y + HOT_EPS); i <= Math.ceil(r.y + r.h - HOT_EPS) - 1; i++) {
-          const part = (Math.min(j + 1, r.x + r.w) - Math.max(j, r.x)) * (Math.min(i + 1, r.y + r.h) - Math.max(i, r.y));
-          const key = cellKey(j, i);
-          share.set(key, { i, j, part: (share.has(key) ? share.get(key).part : 0) + part });
-        }
-      }
-    }
-    const half = [...share.values()].filter((c) => c.part >= 0.5 - HOT_EPS).map(({ i, j }) => ({ i, j }))
-      .sort((p, q) => p.i - q.i || p.j - q.j);
-    const from = [...new Set(list.map((s) => s.rack))].sort((p, q) => order.get(p) - order.get(q)).map((r) => r.el || r);
     const { biggest } = u;
-    areas.push({ kind: 'hot', ...u, along: biggest.w >= biggest.h ? 'x' : 'y', tiles: half, racks: from });
+    const along = biggest.w > biggest.h ? 'x' : biggest.w < biggest.h ? 'y' : null;
+    areas.push({ kind: list[0].kind, ...u, along, lines: list.map((b) => b.line) });
   }
   return areas.sort((p, q) => p.rects[0].y - q.rects[0].y || p.rects[0].x - q.rects[0].x);
 }
@@ -1430,6 +1129,8 @@ function tileLayout(room, kids, isVisible, plan) {
   // grid, so the grid reaches them, as it does an extent= -- never further,
   // in a room whose extent or outline holds them all, as it must.
   for (const a of t.labels || []) reach(a.r0, a.c0, a.r1, a.c1);
+  // And so do the aisles marked on it (DV-056).
+  for (const a of t.aisles || []) reach(a.r0, a.c0, a.r1, a.c1);
   const any = rowMin <= rowMax;
   // A floor with nothing standing on it still has lines a rack tall.
   if (any && !tallest) tallest = rackHeight({});
@@ -1612,25 +1313,20 @@ function tileLayout(room, kids, isVisible, plan) {
     right = Math.max(right, gridX + bar.w);
   }
 
-  // The aisles between lines of racks (DV-023), as bands on the floor between
-  // the racks either side, each with a space for its name; and the hot floor
-  // behind each rack (DV-052), as areas of floor. Which floor is hot and which
-  // aisle cold is the floor's, worked out the same from either side.
+  // The aisles marked on its floor by hand (DV-056), each an area of tiles
+  // tinted hot or cold and named where it is widest, the same from either
+  // side and worked out from nothing but the #~aisle lines: from above, its
+  // tiles' squares, their edges in the middle of the gaps between them, as a
+  // cable tray's are; from the front, its lines of tiles, each as tall as a
+  // line of racks, filling the gaps above and below them to the frames of
+  // the lines either side, as the aisles worked out before 4.1.0 did.
   const aisles = [];
-  // Packed racks mark the aisles beside them as the file's do (DV-048),
-  // where they say which way they face, and heat the floor behind them.
-  const aisleTiles = !packed.length ? t : {
-    ...t,
-    racks: [...t.racks, ...packed.map((el) => ({
-      tile: el.packed.tile, cover: el.packed.cover, spot: el.packed.spot, facing: el.facing, hot: el.hot, el,
-    }))],
-  };
-  const aisleGrid = { rowMin, rowMax, colMin, colMax };
-  const hotAreas = hotFloor(aisleTiles, aisleGrid);
-  // A hot area as the room draws it: its rectangles, its outline and the
-  // place for its name, from rectangles in the room's units.
-  const hotArea = (a, rects, nameBox) => {
-    const u = unionOf(rects);
+  // Which way its name runs, and the rectangle it is in, are its tiles':
+  // from the front a line of tiles is taller on the page than it is wide,
+  // and its name still runs along it. Where its tiles are square, the way
+  // they are longer on the page: a tile from the front is tall and narrow.
+  const aisleArea = (a, rects, at, nameOf, holes = []) => {
+    const u = shapeOf(rects, holes);
     if (!u.rects.length) return null;
     let [x0, y0, x1, y1] = [Infinity, Infinity, -Infinity, -Infinity];
     for (const r of u.rects) {
@@ -1639,21 +1335,13 @@ function tileLayout(room, kids, isVisible, plan) {
       x1 = Math.max(x1, r.x + r.w);
       y1 = Math.max(y1, r.y + r.h);
     }
-    const along = u.biggest.w >= u.biggest.h ? 'x' : 'y';
+    const along = a.along || (at.w >= at.h ? 'x' : 'y');
     return {
-      kind: 'hot', along, rects: u.rects, outline: u.outline, racks: a.racks, tiles: a.tiles,
-      box: { x: x0, y: y0, w: x1 - x0, h: y1 - y0 }, name: nameBox(u.biggest, along),
+      kind: a.kind, along, rects: u.rects, outline: u.outline, lines: a.lines,
+      box: { x: x0, y: y0, w: x1 - x0, h: y1 - y0 }, name: nameOf(at, along),
     };
   };
-  // A cold aisle with hot floor in it (DV-052) is drawn round it: its box
-  // less the hot floor's, each widened by half a gap, so the two tints never
-  // meet edge to edge; one with none is drawn exactly as it was.
-  const lessHot = (a, holes, nameBox) => {
-    if (a.kind !== 'cold' || !a.hotIn.length) return a;
-    const u = shapeOf([a.box], holes);
-    if (!u.rects.length) return { ...a, kind: null };
-    return { ...a, rects: u.rects, outline: u.outline, name: nameBox(u.biggest, a.along) };
-  };
+  const marked = floorAisles(t, { rowMin, rowMax, colMin, colMax });
   if (plan) {
     // From above, the name is clear of the rows' frames: the padding of the
     // line before the aisle, and the band of the line after it.
@@ -1662,73 +1350,29 @@ function tileLayout(room, kids, isVisible, plan) {
     const planName = (b, along) => (along === 'x'
       ? { x: b.x, y: b.y + PAD.row, w: b.w, h: Math.max(0, b.h - PAD.row - PLAN_LEAD) }
       : { x: b.x + PAD.row, y: b.y, w: Math.max(0, b.w - 2 * PAD.row), h: b.h });
-    const hotRects = hotAreas.map((a) => a.rects.map((r) => ({ x: X(r.x), y: Y(r.y), w: r.w * colPitch, h: r.h * rowPitch })));
-    const holes = hotRects.flat().map((r) => ({ x: r.x - PLAN_GAP / 2, y: r.y - PLAN_GAP / 2, w: r.w + PLAN_GAP, h: r.h + PLAN_GAP }));
-    for (const a of tileAisles(aisleTiles, aisleGrid, hotAreas)) {
-      const across = a.along === 'x';
-      const [pitchOn, pitchAlong] = across ? [rowPitch, colPitch] : [colPitch, rowPitch];
-      const near = (across ? gridY : gridX) + a.from * pitchOn - PLAN_GAP;
-      const far = (across ? gridY : gridX) + (a.to + 1) * pitchOn;
-      const first = (across ? gridX : gridY) + a.start * pitchAlong;
-      const last = (across ? gridX : gridY) + a.end * pitchAlong + RACK_W;
-      const box = across ? { x: first, y: near, w: last - first, h: far - near } : { x: near, y: first, w: far - near, h: last - first };
-      const name = across
-        ? { x: box.x, y: box.y + PAD.row, w: box.w, h: box.h - PAD.row - PLAN_LEAD }
-        : { x: box.x + PAD.row, y: box.y, w: box.w - 2 * PAD.row, h: box.h };
-      aisles.push(lessHot({ ...a, box, name }, holes, planName));
-    }
-    // The hot floor, its tiles' edges in the middle of the gaps between them,
-    // as a cable tray's are; its name, like an aisle's, clear of the band of
-    // the line after it.
-    hotAreas.forEach((a, k) => {
-      const area = hotArea(a, hotRects[k], planName);
+    const square = (r) => ({ x: X(r.x), y: Y(r.y), w: r.w * colPitch, h: r.h * rowPitch });
+    for (const a of marked) {
+      const area = aisleArea(a, a.rects.map(square), square(a.biggest), planName);
       if (area) aisles.push(area);
-    });
+    }
   } else {
-    // From the front (DV-026), each empty line of tiles is a gap as tall as a
-    // line of racks, and each empty column one a rack wide: the band fills the
-    // gap from the frames of the lines either side (or the columns), and runs
-    // as far along as the racks either side reach: along a line, every tile
-    // their footprints cover, since from the front each is as wide as it
-    // really is (DV-041); down a column, the lines of their own tiles, which
-    // is all they stand in from the front. The name is in the empty lines
-    // themselves. Counted from the front's own grid, which no footprint
-    // reaches past across the page but an extent= or a device on the floor
-    // may (DV-024).
-    // A line's place on the page, from the top of its row band to the
-    // bottom of its padding; a column's, from a rack's left edge to its right.
+    // From the front (DV-026) a line of tiles is a band as tall as a line of
+    // racks, and a column of them a rack wide, with half the gaps either side
+    // of it, so its columns join up. Its lines reach across the gaps above
+    // and below them, to the frames of the lines either side -- but where an
+    // aisle of the other kind is on the next line, only to the middle of the
+    // gap, so the two tints never overlap. Its name is in its lines
+    // themselves, clear of the gaps and of the edge round it.
     const lineAt = (i) => gridY + i * rowPitch;
-    const lineFull = rowPitch - rowGap;
-    const colAt = (i) => gridX + i * colPitch;
-    // The hot floor from the front (DV-052): each tile at least half hot,
-    // in the line of its own tile, as tall as a line of racks, and half the
-    // gaps round it, so the tiles of one area join up.
-    const hotRects = hotAreas.map((a) => a.tiles.filter(({ i, j }) => i >= 0 && i < rows && j >= 0 && j < cols)
-      .map(({ i, j }) => ({ x: colAt(j) - colGap / 2, y: lineAt(i) - rowGap / 2, w: colPitch, h: rowPitch })));
-    const holes = hotRects.flat().map((r) => ({ x: r.x - colGap / 2, y: r.y - rowGap / 2, w: r.w + colGap, h: r.h + rowGap }));
-    for (const a of tileAisles(aisleTiles, aisleGrid, hotAreas)) {
-      const across = a.along === 'x';
-      const { from, to } = a;
-      const { start, end } = across ? a : a.own;
-      let box;
-      let name;
-      if (across) {
-        const x = colAt(start);
-        const w = colAt(end) + RACK_W - x;
-        box = { x, y: lineAt(from) - rowGap, w, h: lineAt(to + 1) - lineAt(from) + rowGap };
-        name = { x, y: lineAt(from), w, h: lineAt(to) + lineFull - lineAt(from) };
-      } else {
-        const y = lineAt(start);
-        const h = lineAt(end) + lineFull - y;
-        box = { x: colAt(from) - colGap, y, w: colAt(to + 1) - colAt(from) + colGap, h };
-        name = { x: colAt(from), y, w: colAt(to) + RACK_W - colAt(from), h };
-      }
-      aisles.push(lessHot({ ...a, from, to, start, end, own: { start, end }, box, name }, holes, (b) => b));
-    }
-    hotAreas.forEach((a, k) => {
-      const area = hotArea(a, hotRects[k], (b) => b);
+    const colAt = (j) => gridX + j * colPitch;
+    const own = (r) => ({ x: colAt(r.x) - colGap / 2, y: lineAt(r.y) - rowGap / 2, w: r.w * colPitch, h: r.h * rowPitch });
+    const full = (r) => ({ x: colAt(r.x) - colGap / 2, y: lineAt(r.y) - rowGap, w: r.w * colPitch, h: r.h * rowPitch + rowGap });
+    const frontName = (b) => ({ x: b.x + colGap / 2, y: b.y + rowGap, w: Math.max(0, b.w - colGap), h: Math.max(0, b.h - 2 * rowGap) });
+    for (const a of marked) {
+      const holes = marked.filter((o) => o.kind !== a.kind).flatMap((o) => o.rects.map(own));
+      const area = aisleArea(a, a.rects.map(full), full(a.biggest), frontName, holes);
       if (area) aisles.push(area);
-    });
+    }
   }
 
   // From above, the floor itself (DV-024): the walls round its outline (or
@@ -1813,7 +1457,8 @@ function tileLayout(room, kids, isVisible, plan) {
     return { text: a.text, at: a.at, line: a.line, box: { x, y, w: Math.max(p.x, q.x) + RACK_W - x, h: Math.max(p.y, q.y) + lineFull - y } };
   });
   // A label over the middle of an aisle names it: the aisle keeps its tint,
-  // and leaves out its own "cold aisle" (or "hot aisle"), which the label would be written over.
+  // and leaves out its own "cold aisle" (or "hot aisle"), which the label
+  // would be written over.
   const over = (b, x, y) => x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h;
   for (const a of aisles) {
     if (labels.some((l) => over(l.box, a.name.x + a.name.w / 2, a.name.y + a.name.h / 2))) a.labelled = true;

@@ -22,15 +22,13 @@
 #
 # facing= says which side of a rack its front is on, from above: north is the
 # top of the page. Row R faces south and row T north, so their fronts face
-# each other across the empty row S, which both views mark as a cold aisle.
-# Rows P and Q say nothing, so no front is drawn on their racks.
+# each other across the empty row S. Rows P and Q say nothing, so no front is
+# drawn on their racks.
 #
-# A rack that faces blows its hot air out of its back (or where hot= says:
-# back, front or none), and the floor behind it is hot up to the next rack,
-# device on the floor, column or wall. Behind row R that is tile Q156, up to
-# the column at P156, where row Q stops short of it; behind row T, row U to
-# the wall, over the door and the strip kept clear, except behind T152,
-# where PDU1 stops it; and behind spine 2, the floor between it and the wall.
+# Aisles are marked by hand. The #~aisle line under the room says tiles S150
+# to S158 are a cold aisle, so both views tint them blue and name them; a
+# hot one is written the same way, with hot. Nothing about an aisle is worked
+# out from which way the racks face.
 #
 # The two spine racks, in a row of their own, are a tile wide and deeper than
 # one. Row SP's footprint=600x1070mm is every rack's in it that does not give
@@ -65,6 +63,7 @@
 dc B42 name="Building 42"
 
   room HC42 name="Hall HC" layout=tiles tile_start=top-left tile=600mm outline=O149..U156,O157..S159 columns=P153,P156 doors=U150 nogo=U153..U156
+    #~aisle S150..S158 cold
     tray PT1 name="Data tray" perimeter=1 width=300mm
     row P
       rack AI_HC_42_P150_56 u=48 status=active grid=P150

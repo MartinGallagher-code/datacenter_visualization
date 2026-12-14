@@ -5177,11 +5177,10 @@ await test('racks that share a tile: from above, from the front, and in the insp
 }, { url: '?layout=examples/tiles.dc&view=plan' });
 
 // facing= (DV-023): from above, each rack's front is a bar on the edge its
-// facing= names, and the empty row of tiles between two rows of racks is
-// tinted as a cold aisle (fronts both towards it) or a hot one (backs both),
-// and left as floor when the racks along it face both ways. Where each rack
-// and aisle is drawn is worked out with the viewer's own modules and the
-// page's own fit, then read off the canvas.
+// facing= names. An aisle is tinted only where a #~aisle line marks it
+// (DV-056): nothing is worked out from which way the racks face. Where each
+// rack and aisle is drawn is worked out with the viewer's own modules and
+// the page's own fit, then read off the canvas.
 const FACING_HALL = [
   'dc D',
   '  room H name="Hall" layout=tiles',
@@ -5202,6 +5201,16 @@ const FACING_HALL = [
   '      rack g2 u=42 grid=G2 facing=down',
   '      rack g3 u=42 grid=G3 facing=north',
 ].join('\n');
+// The same hall with its aisles marked by hand (DV-056): B cold, between rows
+// A and C; D hot, between rows C and E. F is left unmarked, so nothing tints
+// it, whichever way the racks round it face.
+const MARKED_HALL = FACING_HALL.replace('layout=tiles\n', 'layout=tiles\n    #~aisle B1..B3 cold\n    #~aisle D1..D3 hot\n');
+// Where tile F1 of that hall is drawn, worked out by marking it too: an aisle
+// moves nothing, so it is where it would be.
+const tileF1 = async (asPlan) => {
+  const probe = await geometryOf(`${FACING_HALL}\n    #~aisle F1 cold`, asPlan);
+  return probe.model.byKey.get('D/H').tileView.aisles[0];
+};
 
 // An aisle's tint is faint (DV-030): it moves the floor's blue-minus-red by
 // about 13 or 14 in either look, where 1.77.0 moved it by 24 to 28 and made
@@ -5291,36 +5300,42 @@ await test('facing=: racks’ fronts, and hot and cold aisles, from above', asyn
   const ex = await geometryOf(readFileSync(join(root, 'examples/tiles.dc'), 'utf8'), true);
   const exHall = ex.model.all.find((el) => el.tileView);
   const [s] = exHall.tileView.aisles;
-  eq([s.lines, s.kind], [['S'], 'cold'], 'worked out with the modules, its row S is a cold aisle');
+  eq([exHall.tiles.aisles.map((a) => `${a.at} ${a.kind}`), s.kind], [['S150..S158 cold'], 'cold'], 'worked out with the modules, its #~aisle line makes row S a cold aisle');
   const exAt = (dx, dy) => ex.toScreen(exHall.box.x + s.box.x + dx, exHall.box.y + s.box.y + dy);
   const exCold = await pixelAt(exAt(6, s.box.h / 2 - 8));
   const exFloor = await pixelAt(ex.toScreen(exHall.box.x + 4, exHall.box.y + exHall.box.h - 4));
   ok(faint((exCold[2] - exCold[0]) - (exFloor[2] - exFloor[0])), `and the page tints it a faint blue  (${exCold} in it, ${exFloor} on the room's floor)`);
 
-  // A hall of its own: B cold; the floor behind rows C and E hot (DV-052),
-  // and behind g2; F1 and F3, between racks facing both ways, neither.
+  // A hall of its own, its racks facing every way and no #~aisle line: no aisle.
   await openLayout(FACING_HALL);
   eq(await page.evaluate(() => document.querySelector('#editor-warnings').textContent), '', 'a hall of facing rows loads with no warning');
   eq((await planButton()).text, 'Front view', 'still from above');
   await key('0');
   await settle(300);
-  const g = await geometryOf(FACING_HALL, true);
+  eq((await geometryOf(FACING_HALL, true)).model.byKey.get('D/H').tileView.aisles, [], 'worked out with the modules: with no #~aisle line, no aisle');
+  eq(await aisleNames(), [], 'and the page names none');
+
+  // Marked by hand: B cold, D hot, F left as floor.
+  await openLayout(MARKED_HALL);
+  eq(await page.evaluate(() => document.querySelector('#editor-warnings').textContent), '', 'with #~aisle lines it loads with no warning');
+  await key('0');
+  await settle(300);
+  const g = await geometryOf(MARKED_HALL, true);
   const room = g.boxOf('D/H');
   const aisles = g.model.byKey.get('D/H').tileView.aisles;
-  eq(aisles.map((a) => (a.lines ? `${a.lines.join('')}:${a.kind || '-'}` : `${a.kind}:${a.tiles.length}`)), ['B:cold', 'D:-', 'F:-', 'hot:3', 'hot:1'],
-     'worked out with the modules: B cold; D1 to D3, behind rows C and E, one hot aisle, and F2, behind g2, another; the rest of F neither');
-  const [coldAisle, , mixedAisle, hotAisle, g2Hot] = aisles;
+  eq(aisles.map((a) => `${a.kind}:${a.rects.length}`), ['cold:1', 'hot:1'], 'worked out with the modules: B cold and D hot, as their lines say');
+  const [coldAisle, hotAisle] = aisles;
+  const f1 = await tileF1(true);
   // A spot in each aisle clear of its name and of the rows' frames.
   const inAisle = (a) => pixelAt(g.toScreen(room.x + a.box.x + 6, room.y + a.box.y + a.name.y - a.box.y + 4));
   const floorAt = () => pixelAt(g.toScreen(room.x + 4, room.y + room.h - 4));
   const blue = (p) => p[2] - p[0];
   const tints = async () => {
-    const [cold, hot, mixed, behindG2] = await Promise.all([coldAisle, hotAisle, mixedAisle, g2Hot].map(inAisle));
+    const [cold, hot, plain] = await Promise.all([coldAisle, hotAisle, f1].map(inAisle));
     const floor = await floorAt();
     ok(faint(blue(cold) - blue(floor)), `the cold aisle is tinted a faint blue  (${cold}, the floor ${floor})`);
     ok(faint(blue(floor) - blue(hot)), `the hot aisle a faint red  (${hot})`);
-    ok(faint(blue(floor) - blue(behindG2)), `and so is F2, the floor behind g2, to the back of e2  (${behindG2})`);
-    ok(unlike(mixed, floor) < 4, `and F1, between racks facing both ways, is left as floor  (${mixed})`);
+    ok(unlike(plain, floor) < 4, `and F1, which no line marks, is left as floor  (${plain})`);
   };
   await tints();
   // The light look tints them as faintly (DV-030).
@@ -5328,7 +5343,7 @@ await test('facing=: racks’ fronts, and hot and cold aisles, from above', asyn
   // Their names no larger than a door's or a no-go area's (DV-030).
   const { FLOOR_NAME_MAX } = await import(join(root, 'js/render.js'));
   const names = await aisleNames();
-  eq([...new Set(names.map((n) => n.text))].sort(), ['cold aisle', 'hot aisle'], 'the cold aisle and the hot one are named, and the mixed one is not');
+  eq([...new Set(names.map((n) => n.text))].sort(), ['cold aisle', 'hot aisle'], 'the cold aisle and the hot one are named');
   ok(names.every((n) => n.px <= FLOOR_NAME_MAX + 0.01 && n.ink <= 0.7),
      `each in a see-through ink, ${FLOOR_NAME_MAX} pixels at most  (${names.map((n) => `${n.text} ${n.px.toFixed(1)}px ink ${n.ink}`).join(', ')})`);
 
@@ -5354,8 +5369,8 @@ await test('facing=: racks’ fronts, and hot and cold aisles, from above', asyn
   const a1 = await inspect('D/H/A/a1');
   ok(/^a1/.test(a1.trim()) && /front\s+south: its bottom edge from above · from row A/.test(a1),
      `the inspector shows a1's front, from its row  (${a1.slice(0, 200).replace(/\n/g, ' | ')})`);
-  ok(/hot\s+back \(north\): the floor that side of it is hot/.test(a1) && !/hot=/.test(a1),
-     `and its hot side: its back, the default, though the wall is right behind it  (${a1.slice(0, 300).replace(/\n/g, ' | ')})`);
+  ok(!/^hot\b/m.test(a1) && !/floor that side of it is hot/.test(a1),
+     `and no hot side worked out for it  (${a1.slice(0, 300).replace(/\n/g, ' | ')})`);
   const g1 = await inspect('D/H/G/g1');
   ok(/front\s+north: its top edge from above/.test(g1) && !/from row G/.test(g1),
      `and g1's own facing=up as north  (${g1.slice(0, 200).replace(/\n/g, ' | ')})`);
@@ -5366,25 +5381,20 @@ await test('facing=: racks’ fronts, and hot and cold aisles, from above', asyn
   ok(/line 19: "g4": facing=sideways is not north, south, east or west/.test(report),
      `a facing= that is not a direction is reported on its line  (${report.slice(0, 200).replace(/\n/g, ' | ')})`);
 
-  // hot= (DV-052): row E's racks blow their air out of their fronts, onto F;
-  // the inspector says so and where from. One that cannot be read is
-  // reported on its line.
+  // hot= (DV-056): an attribute like any other -- whatever it says, no
+  // warning and no aisle; the inspector lists it with the rest.
   const FRONT_HOT = FACING_HALL.replace('    row E facing=south', '    row E facing=south hot=front');
   await openLayout(`${FRONT_HOT}\n      rack g4 u=42 grid=G4 facing=north hot=up`);
-  const hotReport = await page.evaluate(() => document.querySelector('#editor-warnings').textContent);
-  ok(/line 19: "g4": hot=up is not back, front or none/.test(hotReport),
-     `a hot= that is not back, front or none is reported on its line  (${hotReport.slice(0, 200).replace(/\n/g, ' | ')})`);
-  await openLayout(FRONT_HOT);
+  eq(await page.evaluate(() => document.querySelector('#editor-warnings').textContent), '', 'hot=, whatever it says, is no warning');
   await key('0');
   await settle(300);
   const gf = await geometryOf(FRONT_HOT, true);
-  eq(gf.model.byKey.get('D/H').tileView.aisles.filter((a) => a.kind === 'hot').map((a) => a.tiles.length), [3, 3],
-     'worked out with the modules: D1 to D3 behind row C, and all of F, in front of row E and behind g2, one hot aisle');
+  eq(gf.model.byKey.get('D/H').tileView.aisles, [], 'worked out with the modules: and no aisle');
   await page.mouse.click(gf.centre('D/H/E/e1').x, gf.centre('D/H/E/e1').y);
   await settle(250);
   const e1 = await page.evaluate(() => document.querySelector('#inspector').innerText);
-  ok(/hot\s+front \(south\): the floor that side of it is hot · hot=front from row E/.test(e1),
-     `the inspector shows e1's hot side, its front, from its row  (${e1.slice(0, 300).replace(/\n/g, ' | ')})`);
+  ok(/^hot\s+front$/m.test(e1) && !/floor that side of it is hot/.test(e1),
+     `the inspector lists e1's hot=front, from its row, as an attribute  (${e1.slice(0, 300).replace(/\n/g, ' | ')})`);
 }, { url: '?layout=examples/tiles.dc&view=plan' });
 
 // shift= (DV-027) and NetBox's tiles (DV-033): 2x2 racks given at their
@@ -5415,8 +5425,7 @@ await test('shift=: racks moved by whole tiles, from above', async () => {
   const g = await geometryOf(SHIFT_HALL, true);
   const [n01, n02, s01] = ['D/H/N/N01', 'D/H/N/N02', 'D/H/S/S01'].map((k) => g.boxOf(k));
   eq([n01.x, n01.w], [s01.x, s01.w], 'worked out with the modules, N01 and S01 stand level');
-  eq(g.model.byKey.get('D/H').tileView.aisles.map((a) => `${a.lines.join('')}:${a.kind || '-'}`), ['C:cold', '34:-'],
-     'across a cold aisle in row C (and tiles 3 and 4, between racks facing up and down, an unmarked one)');
+  eq(g.model.byKey.get('D/H').tileView.aisles, [], 'and no aisle between them: none is marked (DV-056)');
 
   // On the canvas: S01 where it was moved to, and the floor where NetBox's
   // tile alone would have put its second column.
@@ -5890,33 +5899,28 @@ await test('facing=: hot and cold aisles from the front', async () => {
   const ex = await geometryOf(readFileSync(join(root, 'examples/tiles.dc'), 'utf8'), false);
   const exHall = ex.model.all.find((el) => el.tileView);
   const [s] = exHall.tileView.aisles;
-  eq([s.lines, s.kind], [['S'], 'cold'], 'worked out with the modules, its row S is a cold aisle from the front too');
+  eq([exHall.tiles.aisles.map((a) => `${a.at} ${a.kind}`), s.kind], [['S150..S158 cold'], 'cold'], 'worked out with the modules, its row S is a cold aisle from the front too');
   const exCold = await tintOf(ex, exHall.box, s);
   const exFloor = await floorOf(ex, exHall.box);
   ok(faint(exCold - exFloor), `and the page tints it a faint blue  (${exCold} in it, ${exFloor} on the room's floor)`);
 
-  // A hall of its own: B cold; the floor behind rows C and E hot (DV-052),
-  // and behind g2; F1 and F3, between racks facing both ways, neither.
-  await openLayout(FACING_HALL);
-  eq(await page.evaluate(() => document.querySelector('#editor-warnings').textContent), '', 'a hall of facing rows loads with no warning');
+  // A hall of its own, its aisles marked by hand: B cold, D hot, F left as floor.
+  await openLayout(MARKED_HALL);
+  eq(await page.evaluate(() => document.querySelector('#editor-warnings').textContent), '', 'a hall of facing rows, its aisles marked, loads with no warning');
   eq((await planButton()).text, 'Plan view', 'still from the front');
   await key('0');
   await settle(300);
-  const g = await geometryOf(FACING_HALL, false);
+  const g = await geometryOf(MARKED_HALL, false);
   const room = g.boxOf('D/H');
   const aisles = g.model.byKey.get('D/H').tileView.aisles;
-  eq(aisles.map((a) => (a.lines ? `${a.lines.join('')}:${a.kind || '-'}` : `${a.kind}:${a.tiles.length}`)), ['B:cold', 'D:-', 'F:-', 'hot:3', 'hot:1'],
-     'worked out with the modules: B cold; D1 to D3 one hot aisle and F2 another; the rest of F neither');
+  eq(aisles.map((a) => a.kind), ['cold', 'hot'], 'worked out with the modules: B cold and D hot, as their lines say');
+  const f1 = await tileF1(false);
   const tints = async () => {
-    const [cold, hot, behindG2] = [await tintOf(g, room, aisles[0]), await tintOf(g, room, aisles[3]), await tintOf(g, room, aisles[4])];
-    // F1, at the left of line F, clear of F2's hot floor.
-    const f = aisles[2].name;
-    const mixed = blue(await pixelAt(g.toScreen(room.x + f.x + f.w / 12, room.y + f.y + f.h * 0.15)));
+    const [cold, hot, plain] = [await tintOf(g, room, aisles[0]), await tintOf(g, room, aisles[1]), await tintOf(g, room, f1)];
     const floor = await floorOf(g, room);
     ok(faint(cold - floor), `the cold aisle is tinted a faint blue  (${cold}, the floor ${floor})`);
     ok(faint(floor - hot), `the hot aisle a faint red  (${hot})`);
-    ok(faint(floor - behindG2), `and so is F2, behind g2  (${behindG2})`);
-    ok(Math.abs(mixed - floor) < 5, `and F1, between racks facing both ways, is left as floor  (${mixed})`);
+    ok(Math.abs(plain - floor) < 5, `and F1, which no line marks, is left as floor  (${plain})`);
   };
   await tints();
   // The light look tints them as faintly (DV-030).
@@ -5937,7 +5941,7 @@ await test('facing=: hot and cold aisles from the front', async () => {
   const { FLOOR_NAME_MAX } = await import(join(root, 'js/render.js'));
   const names = await aisleNames();
   const sizes = names.map((n) => `${n.text} ${n.px.toFixed(1)}px ink ${n.ink}`).join(', ');
-  eq([...new Set(names.map((n) => n.text.split(' ')[0]))].sort(), ['cold', 'hot'], `the cold aisle and the hot one are named, and the mixed one is not  (${sizes})`);
+  eq([...new Set(names.map((n) => n.text.split(' ')[0]))].sort(), ['cold', 'hot'], `the cold aisle and the hot one are named  (${sizes})`);
   ok(names.every((n) => n.px <= FLOOR_NAME_MAX + 0.01) && names.some((n) => n.px >= FLOOR_NAME_MAX - 0.01),
      `each name as large as a door's at most, ${FLOOR_NAME_MAX} pixels, which they reach here  (${sizes})`);
   ok(names.every((n) => n.ink <= 0.7), `in a see-through ink  (${sizes})`);
@@ -5946,59 +5950,63 @@ await test('facing=: hot and cold aisles from the front', async () => {
   ok(tall > 4 && tall <= FLOOR_NAME_MAX, `and the cold aisle's name stands no taller than that on the canvas  (${tall} px)`);
 }, { url: '?layout=examples/tiles.dc&view=front' });
 
-// The hot floor (DV-052): every rack that faces blows its hot air out of its
-// back, and the floor behind it is hot as far as the next rack or
-// obstruction. In examples/tiles.dc that is behind row T to the wall (over
-// the door and the strip kept clear), behind R156 up to the column at P156,
-// and behind spine 2 to the wall; hot=none on R156 leaves its floor plain.
-// Worked out with the modules, then read off the canvas, from above and
-// from the front.
-const hotFloorOnPage = async (text, asPlan) => {
-  const g = await geometryOf(text, asPlan);
-  const hall = g.model.all.find((el) => el.tileView);
-  // Its tiles counted from the grid's top-left corner, as the page draws it.
-  const { rowMin, rowMax, colMin, colMax, flipX, flipY } = hall.tileView.grid;
-  const areas = hall.tileView.aisles.filter((a) => a.kind === 'hot');
-  const { tileRowLetters } = await import(join(root, 'js/parse.js'));
-  const named = areas.map((a) => a.tiles.map(({ i, j }) => `${tileRowLetters(flipY ? rowMax - i : rowMin + i)}${flipX ? colMax - j : colMin + j}`).sort().join(' '));
-  // The colour in the middle of an area's first rectangle, a quarter down it.
-  const tintAt = async (a) => {
-    const r = a.rects[0];
-    return pixelAt(g.toScreen(hall.box.x + r.x + r.w / 2, hall.box.y + r.y + r.h / 4));
-  };
-  return { g, hall, areas, named, tintAt };
-};
+// Aisles marked by hand (DV-056): examples/tiles.dc marks its cold aisle,
+// row S, with a #~aisle line, and nothing else on its floor is tinted,
+// whichever way its racks face. A #~aisle line added in the editor tints its
+// tiles and names them, and the room's inspector lists every aisle; a hot=
+// on a rack changes nothing. Worked out with the modules, then read off the
+// canvas, from above and from the front.
 for (const [view, asPlan] of [['from above', true], ['from the front', false]]) {
-  await test(`hot floor (DV-052): behind the racks of examples/tiles.dc, ${view}`, async () => {
+  await test(`#~aisle (DV-056): aisles marked by hand in examples/tiles.dc, ${view}`, async () => {
     await key('0');
     await settle(300);
     const text = readFileSync(join(root, 'examples/tiles.dc'), 'utf8');
-    const { hall, areas, named, tintAt, g } = await hotFloorOnPage(text, asPlan);
-    eq(named.sort(), ['O158 P158', 'Q156', 'U150', 'U154 U155'],
-       'worked out with the modules: behind spine 2, R156, T150, and T154 and T155; T152\'s is stopped by PDU1');
-    const blue = (p) => p[2] - p[0];
-    const floor = await pixelAt(g.toScreen(hall.box.x + 4, hall.box.y + hall.box.h - 4));
-    const q156 = await tintAt(areas.find((a) => a.racks.some((r) => r.id === 'AI_HC_42_R156_74')));
-    ok(faint(blue(floor) - blue(q156)), `the floor behind R156 is tinted a faint red  (${q156}, the floor ${floor})`);
-    const names = await aisleNames();
-    ok(names.some((n) => n.text === 'hot aisle'), `and named  (${names.map((n) => n.text).join(', ')})`);
+    const g = await geometryOf(text, asPlan);
+    eq(g.model.all.find((el) => el.tileView).tileView.aisles.map((a) => a.kind), ['cold'],
+       'worked out with the modules: one aisle, the cold one its #~aisle line marks');
+    eq([...new Set((await aisleNames()).map((n) => n.text))], ['cold aisle'], 'and the page names it, and no hot aisle');
 
-    // hot=none on R156: the floor behind it is plain, and only the others
-    // are hot. (Row U is under the cable tray from above, so Q156 is where
-    // the tint can be read.)
-    const tinted = q156;
-    const none = text.replace('grid=R156', 'grid=R156 hot=none');
-    await openLayout(none);
-    eq(await page.evaluate(() => document.querySelector('#editor-warnings').textContent), '', 'hot=none on R156 loads with no warning');
+    // Q156, the floor behind R156, and the strip kept clear along U153 to
+    // U156, marked hot in the editor: Q156 is where the tint can be read
+    // (row U is under the cable tray from above), and the strip has room
+    // for its name from the front, where one tile is too narrow for any.
+    const blue = (p) => p[2] - p[0];
+    // A quarter of the way down the hot aisle's tile, clear of its name.
+    const q156 = (geo) => {
+      const hall = geo.model.all.find((el) => el.tileView);
+      const at = hall.tileView.aisles.find((a) => a.kind === 'hot').rects[0];
+      return { hall, point: geo.toScreen(hall.box.x + at.x + at.w / 2, hall.box.y + at.y + at.h / 4) };
+    };
+    const marked = text.replace('    #~aisle S150..S158 cold', '    #~aisle S150..S158 cold\n    #~aisle Q156 hot\n    #~aisle U153..U156 hot');
+    await openLayout(marked);
+    eq(await page.evaluate(() => document.querySelector('#editor-warnings').textContent), '', 'a #~aisle line added in the editor is no warning');
     await key('0');
     await settle(300);
-    const after = await hotFloorOnPage(none, asPlan);
-    eq(after.named.sort(), ['O158 P158', 'U150', 'U154 U155'], 'worked out with the modules: R156 heats no floor');
-    const r = areas.find((a) => a.racks.some((x) => x.id === 'AI_HC_42_R156_74')).rects[0];
-    const plain = await pixelAt(after.g.toScreen(after.hall.box.x + r.x + r.w / 2, after.hall.box.y + r.y + r.h / 4));
-    const plainFloor = await pixelAt(after.g.toScreen(after.hall.box.x + 4, after.hall.box.y + after.hall.box.h - 4));
-    ok(blue(plain) - blue(tinted) > 8 && !faint(blue(plainFloor) - blue(plain)),
-       `and Q156 is no longer tinted  (${plain}, where it was ${tinted}; the floor ${plainFloor})`);
+    const after = await geometryOf(marked, asPlan);
+    const spot = q156(after);
+    eq(spot.hall.tileView.aisles.map((a) => a.kind), ['hot', 'cold', 'hot'], 'worked out with the modules: Q156 hot, the cold aisle in row S, and U153 to U156 hot');
+    const floor = await pixelAt(after.toScreen(spot.hall.box.x + 4, spot.hall.box.y + spot.hall.box.h - 4));
+    const tinted = await pixelAt(spot.point);
+    ok(faint(blue(floor) - blue(tinted)), `the page tints Q156 a faint red  (${tinted}, the floor ${floor})`);
+    const names = (await aisleNames()).map((n) => n.text);
+    ok(names.includes('cold aisle') && names.some((n) => /^hot a/.test(n)), `and names it  (${names.join(', ')})`);
+    // The floor under an aisle is the room's: a click there picks the room,
+    // and its inspector lists the aisles marked on it.
+    eq(await inspected(spot.point), 'Hall', 'a click on the aisle picks the room');
+    const inspector = await page.evaluate(() => document.querySelector('#inspector').innerText);
+    ok(/aisles\s+S150\.\.S158 cold · Q156 hot · U153\.\.U156 hot/.test(inspector),
+       `and the room's inspector lists its aisles, as their lines give them  (${inspector.replace(/\n/g, ' | ').slice(0, 400)})`);
+
+    // hot= on R156: an attribute like any other, no warning, and no aisle.
+    const hotted = text.replace('grid=R156', 'grid=R156 hot=front');
+    await openLayout(hotted);
+    eq(await page.evaluate(() => document.querySelector('#editor-warnings').textContent), '', 'hot= on R156 loads with no warning');
+    await key('0');
+    await settle(300);
+    const plain = await geometryOf(hotted, asPlan);
+    eq(plain.model.all.find((el) => el.tileView).tileView.aisles.map((a) => a.kind), ['cold'], 'worked out with the modules: and tints nothing');
+    const untinted = await pixelAt(spot.point);
+    ok(!faint(blue(floor) - blue(untinted)) && blue(untinted) - blue(tinted) > 8, `Q156 is floor  (${untinted}, where marked hot it was ${tinted})`);
   }, { url: `?layout=examples/tiles.dc&view=${asPlan ? 'plan' : 'front'}` });
 }
 
@@ -6188,6 +6196,8 @@ await test('labels: words of your own, on elements and on the floor', async () =
   const inspector = await page.evaluate(() => document.querySelector('#inspector').innerText);
   ok(/Customer X cage/.test(inspector) && /floor labels\s+C1\.\.C10 Cold aisle H1-C · A1\.\.A10 Hot aisle · E1\.\.E10 Hot aisle · A12\.\.F12 Cable route · D10 Spare/.test(inspector),
      `the room's inspector shows its label and lists its floor labels  (${inspector.replace(/\n/g, ' | ').slice(0, 300)})`);
+  ok(/aisles\s+C1\.\.C10 cold · A1\.\.A10 hot · E1\.\.E10 hot/.test(inspector),
+     `and the aisles its #~aisle lines mark (DV-056)  (${inspector.replace(/\n/g, ' | ').slice(0, 400)})`);
 
   // Labels are searched; each is its element's own.
   const found = async (term) => {

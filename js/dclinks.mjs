@@ -175,9 +175,12 @@ export function checkAdded(req) {
   if (elements) return fail(elements);
   const models = difference(db.models, da.models, 'device model');
   if (models) return fail(models);
-  // A floor plan's labels on its floor (DV-034) come back as they went in.
+  // A floor plan's labels on its floor (DV-034), and the aisles marked on
+  // it (DV-056), come back as they went in.
   const labels = difference(db.labels, da.labels, 'floor label');
   if (labels) return fail(labels);
+  const aisles = difference(db.aisles, da.aisles, 'aisle');
+  if (aisles) return fail(aisles);
 
   for (const net of mb.nets.values()) {
     const now = ma.nets.get(net.name);
