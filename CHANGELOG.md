@@ -16,6 +16,19 @@ loading or gets a new warning or error, or a tool flag removed or changed in
 meaning (`docs/releasing.md`). The JavaScript modules are internal: they are
 read, forked and patched freely, but their shapes are not a promise.
 
+## 4.1.1 — 2026-12-15
+
+DV-057: **a contributor licence agreement.** Nothing in the viewer, the
+formats or the tools changes.
+
+- `CLA.md`: contributors keep their copyright and license their work to
+  the maintainer under any terms, so it can be offered under commercial
+  licences as well as GPL-3.0-or-later. It is shared_tools'
+  `templates/CLA.md`, unchanged.
+- A new `CONTRIBUTING.md` and pull request template ask each contributor
+  to agree to it, and the README links them. The sdist ships `CLA.md` and
+  `CONTRIBUTING.md`.
+
 ## 4.1.0 — 2026-12-14
 
 DV-056: **aisles are marked by hand.** A `#~aisle` line under a tile room
