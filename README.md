@@ -36,7 +36,7 @@ describes, with its examples read by that viewer's own parser and its
 pictures taken from it; its README there says how, and how an edition is
 published. Its text is licensed CC BY-SA 4.0.
 
-Current version **4.1.0** — see [CHANGELOG.md](CHANGELOG.md). One number
+Current version **4.1.1** — see [CHANGELOG.md](CHANGELOG.md). One number
 covers the viewer, the file formats and the tools; the formats are the
 compatibility promise, so a file that loads with no warning today loads with
 no warning on every later 4.x. How it is drawn can change in a minor version,
@@ -5198,6 +5198,8 @@ tools/dcplan              two-line shims that run those from a clone with
                           dcplan's are Node)
 pyproject.toml            packaging (hatchling; no runtime dependencies)
 CHANGELOG.md              what changed, per version
+CLA.md                    the contributor licence agreement
+CONTRIBUTING.md           how to contribute and agree to it
 docs/releasing.md         how a release is cut, and the one manual PyPI step
 docs/feature-survey.md    26 comparable tools set beside this one, feature by
                           feature, and ten features worth adding, ranked
@@ -5222,11 +5224,22 @@ site/                     the project site: index.html and 404.html (each
                           examples, with Playwright) and build.mjs (puts it
                           together with a copy of the viewer, and checks every
                           link); nothing it makes is committed
+.github/pull_request_template.md
+                          the pull request template, with the CLA line
 .github/release_notes.py  the release notes: every changelog section since
                           the last release
 LICENSE                   GNU General Public License v3
 LICENSES/                 the licence text REUSE.toml names: GPL-3.0-or-later
 ```
+
+## Contributing
+
+Contributions are welcome. So that they can be offered under both the GPL
+and commercial licences, each pull request needs its author's agreement to
+the [contributor licence agreement](https://github.com/MartinGallagher-code/datacenter_visualization/blob/main/CLA.md);
+you keep the copyright in your work.
+[CONTRIBUTING.md](https://github.com/MartinGallagher-code/datacenter_visualization/blob/main/CONTRIBUTING.md)
+says how.
 
 ## License
 

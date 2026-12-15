@@ -90,4 +90,5 @@ packages = ["python/dcviz"]
 include = [
   "/index.html", "/css", "/js", "/examples", "/docs", "/python", "/tools",
   "/tests", "/README.md", "/CHANGELOG.md", "/LICENSE", "/pyproject.toml",
+  "/CLA.md", "/CONTRIBUTING.md",
 ]
