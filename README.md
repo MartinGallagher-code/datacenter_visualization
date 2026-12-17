@@ -36,7 +36,7 @@ describes, with its examples read by that viewer's own parser and its
 pictures taken from it; its README there says how, and how an edition is
 published. Its text is licensed CC BY-SA 4.0.
 
-Current version **4.1.1** — see [CHANGELOG.md](CHANGELOG.md). One number
+Current version **4.1.2** — see [CHANGELOG.md](CHANGELOG.md). One number
 covers the viewer, the file formats and the tools; the formats are the
 compatibility promise, so a file that loads with no warning today loads with
 no warning on every later 4.x. How it is drawn can change in a minor version,
