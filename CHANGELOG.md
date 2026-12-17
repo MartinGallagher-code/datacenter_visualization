@@ -16,6 +16,14 @@ loading or gets a new warning or error, or a tool flag removed or changed in
 meaning (`docs/releasing.md`). The JavaScript modules are internal: they are
 read, forked and patched freely, but their shapes are not a promise.
 
+## 4.1.2 — 2026-12-17
+
+ST-049: **the private ticket board is no longer linked from `CLAUDE.md`.**
+Nothing in the viewer, the formats or the tools changes.
+
+- `CLAUDE.md` linked the owner's ticket board, which is private. The line
+  now says the board is private and that only public things are linked.
+
 ## 4.1.1 — 2026-12-15
 
 DV-057: **a contributor licence agreement.** Nothing in the viewer, the
