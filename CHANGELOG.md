@@ -16,6 +16,32 @@ loading or gets a new warning or error, or a tool flag removed or changed in
 meaning (`docs/releasing.md`). The JavaScript modules are internal: they are
 read, forked and patched freely, but their shapes are not a promise.
 
+## 4.1.3 — 2026-12-23
+
+DV-058 and DV-059: **`!=` works on text in the filter bar, and `dcadd` says
+which file it cannot read.** No file loads or draws differently.
+
+- `role!=server` selected the servers: for text attributes, and for `kind`,
+  `name`, `id`, `path` and `tag`, the filter read the operator and then
+  ignored it. `key!=text` is now everything `key=text` does not select,
+  exactly as `!key=text`, so an element without the attribute matches too,
+  halls and racks among them; `role=* role!=server` keeps to those that have
+  one. `peer!=` works the same way (it selected nothing).
+- A number still needs one to compare: `gbps!=100` leaves out an element with
+  no `gbps=`, and `burnin!=FAIL` one with no reading. A value that is text
+  is now not equal to a number: `model!=760` takes `model=r760`.
+- `<`, `<=`, `>` and `>=` on text select nothing. `role>server` selected the
+  servers as well.
+- The load generator's **hosts** box and the other boxes that take a filter
+  read the same language, so they change with it.
+- `dcadd --csv` and `--merge` with a file that is missing, a directory, not
+  readable or not UTF-8 text ended in a Python traceback. They now name the
+  file in one line and exit with status 1, as before, with nothing appended;
+  so does an overlay file that cannot be written.
+- The help of `dcadd --test` and `--test-col` says what they do: `--test-col`
+  names the column holding each row's test name, and `--test` is then
+  ignored.
+
 ## 4.1.2 — 2026-12-17
 
 ST-049: **the private ticket board is no longer linked from `CLAUDE.md`.**
