@@ -11156,6 +11156,55 @@ ok(!matchesFilter('mxrun.tsv', 'mx.*'), 'and that dot has to be there: it is not
   eq(hits('D/R/*').length, 4, 'and so does a path glob, which only the glob branch has');
 }
 
+// ------------------------------------------- != on text was read as =
+// `role!=server` selected the servers: for text the operator was parsed and
+// then ignored. It is what `role=server` does not select (DV-058).
+{
+  const plan = parseLayout(['dc D', '  room R', '    rack r1 u=10',
+                            '      node sw1 at=1 role=tor +switch gbps=100 gen=4',
+                            '      node srv1 at=2 role=server +gpu gbps=25 gen=4b'].join('\n'));
+  const at = (id) => plan.all.find((e) => e.id === id);
+  const ctx = {
+    hasOverlay: (n) => n === 'burnin' || n === 'temp_c',
+    readingsOf: (n, el) => {
+      if (el.id !== 'srv1') return [];
+      return n === 'burnin' ? [{ numeric: false, value: 'PASS' }] : [{ numeric: true, value: 70 }];
+    },
+    flowsOf: (el) => (el.id === 'srv1' ? [{ peer: 'sw1' }] : []),
+  };
+  const hits = (q) => plan.all.filter(compileQuery(q, ctx)).map((e) => e.id);
+  const all = plan.all.map((e) => e.id);
+
+  eq(hits('kind=node role!=server'), ['sw1'], 'role!=server is not the servers');
+  eq(hits('kind!=node'), ['D', 'R', 'r1'], 'kind!=node is everything but the devices');
+  eq(hits('role!=server'), ['D', 'R', 'r1', 'sw1'], 'an element with no role is not a server either');
+  eq(hits('role=* role!=server'), ['sw1'], 'role=* keeps to those that have one');
+  for (const what of ['role=server', 'role=SERV*', 'role=[server|tor]', 'role=nosuch', 'nosuch=x', 'kind=node',
+                      'name=srv1', 'name=s*', 'id=srv1', 'id=srv[1..3]', 'path=D/R/r1/srv1', 'tag=gpu', 'tag=g*',
+                      'peer=sw1', 'peer=s*', 'name=5', 'role=']) {
+    const not = what.replace('=', '!=');
+    const got = hits(what);
+    eq(hits(not), all.filter((id) => !got.includes(id)), `${not} is what ${what} does not select`);
+    eq(hits(not), hits(`!${what}`), `and the same as !${what}`);
+    eq(hits(`!${not}`), got, `!${not} is ${what} again`);
+  }
+
+  // Numbers and readings are compared, so one has to be there.
+  eq(hits('gbps!=100'), ['srv1'], 'gbps!=100 needs a gbps');
+  eq(hits('gen!=4'), ['srv1'], 'and a value that is text is not the number');
+  eq(hits('gen>3'), ['sw1'], 'though it has no order');
+  eq(hits('burnin!=FAIL'), ['srv1'], 'a reading: only what was measured');
+  eq(hits('burnin!=PASS'), [], 'and reads otherwise');
+  eq(hits('temp_c!=60'), ['srv1'], 'numbers too');
+
+  for (const op of ['<', '<=', '>', '>=']) {
+    for (const [key, value] of [['role', at('srv1').attrsEff.role], ['kind', 'node'], ['name', 'srv1'], ['id', 'srv1'],
+                                ['path', 'D/R/r1/srv1'], ['tag', 'gpu'], ['nosuch', 'x']]) {
+      eq(hits(`${key}${op}${value}`), [], `${key}${op}${value}: text has no order, so nothing`);
+    }
+  }
+}
+
 // ------------------------------------------- two files, one name
 // Overlays are grouped by the name of the file they came from, and loading a
 // file again replaces what it brought last time -- which is right for a
@@ -11450,6 +11499,54 @@ if (python.error) {
   ok((fed.stderr || '').includes('skipped 2'), 'and the two unreadable ones are reported');
   ok((fed.stderr || '').includes("'u02,62.3'"), 'by content, so the cause is visible');
   ok(!(fed.stderr || '').includes('# note'), 'blank lines and comments are not "skipped"');
+
+  // A file that cannot be read was a Python traceback (DV-059). It is one
+  // line naming the file, and nothing is written, not even what was read
+  // before it.
+  const dir = mkdtempSync(join(tmpdir(), 'dcadd-'));
+  try {
+    const out = join(dir, 'out.tsv');
+    const good = join(dir, 'good.tsv');
+    const latin = join(dir, 'latin.csv');
+    writeFileSync(good, 'temp_c\tu01\t61.2\n');
+    writeFileSync(latin, Buffer.from('host,v\nu01,caf\xe9\n', 'latin1'));
+    const run = (...args) => {
+      const r = spawnSync('python3', [join(root, 'tools/dcadd'), ...args], { encoding: 'utf8' });
+      return { code: r.status, out: r.stdout, err: r.stderr };
+    };
+    const refused = (file, why, label) => {
+      for (const args of [['--csv', file, '--test', 't', '--target', 'host', '--value', 'v'], ['--merge', good, file]]) {
+        const got = run(out, ...args);
+        eq(got.code, 1, `${args[0]} ${label}: exit status 1`);
+        eq(got.err.trim(), `dcadd: ${why}`, `${args[0]} ${label}: one line naming it`);
+        ok(!existsSync(out), `${args[0]} ${label}: nothing is written`);
+      }
+    };
+    refused(join(dir, 'gone.csv'), `cannot read ${join(dir, 'gone.csv')}: No such file or directory`, 'with a missing file');
+    refused(dir, `cannot read ${dir}: Is a directory`, 'with a directory');
+    refused(latin, `${latin} is not UTF-8 text`, 'with a file in another encoding');
+    if (process.getuid && process.getuid() !== 0) {   // root may read anything
+      const shut = join(dir, 'shut.csv');
+      writeFileSync(shut, 'host,v\nu01,1\n');
+      chmodSync(shut, 0);
+      refused(shut, `cannot read ${shut}: Permission denied`, 'with a file it may not read');
+    }
+    const nowhere = join(dir, 'no', 'out.tsv');
+    const lost = run(nowhere, 'temp_c', 'u01', '1');
+    eq([lost.code, lost.err.trim()], [1, `dcadd: cannot append to ${nowhere}: No such file or directory`],
+       'and so is an overlay file that cannot be written');
+
+    // --test-col names the column by itself, and --test is then ignored.
+    const named = join(dir, 'named.csv');
+    writeFileSync(named, 'host,what,v\nu01,iops,5\n');
+    const cols = ['--csv', named, '--target', 'host', '--value', 'v', '-n'];
+    eq(run(out, ...cols, '--test-col', 'what', '--test', 'other').out.trim(), 'iops\tu01\t5', '--test-col wins over --test');
+    eq(run(out, ...cols, '--test', 'other').out.trim(), 'other\tu01\t5', '--test is the name for every row');
+    const help = run('--help').out.replace(/\s+/g, '');   // argparse wraps at a hyphen too
+    ok(help.includes('testnameforeveryrow(ignoredwith--test-col)'), 'and the help says so');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 }
 
 // ------------------------------------------------------------ release notes

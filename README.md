@@ -36,7 +36,7 @@ describes, with its examples read by that viewer's own parser and its
 pictures taken from it; its README there says how, and how an edition is
 published. Its text is licensed CC BY-SA 4.0.
 
-Current version **4.1.2** — see [CHANGELOG.md](CHANGELOG.md). One number
+Current version **4.1.3** — see [CHANGELOG.md](CHANGELOG.md). One number
 covers the viewer, the file formats and the tools; the formats are the
 compatibility promise, so a file that loads with no warning today loads with
 no warning on every later 4.x. How it is drawn can change in a minor version,
@@ -3669,6 +3669,12 @@ reads back whole. The format has no escape, so the quote used is the one the
 value does not contain; a value holding both is refused rather than written
 as something that reads back differently.
 
+With `--csv`, `--test` is the name every row is written under. `--test-col`
+is used instead when each row names its own test: it gives the column that
+holds the name, and `--test` is then ignored. A file `--csv` or `--merge`
+cannot read (missing, a directory, no permission, not UTF-8 text) is named in
+one line, the exit status is 1, and nothing is appended.
+
 ### JSON results
 
 Anything that starts with `{` or `[` is read as JSON instead — no flag, no
@@ -4890,6 +4896,17 @@ quietly left stale.
   element matches when any of them reads over the threshold); `!` negates, `|` ors, space ands. Matches keep their
   ancestors visible; "hide non-matching" prunes everything else, otherwise
   non-matches are dimmed.
+  **Not equal.** `role!=server` selects everything `role=server` does not,
+  exactly as `!role=server` does, and so do `kind!=`, `name!=`, `id!=`,
+  `path!=`, `tag!=` and `peer!=`. An element with no `role=` matches too, and
+  that includes the halls, rooms and racks around the devices, whose contents
+  come with them when non-matches are hidden: `role=* role!=server` is the
+  elements that have a role and are not servers, `kind=node role!=server` the
+  devices. Numbers and readings are compared, so there must be one to compare:
+  `gbps!=100` leaves out an element with no `gbps=`, and `burnin!=FAIL` one
+  with no `burnin` reading (`!gbps=100` and `!burnin=FAIL` take them in).
+  `<`, `<=`, `>` and `>=` put numbers in order; on an attribute that is text,
+  such as `role>server`, they select nothing.
   **Sections, and boolean logic.** `in:A01` is everything inside A01 (and A01
   itself) — by id or name, or by path, `in:H1/A01` for the A01 in hall H1.
   Values take ranges the way a layout writes them: `in:A[01..04]`,

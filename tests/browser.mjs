@@ -775,6 +775,11 @@ await test('a wildcard finds what the substring finds', async () => {
   const model = await countFor('r7625');
   ok(/[1-9]/.test(model), `an attribute value is searchable  (${model})`);
   eq(await countFor('r76*'), model, 'and a glob over it finds the same');
+  // != on text was read as = (DV-058).
+  const [servers, all] = (await countFor('role=server')).split(' / ').map((n) => Number(n.replace(/,/g, '')));
+  const [others] = (await countFor('role!=server')).split(' / ').map((n) => Number(n.replace(/,/g, '')));
+  ok(servers > 0 && others > 0, `role=server and role!=server both match something  (${servers}, ${others})`);
+  eq(servers + others, all, 'and between them everything, once');
 });
 
 // A z-score says how unusual and never how much, and the ramp clamps at its

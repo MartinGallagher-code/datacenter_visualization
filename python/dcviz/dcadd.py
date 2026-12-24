@@ -20,6 +20,7 @@ there is never a reason to overwrite or de-duplicate on the way in.
 """
 
 import argparse
+import contextlib
 import csv
 import os
 import sys
@@ -98,6 +99,20 @@ def append(path, lines):
     return len(lines)
 
 
+@contextlib.contextmanager
+def reading(path, newline=None):
+    """`path` open as text; if it cannot be read, one line naming it."""
+    try:
+        with open(path, newline=newline, encoding="utf-8") as fh:
+            yield fh
+    except UnicodeDecodeError:
+        sys.exit(f"dcadd: {path} is not UTF-8 text")
+    except csv.Error as err:
+        sys.exit(f"dcadd: cannot read {path}: {err}")
+    except OSError as err:
+        sys.exit(f"dcadd: cannot read {path}: {err.strerror or err}")
+
+
 def sample_line(test, target, value, extras):
     fields = [clean(test, "test name"), clean(target, "target"), clean(value, "value")]
     fields.extend(keyvalue(e, "extra field") for e in extras)
@@ -119,8 +134,8 @@ def main():
     ap.add_argument("--merge", nargs="+", metavar="FILE",
                     help="append the sample lines of other overlay files")
     ap.add_argument("--csv", metavar="FILE", help="import samples from a csv/tsv file")
-    ap.add_argument("--test", help="--csv: test name, or a column name with --test-col")
-    ap.add_argument("--test-col", help="--csv: column holding the test name")
+    ap.add_argument("--test", help="--csv: test name for every row (ignored with --test-col)")
+    ap.add_argument("--test-col", help="--csv: column holding each row's test name, used instead of --test")
     ap.add_argument("--target", help="--csv: column holding the target element")
     ap.add_argument("--value", help="--csv: column holding the value")
     ap.add_argument("--prefix", default="", help="--csv: string prepended to every target")
@@ -168,7 +183,7 @@ def main():
 
     if args.merge:
         for path in args.merge:
-            with open(path, encoding="utf-8") as fh:
+            with reading(path) as fh:
                 for raw in fh:
                     text = raw.strip()
                     if text and not text.startswith("#"):
@@ -180,7 +195,7 @@ def main():
         if not (args.test or args.test_col):
             sys.exit("dcadd: --csv needs --test or --test-col")
         delimiter = "\t" if args.csv.endswith((".tsv", ".tab")) else ","
-        with open(args.csv, newline="", encoding="utf-8") as fh:
+        with reading(args.csv, newline="") as fh:
             for row in csv.DictReader(fh, delimiter=delimiter):
                 missing = [c for c in (args.test_col, args.target, args.value) if c and c not in row]
                 if missing:
@@ -198,7 +213,10 @@ def main():
         print("\n".join(lines))
         return
 
-    count = append(args.file, lines)
+    try:
+        count = append(args.file, lines)
+    except OSError as err:
+        sys.exit(f"dcadd: cannot append to {args.file}: {err.strerror or err}")
     print(f"dcadd: appended {count} line{'' if count == 1 else 's'} to {args.file}", file=sys.stderr)
 
 
