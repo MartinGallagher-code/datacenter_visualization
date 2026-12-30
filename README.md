@@ -36,7 +36,7 @@ describes, with its examples read by that viewer's own parser and its
 pictures taken from it; its README there says how, and how an edition is
 published. Its text is licensed CC BY-SA 4.0.
 
-Current version **4.1.3** — see [CHANGELOG.md](CHANGELOG.md). One number
+Current version **4.1.4** — see [CHANGELOG.md](CHANGELOG.md). One number
 covers the viewer, the file formats and the tools; the formats are the
 compatibility promise, so a file that loads with no warning today loads with
 no warning on every later 4.x. How it is drawn can change in a minor version,
@@ -4896,7 +4896,7 @@ quietly left stale.
   element matches when any of them reads over the threshold); `!` negates, `|` ors, space ands. Matches keep their
   ancestors visible; "hide non-matching" prunes everything else, otherwise
   non-matches are dimmed.
-  **Not equal.** `role!=server` selects everything `role=server` does not,
+  **Equal and not equal.** `role==server` is `role=server`. `role!=server` selects everything `role=server` does not,
   exactly as `!role=server` does, and so do `kind!=`, `name!=`, `id!=`,
   `path!=`, `tag!=` and `peer!=`. An element with no `role=` matches too, and
   that includes the halls, rooms and racks around the devices, whose contents

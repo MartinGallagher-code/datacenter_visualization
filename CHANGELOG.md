@@ -16,6 +16,16 @@ loading or gets a new warning or error, or a tool flag removed or changed in
 meaning (`docs/releasing.md`). The JavaScript modules are internal: they are
 read, forked and patched freely, but their shapes are not a promise.
 
+## 4.1.4 — 2026-12-30
+
+DV-060: **`==` works on text in the filter bar again.** No file loads or
+draws differently.
+
+- `role==server` selected nothing: since 4.1.3 the filter took only `=` and
+  `!=` for text. It is `role=server` again, for text attributes and for
+  `kind`, `name`, `id`, `path` and `tag`. On numbers and readings `==` worked
+  throughout. `peer==` never worked, and now does.
+
 ## 4.1.3 — 2026-12-23
 
 DV-058 and DV-059: **`!=` works on text in the filter bar, and `dcadd` says
