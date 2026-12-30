@@ -11187,10 +11187,14 @@ ok(!matchesFilter('mxrun.tsv', 'mx.*'), 'and that dot has to be there: it is not
     eq(hits(not), all.filter((id) => !got.includes(id)), `${not} is what ${what} does not select`);
     eq(hits(not), hits(`!${what}`), `and the same as !${what}`);
     eq(hits(`!${not}`), got, `!${not} is ${what} again`);
+    // `==` selected nothing on text (DV-060).
+    eq(hits(what.replace('=', '==')), got, `${what.replace('=', '==')} is ${what}`);
   }
 
   // Numbers and readings are compared, so one has to be there.
   eq(hits('gbps!=100'), ['srv1'], 'gbps!=100 needs a gbps');
+  eq(hits('gbps==100'), ['sw1'], 'gbps==100 is a number');
+  eq(hits('burnin==PASS'), ['srv1'], 'and == reads a result');
   eq(hits('gen!=4'), ['srv1'], 'and a value that is text is not the number');
   eq(hits('gen>3'), ['sw1'], 'though it has no order');
   eq(hits('burnin!=FAIL'), ['srv1'], 'a reading: only what was measured');

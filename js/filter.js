@@ -22,6 +22,7 @@
 //   role!=server        whatever role=server does not select, as !role=server:
 //                       an element with no role too (and kind, name, id, path,
 //                       tag and peer the same)
+//   role==server        the same as role=server
 //   gbps!=100           a number is compared (also < <= > >=), so an element
 //                       with no gbps does not match; on an attribute that is
 //                       text, < <= > >= select nothing
@@ -168,10 +169,11 @@ function compileAtom(atom, ctx) {
   }
   // `peer=host` selects the elements that measured a flow to it -- sample
   // metadata, which the attribute lookup below cannot see.
-  if (/^peer\s*!?=/.test(lower)) {
-    const re = globToRegExp(atom.slice(atom.indexOf('=') + 1).trim());
+  const peer = /^peer\s*(?:==|!=|=)/.exec(lower);
+  if (peer) {
+    const re = globToRegExp(atom.slice(peer[0].length).trim());
     const measured = (el) => Boolean(ctx.flowsOf) && ctx.flowsOf(el).some((f) => re.test(f.peer));
-    return /^peer\s*!/.test(lower) ? (el) => !measured(el) : measured;
+    return peer[0].endsWith('!=') ? (el) => !measured(el) : measured;
   }
   if (lower.startsWith('in:')) {
     const spec = atom.slice(3);
@@ -216,10 +218,11 @@ function compileAtom(atom, ctx) {
       };
     }
 
-    // Text is equal or it is not: `!=` is everything `=` does not select, an
-    // element without the attribute included, and an order means nothing.
+    // Text is equal or it is not: `==` is `=`, `!=` is everything `=` does not
+    // select, an element without the attribute included, and an order means
+    // nothing.
     const asText = (is) => {
-      if (rawOp === '=') return is;
+      if (op === OPS['==']) return is;
       return rawOp === '!=' ? (el) => !is(el) : () => false;
     };
     if (lowerKey === 'kind') { const res = patternsOf(rawValue); return asText((el) => anyOf(res, el.kind)); }
